@@ -15,7 +15,9 @@ $output = Join-Path $root "artifacts/TermFold-$Runtime-$mode"
 $selfContainedValue = $SelfContained.IsPresent -or $Aot.IsPresent
 $publishArgs = @('publish', (Join-Path $root 'src/TermFold.Desktop/TermFold.Desktop.csproj'), '-c', 'Release', '-r', $Runtime, '--self-contained', $selfContainedValue.ToString().ToLowerInvariant(), '-o', $output, '-v', 'minimal')
 if ($Version) { $publishArgs += "-p:Version=$Version" }
-if ($Aot) { $publishArgs += '-p:PublishAot=true' }
+if ($Aot) {
+  $publishArgs += @('-p:PublishAot=true', '-p:PublishReadyToRun=false', '-p:PublishSingleFile=false', '-p:CopyOutputSymbolsToPublishDirectory=false')
+}
 else {
   # ReadyToRun + TieredPGO: measured -48% cold start (3597 ms -> 1814 ms) with no memory cost.
   # AOT builds are already native, so R2R is skipped there.
@@ -24,6 +26,7 @@ else {
 }
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed for $Runtime ($mode)." }
+if ($Aot) { & "$PSScriptRoot/assert-native-publish.ps1" -Runtime $Runtime }
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $output
 Copy-Item (Join-Path $root 'LICENSE') $output
 Copy-Item (Join-Path $root 'COPYING') $output

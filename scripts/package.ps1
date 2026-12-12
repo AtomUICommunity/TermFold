@@ -12,6 +12,7 @@ $root = Split-Path $PSScriptRoot -Parent
 if (-not $SkipPublish) { & "$PSScriptRoot/publish.ps1" -Runtime $Runtime -SelfContained -Aot:$Aot -Version $Version }
 $mode = if ($Aot) { 'aot' } else { 'self-contained' }
 $publish = Join-Path $root "artifacts/TermFold-$Runtime-$mode"
+if ($Aot -and $SkipPublish) { & "$PSScriptRoot/assert-native-publish.ps1" -Runtime $Runtime }
 $exe = if ($Runtime.StartsWith('win-')) { 'TermFold.exe' } else { 'TermFold' }
 $hostExe = if ($Runtime.StartsWith('win-')) { 'TermFold.SessionHost.exe' } else { 'TermFold.SessionHost' }
 $cliExe = if ($Runtime.StartsWith('win-')) { 'termfold.exe' } else { 'termfold' }
@@ -74,7 +75,7 @@ Section: utils
 Priority: optional
 Architecture: $arch
 Maintainer: TermFold <noreply@github.com>
-Depends: libc6, libgcc-s1, libstdc++6, libicu74 | libicu72 | libicu70, libx11-6, libice6, libsm6, libfontconfig1, libfreetype6
+Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu76 | libicu74 | libicu72 | libicu70, libx11-6, libice6, libsm6, libfontconfig1, libfreetype6
 Description: TermFold terminal workspace
 "@ | Set-Content "$stage/DEBIAN/control" -Encoding utf8NoBOM
   @'
@@ -123,7 +124,7 @@ License: LGPL-3.0-or-later
 BuildArch: $rpmArch
 # The payload is self-contained; scanning the bundled .so files only invents dependencies.
 AutoReqProv: no
-Requires: glibc >= 2.17, libgcc, libstdc++, openssl-libs, fontconfig, freetype, libX11, libICE, libSM
+Requires: glibc >= 2.17, libgcc, libstdc++, openssl-libs, libicu, zlib, fontconfig, freetype, libX11, libICE, libSM
 
 %description
 TermFold terminal workspace.
@@ -168,6 +169,8 @@ depend = libsm
 depend = fontconfig
 depend = freetype2
 depend = openssl
+depend = icu
+depend = zlib
 "@ | Set-Content "$pkgRoot/.PKGINFO" -Encoding utf8NoBOM
   Push-Location $pkgRoot
   try {

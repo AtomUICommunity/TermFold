@@ -74,7 +74,7 @@ jobs:
           sudo apt-get update
           # rpmbuild builds the Fedora/RHEL package, zstd compresses the Arch package and
           # libarchive-tools supplies the bsdtar that writes its .MTREE index.
-          sudo apt-get install -y --no-install-recommends rpm zstd libarchive-tools
+          sudo apt-get install -y --no-install-recommends rpm zstd libarchive-tools clang zlib1g-dev
       - name: Warm up and build
         shell: pwsh
         run: |
@@ -87,11 +87,16 @@ jobs:
       - name: Run data regression
         shell: pwsh
         run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
-      - name: Run session smoke tests
+      - name: Publish Native AOT desktop, session host and CLI
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: ./scripts/publish.ps1 -Runtime ${{ matrix.runtime }} -Aot -Version $env:RELEASE_VERSION
+      - name: Smoke test published Native AOT session host
         shell: pwsh
         run: |
           $suffix = if ($IsWindows) { '.exe' } else { '' }
-          $hostPath = Join-Path $PWD "src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost$suffix"
+          $hostPath = Join-Path $PWD "artifacts/TermFold-${{ matrix.runtime }}-aot/host/TermFold.SessionHost$suffix"
           # The suite chains dozens of timing-sensitive PTY checks; a loaded shared runner can stall past a
           # wait even when the product is healthy. Three attempts keep a congested runner from failing the build.
           for ($attempt = 1; $attempt -le 3; $attempt++) {
@@ -101,11 +106,21 @@ jobs:
             Write-Host "Smoke attempt $attempt failed; retrying."
             Start-Sleep -Seconds 10
           }
+      - name: Verify Windows Native AOT session lifecycle and slow readers
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $hostPath = (Resolve-Path 'artifacts/TermFold-${{ matrix.runtime }}-aot/host/TermFold.SessionHost.exe').Path
+          $before = (Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash
+          dotnet run --project tests/HostRace -c Release --artifacts-path tests/HostRace/obj/race -- $hostPath
+          if ($LASTEXITCODE -ne 0) { throw 'Native AOT session regression failed.' }
+          if ((Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash -ne $before) { throw 'Published host changed during verification.' }
       - name: Build installer and checksums
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: ./scripts/package.ps1 -Runtime ${{ matrix.runtime }} -Version $env:RELEASE_VERSION -InnoCompiler "$env:INNO_COMPILER"
+        run: ./scripts/package.ps1 -Runtime ${{ matrix.runtime }} -Aot -SkipPublish -Version $env:RELEASE_VERSION -InnoCompiler "$env:INNO_COMPILER"
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.runtime }}
