@@ -76,12 +76,13 @@ static bool SamePath(string left, string right) => string.Equals(
 static void Check(bool condition, string message) { if (!condition) throw new Exception("FAIL: " + message); Console.WriteLine("PASS: " + message); }
 static void DumpHostLog(string temp)
 {
-    // The host log records why a management connection died; without it a CI failure only shows the
-    // client-side reset and cannot be diagnosed after the fact.
-    var log = Path.Combine(temp, "host.log");
-    if (!File.Exists(log)) return;
-    Console.Error.WriteLine("Host log tail:");
-    foreach (var line in File.ReadAllLines(log).TakeLast(40)) Console.Error.WriteLine("  " + line);
+    // Every log in the temp directory, not just host.log: a scenario may start its own host with a
+    // different --log path, and that host is usually the one that died.
+    foreach (var log in Directory.EnumerateFiles(temp, "*.log").OrderBy(path => path))
+    {
+        Console.Error.WriteLine($"Host log tail ({Path.GetFileName(log)}):");
+        foreach (var line in File.ReadAllLines(log).TakeLast(40)) Console.Error.WriteLine("  " + line);
+    }
 }
 
 static void CheckDataSmoke(string directory)

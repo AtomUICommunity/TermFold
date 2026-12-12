@@ -26,6 +26,7 @@ public sealed class SessionClient : IDisposable
     private readonly string _pipeName;
     private readonly SemaphoreSlim _startup = new(1);
     private bool _disposed;
+    private Process? _hostProcess;
     public int? HostProcessId { get; private set; }
     public SessionClient(SessionClientOptions? options = null)
     {
@@ -56,7 +57,10 @@ public sealed class SessionClient : IDisposable
             start.ArgumentList.Add("--state"); start.ArgumentList.Add(_options.StatePath ?? Wire.DefaultStatePath(_pipeName));
             start.ArgumentList.Add("--replay-enabled"); start.ArgumentList.Add(_options.ReplayEnabled.ToString());
             start.ArgumentList.Add("--log-enabled"); start.ArgumentList.Add(_options.LogEnabled.ToString());
-            using var process = Process.Start(start) ?? throw new SessionException("Host process did not start", ErrorCodes.HostStartFailed);
+            // Keep the handle: when a later request finds the pipe closed, the exit code is the only
+            // evidence of what the host did, and it costs nothing to have it at hand.
+            var process = Process.Start(start) ?? throw new SessionException("Host process did not start", ErrorCodes.HostStartFailed);
+            _hostProcess?.Dispose(); _hostProcess = process;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_options.StartupTimeout);
             try
@@ -85,7 +89,7 @@ public sealed class SessionClient : IDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return false; }
         catch (TimeoutException) { return false; }
-        catch (IOException ex) when (ex is not SessionException && !cancellationToken.IsCancellationRequested) { return false; }
+        catch (Exception ex) when (IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested) { return false; }
     }
 
     public Task<HostInfo> GetHostInfoAsync(CancellationToken cancellationToken = default) => RequestAsync<HostInfo>("ping", null, cancellationToken);
@@ -125,7 +129,7 @@ public sealed class SessionClient : IDisposable
     public async Task<SessionInfo> CreateAsync(LaunchSpec spec, CancellationToken cancellationToken = default)
     {
         try { return await RequestAsync<SessionInfo>("create", spec, cancellationToken).ConfigureAwait(false); }
-        catch (IOException ex) when (ex is not SessionException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
         {
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             var existing = (await RequestAsync<SessionInfo[]>("list", null, cancellationToken).ConfigureAwait(false))
@@ -203,10 +207,35 @@ public sealed class SessionClient : IDisposable
     /// connection, and on Unix a connect can land in the short window where the previous socket is being
     /// replaced (ECONNRESET). Repeating a read is always safe.
     /// </summary>
+    /// <summary>
+    /// A dropped connection is not a coded failure: on Unix a management connect can land in the window
+    /// where the host has just accepted and closed the previous socket (the host replaces its listener for
+    /// every accept), and on any platform the host can go away mid-request. Callers recover by re-reading
+    /// (reads) or by looking the id up before resending (create), so these are worth one more attempt.
+    /// Coded errors - a real "already exists", a protocol mismatch - must never be retried.
+    /// </summary>
+    /// <summary>Liveness of the host this client started, appended to connection failures as evidence.</summary>
+    private string HostState()
+    {
+        var process = _hostProcess;
+        if (process is null) return "";
+        try
+        {
+            if (process.HasExited) return $"; host pid {process.Id} exited with code {process.ExitCode}";
+            return $"; host pid {process.Id} is still running";
+        }
+        catch (Exception) { return ""; }
+    }
+    private static bool IsConnectionLoss(Exception ex) => ex switch
+    {
+        SessionException coded => coded.Code == ErrorCodes.HostDisconnected,
+        IOException => true,
+        _ => false
+    };
     private async Task<T> RequestAsync<T>(string action, object? payload, CancellationToken cancellationToken)
     {
         try { return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false); }
-        catch (IOException ex) when (action is "ping" or "list" && ex is not SessionException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (action is "ping" or "list" && IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
         {
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false);
@@ -224,7 +253,7 @@ public sealed class SessionClient : IDisposable
         using var writer = Wire.Writer(pipe);
         var id = Guid.NewGuid().ToString("N");
         await Wire.WriteAsync(writer, Message.Create(id, action, payload), timeout.Token).ConfigureAwait(false);
-        var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new SessionException("Host disconnected before responding", ErrorCodes.HostDisconnected);
+        var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new SessionException($"Host disconnected before responding ({action}{HostState()})", ErrorCodes.HostDisconnected);
         CheckReply(reply, id);
         return reply.Get<T>();
     }
