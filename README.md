@@ -32,6 +32,12 @@
 
 ## English
 
+### What's new in 0.2.6
+
+- **Control-plane & CLI parity**: `termfold` now includes `stop`, `restart [--resume]`, `explain [--json]`, and `integration install [pwsh|bash|claude] [--preview] [--uninstall]` alongside `hook-snippet`.
+- **Session host reliability & ProxyGuard**: `TermFold.SessionHost` keeps a standby pipe listener to prevent Unix socket unlink races between rapid connects, `SubscribeEventsAsync` retries transient connection loss, and the experimental single-port `ProxyGuard` is integrated with per-configuration in-flight request coalescing.
+- **Desktop & release pipeline**: extracted `Controls/TerminalPaneView.cs`, added automated `TextInputMethodClient` IME readiness verification, and wired ECDSA channel manifest signing in `create-channel-manifest.ps1` / `release.yml` when `UPDATE_SIGNING_PRIVATE_KEY` is provided.
+
 ### What's new in 0.2.5
 
 - Overlapping Git refreshes for the same project and directory share one query. Switching projects cancels stale queries.
@@ -148,6 +154,12 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 ---
 
 ## 简体中文
+
+### 0.2.6 更新说明
+
+- **CLI 控制面补齐**：`termfold` 新增 `stop`、`restart [--resume]`、`explain [--json]` 与 `integration install [pwsh|bash|claude] [--preview] [--uninstall]`，兼顾已有 `hook-snippet`。
+- **宿主连接稳定性与 ProxyGuard**：`TermFold.SessionHost` 保留备用管道监听以消除 Unix 并发建连时的监听断层，`SubscribeEventsAsync` 支持建连重试，并合入带同配置在途请求合并的实验性 `ProxyGuard`。
+- **桌面控件解耦与更新签名**：抽离独立控件 `Controls/TerminalPaneView.cs`，补充终端 `TextInputMethodClient` 自动化验收，并在 `create-channel-manifest.ps1` 与 `release.yml` 接入 `UPDATE_SIGNING_PRIVATE_KEY` 通道清单 ECDSA 签名支持。
 
 ### 0.2.5 更新说明
 

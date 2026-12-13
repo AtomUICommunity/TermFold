@@ -144,6 +144,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
           CHANNEL: ${{ needs.version.outputs.channel }}
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
           # Clients released before the move to AtomUICommunity only accept asset URLs under the old
           # owner, so the manifest keeps pointing there; GitHub redirects the download to the current
           # repository and clients from 0.2.3 accept either slug.

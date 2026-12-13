@@ -1,0 +1,158 @@
+using AtomUI;
+using AtomUI.Controls;
+using AtomUI.Desktop.Controls;
+using AtomUI.Icons.AntDesign;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Iciclecreek.Terminal;
+using TermFold.Protocol;
+
+namespace TermFold.Desktop.Controls;
+
+internal sealed record TerminalPaneActions(
+    Action Activate,
+    Func<Color> CycleMarker,
+    Func<string, Task> CommitTitleAsync,
+    Action CancelTitleEdit,
+    Action BeginTitleEdit,
+    Func<Task> RestoreTitleAsync,
+    Func<string, Task> SplitAsync,
+    Func<bool, Task> RestartAsync,
+    Func<Task> CloseAsync);
+
+/// <summary>
+/// Standalone AtomUI pane container encapsulating the status marker, inline title editor,
+/// context menu, terminal/placeholder host, and exited-pane keyboard shortcuts.
+/// </summary>
+internal sealed class TerminalPaneView : Border
+{
+    public LineEdit TitleEditor { get; }
+    public Control ContentControl { get; }
+
+    public TerminalPaneView(
+        SessionInfo session,
+        string displayTitle,
+        Color markerColor,
+        string statusTip,
+        bool isActive,
+        Control content,
+        TerminalPaneActions actions)
+    {
+        ContentControl = content;
+        BorderThickness = new Thickness(1);
+        Classes.Add("pane-frame");
+        if (isActive) Classes.Add("active");
+
+        var pane = new Grid { RowDefinitions = new RowDefinitions("32,*,Auto") };
+        Child = pane;
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
+        var marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
+        var markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker, Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
+        markerHit.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            actions.Activate();
+            marker.Background = new SolidColorBrush(actions.CycleMarker());
+        };
+        header.Children.Add(markerHit);
+
+        // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
+        // Enter commits, Escape restores. No control swap means no layout jump.
+        TitleEditor = new LineEdit
+        {
+            Text = displayTitle,
+            StyleVariant = InputControlStyleVariant.Borderless,
+            SizeType = CustomizableSizeType.Small,
+            MinWidth = 60,
+            MaxWidth = 420,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(TitleEditor, session.TitleSource == "manual"
+            ? Localization.Strings.T("Pane.EditorTipManual")
+            : Localization.Strings.T("Pane.EditorTipAuto"));
+        TitleEditor.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; await actions.CommitTitleAsync(TitleEditor.Text ?? ""); }
+            else if (e.Key == Key.Escape) { e.Handled = true; actions.CancelTitleEdit(); }
+        };
+        TitleEditor.LostFocus += async (_, _) => await actions.CommitTitleAsync(TitleEditor.Text ?? "");
+        Grid.SetColumn(TitleEditor, 1);
+        header.Children.Add(TitleEditor);
+
+        var menuButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.EllipsisOutlined),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(menuButton, Localization.Strings.T("Pane.MenuTip"));
+        Grid.SetColumn(menuButton, 2);
+        header.Children.Add(menuButton);
+        pane.Children.Add(header);
+
+        Grid.SetRow(content, 1);
+        pane.Children.Add(content);
+
+        if (session.State == "exited")
+        {
+            var exitHint = session.Launch.ResumeArguments.Count > 0 ? Localization.Strings.T("Pane.ExitHintResume") : Localization.Strings.T("Pane.ExitHint");
+            var footer = new TextBlock
+            {
+                Text = Localization.Strings.F("Pane.ExitedBanner", session.ExitCode?.ToString() ?? Localization.Strings.T("Pane.Menu.UnknownExit"), exitHint),
+                Classes = { session.ExitCode is 0 or null ? "secondary" : "error" },
+                Margin = new Thickness(8, 5),
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetRow(footer, 2);
+            pane.Children.Add(footer);
+            Focusable = true;
+            AddHandler(KeyDownEvent, async (_, e) =>
+            {
+                if (e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Control)) return;
+                // The inline title editor owns Enter/Escape while it is open. Tunneling reaches this
+                // pane handler first, so without the guard Enter restarts the exited session (and
+                // Escape closes it) instead of committing or cancelling the rename.
+                if (TitleEditor.IsFocused) return;
+                if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await actions.RestartAsync(true); }
+                else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; await actions.RestartAsync(false); }
+                else if (e.Key == Key.Escape) { e.Handled = true; await actions.CloseAsync(); }
+            }, RoutingStrategies.Tunnel);
+        }
+
+        var menu = new ContextMenu();
+        var renameItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
+        renameItem.Click += (_, _) => actions.BeginTitleEdit();
+        var splitRight = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitRight"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderHorizontalOutlined) };
+        splitRight.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("vertical"); };
+        var splitDown = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitDown"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined) };
+        splitDown.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("horizontal"); };
+        var restartItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Restart"), Icon = ThemeTokens.Icon(AntDesignIconKind.ReloadOutlined) };
+        restartItem.Click += async (_, _) => await actions.RestartAsync(false);
+        var closeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Close"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined) };
+        closeItem.Click += async (_, _) => await actions.CloseAsync();
+
+        var menuItems = new List<object> { renameItem };
+        if (session.TitleSource == "manual")
+        {
+            var restoreTitle = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RestoreTitle"), Icon = ThemeTokens.Icon(AntDesignIconKind.UndoOutlined) };
+            restoreTitle.Click += async (_, _) => await actions.RestoreTitleAsync();
+            menuItems.Add(restoreTitle);
+        }
+        menuItems.AddRange(new object[] { splitRight, splitDown, new Separator(), restartItem, closeItem });
+        menu.ItemsSource = menuItems;
+        ContextMenu = menu;
+        menuButton.Click += (_, _) => { actions.Activate(); menu.Open(this); };
+        AddHandler(PointerPressedEvent, (_, _) => actions.Activate(), RoutingStrategies.Tunnel);
+        AddHandler(GotFocusEvent, (_, _) => actions.Activate(), RoutingStrategies.Bubble);
+    }
+
+    public Grid HostGrid => (Grid)Child!;
+}

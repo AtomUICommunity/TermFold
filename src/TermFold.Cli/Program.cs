@@ -30,9 +30,13 @@ internal static class Program
                 "list" => await ListAsync(client, args[1..]),
                 "new" => await NewAsync(client, args[1..]),
                 "send" => await SendAsync(client, args[1..]),
+                "stop" => await StopAsync(client, args[1..]),
+                "restart" => await RestartAsync(client, args[1..]),
                 "wait" => await WaitAsync(client, args[1..]),
                 "events" => await EventsAsync(client),
                 "state" => await SetStateAsync(client, args[1..]),
+                "explain" => await ExplainAsync(client, args[1..]),
+                "integration" => Integration(args[1..]),
                 "hook-snippet" => PrintHookSnippet(args[1..]),
                 _ => Unknown(args[0])
             };
@@ -60,9 +64,13 @@ internal static class Program
               termfold list [--json]
               termfold new [--name <name>] [--cwd <dir>] [--project <id>] [--] <executable> [args...]
               termfold send <session-id> <text> [--enter]
+              termfold stop <session-id>
+              termfold restart <session-id> [--resume]
               termfold wait <session-id> [--timeout <seconds>] [--state <idle|blocked|exited>]
               termfold events
               termfold state <session-id> <unknown|idle|working|blocked> [--attention]
+              termfold explain <session-id> [--json]
+              termfold integration install [pwsh|bash|claude] [--preview] [--uninstall]
               termfold hook-snippet [pwsh|bash|claude]
             """);
     }
@@ -138,6 +146,70 @@ internal static class Program
         var bytes = Encoding.UTF8.GetBytes(text);
         await conn.WriterStream.WriteAsync(bytes);
         await conn.WriterStream.FlushAsync();
+        return 0;
+    }
+
+    private static async Task<int> StopAsync(SessionClient client, string[] args)
+    {
+        if (args.Length < 1)
+        {
+            Console.Error.WriteLine("Usage: termfold stop <session-id>");
+            return 2;
+        }
+        var stopped = await client.StopAsync(args[0]);
+        Console.WriteLine($"{stopped.Id}\t{stopped.State}\texit={stopped.ExitCode?.ToString() ?? "-"}");
+        return 0;
+    }
+
+    private static async Task<int> RestartAsync(SessionClient client, string[] args)
+    {
+        if (args.Length < 1)
+        {
+            Console.Error.WriteLine("Usage: termfold restart <session-id> [--resume]");
+            return 2;
+        }
+        var resume = args.Skip(1).Contains("--resume");
+        var restarted = await client.RestartAsync(args[0], resume ? "resume" : null);
+        Console.WriteLine($"{restarted.Id}\t{restarted.State}\tpid={restarted.Pid}");
+        return 0;
+    }
+
+    private static async Task<int> ExplainAsync(SessionClient client, string[] args)
+    {
+        if (args.Length < 1)
+        {
+            Console.Error.WriteLine("Usage: termfold explain <session-id> [--json]");
+            return 2;
+        }
+        var id = args[0];
+        var json = args.Skip(1).Contains("--json");
+        var sessions = await client.ListAsync();
+        var session = sessions.FirstOrDefault(s => s.Id == id);
+        if (session is null)
+        {
+            Console.Error.WriteLine($"Session '{id}' was not found.");
+            return 1;
+        }
+        if (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(session, ProtocolJsonContext.Instance.SessionInfo));
+            return 0;
+        }
+        var reason = session.State == "exited"
+            ? $"Process exited with code {session.ExitCode?.ToString() ?? "unknown"}."
+            : session.AgentState switch
+            {
+                "blocked" => $"Agent reported blocked/needs-attention via {session.StateSource ?? "osc"}.",
+                "working" => $"Agent/shell is actively executing a command (source: {session.StateSource ?? "osc"}).",
+                "idle" => $"Prompt/agent is idle (source: {session.StateSource ?? "osc"}, last exit: {session.LastCommandExitCode?.ToString() ?? "none"}).",
+                _ => "No OSC 133/633 or hook state signal received yet."
+            };
+        Console.WriteLine($"Id: {session.Id}");
+        Console.WriteLine($"Name: {session.Name} (titleSource={session.TitleSource})");
+        Console.WriteLine($"State: {session.State} (pid={session.Pid}, restored={session.RestoredFromState})");
+        Console.WriteLine($"AgentState: {session.AgentState} (source={session.StateSource ?? "none"}, attentionAt={session.AttentionAt?.ToString("O") ?? "none"})");
+        Console.WriteLine($"WorkingDirectory: {session.WorkingDirectory}");
+        Console.WriteLine($"Reason: {reason}");
         return 0;
     }
 
@@ -225,29 +297,154 @@ internal static class Program
         return 0;
     }
 
+    private static int Integration(string[] args)
+    {
+        if (args.Length == 0 || args[0] != "install")
+        {
+            Console.Error.WriteLine("Usage: termfold integration install [pwsh|bash|claude] [--preview] [--uninstall]");
+            return 2;
+        }
+        var rest = args[1..];
+        var preview = rest.Contains("--preview");
+        var uninstall = rest.Contains("--uninstall");
+        var kind = rest.FirstOrDefault(a => !a.StartsWith('-'))?.ToLowerInvariant()
+            ?? (OperatingSystem.IsWindows() ? "pwsh" : "bash");
+        if (kind is not ("pwsh" or "bash" or "claude"))
+        {
+            Console.Error.WriteLine("Supported targets: pwsh, bash, claude");
+            return 2;
+        }
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var target = kind switch
+        {
+            "pwsh" => OperatingSystem.IsWindows()
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PowerShell", "Microsoft.PowerShell_profile.ps1")
+                : Path.Combine(home, ".config", "powershell", "Microsoft.PowerShell_profile.ps1"),
+            "bash" => Path.Combine(home, ".bashrc"),
+            _ => Path.Combine(home, ".claude", "settings.json")
+        };
+
+        if (kind == "claude") return InstallClaudeHook(target, preview, uninstall);
+        return InstallShellBlock(target, kind, preview, uninstall);
+    }
+
+    private static int InstallShellBlock(string path, string kind, bool preview, bool uninstall)
+    {
+        const string begin = "# >>> termfold integration >>>";
+        const string end = "# <<< termfold integration <<<";
+        var snippet = kind == "pwsh" ? PwshSnippet() : BashSnippet();
+        var block = $"{begin}\n{snippet}\n{end}";
+        var existing = File.Exists(path) ? File.ReadAllText(path) : "";
+        string updated;
+        var startIdx = existing.IndexOf(begin, StringComparison.Ordinal);
+        var endIdx = startIdx >= 0 ? existing.IndexOf(end, startIdx, StringComparison.Ordinal) : -1;
+        if (uninstall)
+        {
+            if (startIdx < 0 || endIdx < 0)
+            {
+                Console.WriteLine($"No TermFold integration block found in {path}.");
+                return 0;
+            }
+            var after = endIdx + end.Length;
+            while (after < existing.Length && (existing[after] == '\r' || existing[after] == '\n')) after++;
+            updated = existing[..startIdx] + existing[after..];
+        }
+        else if (startIdx >= 0 && endIdx >= 0)
+        {
+            updated = existing[..startIdx] + block + existing[(endIdx + end.Length)..];
+        }
+        else
+        {
+            var sep = existing.Length == 0 || existing.EndsWith('\n') ? "" : "\n";
+            updated = existing + sep + block + "\n";
+        }
+
+        if (preview)
+        {
+            Console.WriteLine($"Target: {path}");
+            Console.WriteLine(uninstall ? "(uninstall preview)" : block);
+            return 0;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, updated, new UTF8Encoding(false));
+        Console.WriteLine($"{(uninstall ? "Removed" : "Installed")} {kind} integration in {path}");
+        return 0;
+    }
+
+    private static int InstallClaudeHook(string path, bool preview, bool uninstall)
+    {
+        var root = File.Exists(path)
+            ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new System.Text.Json.Nodes.JsonObject()
+            : new System.Text.Json.Nodes.JsonObject();
+        var hooks = root["hooks"]?.AsObject() ?? new System.Text.Json.Nodes.JsonObject();
+        if (!uninstall) root["hooks"] = hooks;
+
+        foreach (var (eventName, command) in new[]
+        {
+            ("Notification", "termfold state \"$TERMFOLD_SESSION_ID\" blocked --attention"),
+            ("Stop", "termfold state \"$TERMFOLD_SESSION_ID\" idle")
+        })
+        {
+            var arr = hooks[eventName]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray();
+            for (var i = arr.Count - 1; i >= 0; i--)
+            {
+                if (arr[i]?.ToJsonString().Contains("termfold state", StringComparison.Ordinal) == true)
+                    arr.RemoveAt(i);
+            }
+            if (!uninstall)
+            {
+                arr.Add(new System.Text.Json.Nodes.JsonObject
+                {
+                    ["hooks"] = new System.Text.Json.Nodes.JsonArray(
+                        new System.Text.Json.Nodes.JsonObject { ["type"] = "command", ["command"] = command })
+                });
+                hooks[eventName] = arr;
+            }
+            else if (arr.Count == 0) hooks.Remove(eventName);
+        }
+        if (uninstall && hooks.Count == 0) root.Remove("hooks");
+
+        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        if (preview)
+        {
+            Console.WriteLine($"Target: {path}");
+            Console.WriteLine(json);
+            return 0;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, json + "\n", new UTF8Encoding(false));
+        Console.WriteLine($"{(uninstall ? "Removed" : "Installed")} Claude hooks in {path}");
+        return 0;
+    }
+
+    private static string PwshSnippet() => """
+        # Add to PowerShell $PROFILE for OSC 133 command boundaries:
+        function prompt {
+            $loc = $executionContext.SessionState.Path.CurrentLocation
+            $code = if ($?) { 0 } else { 1 }
+            $esc = [char]27
+            "${esc}]133;D;${code}${esc}\${esc}]133;A${esc}\PS $loc> ${esc}]133;B${esc}\"
+        }
+        """;
+
+    private static string BashSnippet() => """
+        # Add to ~/.bashrc for OSC 133 command boundaries:
+        __termfold_precmd() { local ec=$?; printf '\e]133;D;%s\a\e]133;A\a' "$ec"; }
+        PROMPT_COMMAND="__termfold_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+        PS0='\[\e]133;C\a\]'
+        """;
+
     private static int PrintHookSnippet(string[] args)
     {
         var kind = args.FirstOrDefault()?.ToLowerInvariant() ?? "pwsh";
         switch (kind)
         {
             case "pwsh":
-                Console.WriteLine("""
-                    # Add to PowerShell $PROFILE for OSC 133 command boundaries:
-                    function prompt {
-                        $loc = $executionContext.SessionState.Path.CurrentLocation
-                        $code = if ($?) { 0 } else { 1 }
-                        $esc = [char]27
-                        "${esc}]133;D;${code}${esc}\${esc}]133;A${esc}\PS $loc> ${esc}]133;B${esc}\"
-                    }
-                    """);
+                Console.WriteLine(PwshSnippet());
                 return 0;
             case "bash":
-                Console.WriteLine("""
-                    # Add to ~/.bashrc for OSC 133 command boundaries:
-                    __termfold_precmd() { local ec=$?; printf '\e]133;D;%s\a\e]133;A\a' "$ec"; }
-                    PROMPT_COMMAND="__termfold_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
-                    PS0='\[\e]133;C\a\]'
-                    """);
+                Console.WriteLine(BashSnippet());
                 return 0;
             case "claude":
                 Console.WriteLine("""

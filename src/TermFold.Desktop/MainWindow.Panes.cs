@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Iciclecreek.Terminal;
 using TermFold.Data;
+using TermFold.Desktop.Controls;
 using TermFold.Protocol;
 
 namespace TermFold.Desktop;
@@ -269,51 +270,7 @@ public sealed partial class MainWindow
         if (node.SessionId is {} id)
         {
             var session = _sessions.First(s => s.Id == id);
-            var pane = new Grid { RowDefinitions = new RowDefinitions("32,*,Auto") };
-            var border = new Border { Child = pane, BorderThickness = new Thickness(1), Classes = { "pane-frame" } };
-            if (id == _layout.SelectedSessionId) border.Classes.Add("active");
-            _paneBorders[id] = border;
-            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
             var (_, statusTip) = PaneStatusAppearance(session);
-            var marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center };
-            marker.Background = new SolidColorBrush(PaneMarkerColor(id));
-            marker.Cursor = new Cursor(StandardCursorType.Hand);
-            var markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker };
-            ToolTip.SetTip(markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
-            markerHit.Cursor = new Cursor(StandardCursorType.Hand);
-            markerHit.PointerPressed += (_, e) =>
-            {
-                e.Handled = true;
-                ActivatePane(id);
-                marker.Background = new SolidColorBrush(CyclePaneMarker(id));
-            };
-            header.Children.Add(markerHit);
-            // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
-            // Enter commits, Escape restores. No control swap means no layout jump.
-            var editor = new LineEdit
-            {
-                Text = DisplayPaneTitle(session), StyleVariant = InputControlStyleVariant.Borderless, SizeType = CustomizableSizeType.Small,
-                MinWidth = 60, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
-            };
-            _paneTitles[id] = editor;
-            ToolTip.SetTip(editor, session.TitleSource == "manual"
-                ? Localization.Strings.T("Pane.EditorTipManual")
-                : Localization.Strings.T("Pane.EditorTipAuto"));
-            editor.KeyDown += async (_, e) =>
-            {
-                if (e.Key == Key.Enter) { e.Handled = true; await CommitPaneTitleAsync(id, editor); }
-                else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
-            };
-            editor.LostFocus += async (_, _) => await Guard(() => CommitPaneTitleAsync(id, editor));
-            Grid.SetColumn(editor, 1); header.Children.Add(editor);
-            var menuButton = new Button
-            {
-                ButtonType = ButtonType.Text, SizeType = CustomizableSizeType.Small, Icon = ThemeTokens.Icon(AntDesignIconKind.EllipsisOutlined),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ToolTip.SetTip(menuButton, Localization.Strings.T("Pane.MenuTip"));
-            Grid.SetColumn(menuButton, 2); header.Children.Add(menuButton);
-            pane.Children.Add(header);
             Control content = session.Pid == 0
                 ? new TextBlock { Text = Localization.Strings.T("Pane.HistoryPlaceholder"),
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -321,54 +278,29 @@ public sealed partial class MainWindow
                 : await GetTerminalAsync(session);
             // Keep the terminal control and PTY attachment alive across layout redraws.
             if (_terminalHosts.TryGetValue(id, out var previousHost)) previousHost.Children.Remove(content);
-            Grid.SetRow(content, 1); pane.Children.Add(content);
-            if (content is TerminalControl) _terminalHosts[id] = pane;
-            if (session.State == "exited")
-            {
-                var exitHint = session.Launch.ResumeArguments.Count > 0 ? Localization.Strings.T("Pane.ExitHintResume") : Localization.Strings.T("Pane.ExitHint");
-                var footer = new TextBlock { Text = Localization.Strings.F("Pane.ExitedBanner", session.ExitCode?.ToString() ?? Localization.Strings.T("Pane.Menu.UnknownExit"), exitHint),
-                    Classes = { session.ExitCode is 0 or null ? "secondary" : "error" },
-                    Margin = new Thickness(8, 5), TextWrapping = TextWrapping.Wrap };
-                Grid.SetRow(footer, 2); pane.Children.Add(footer);
-                border.Focusable = true;
-                border.AddHandler(KeyDownEvent, async (_, e) =>
-                {
-                    if (e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Control)) return;
-                    // The inline title editor owns Enter/Escape while it is open. Tunneling reaches this
-                    // pane handler first, so without the guard Enter restarts the exited session (and
-                    // Escape closes it) instead of committing or cancelling the rename.
-                    if (_paneTitles.TryGetValue(id, out var inlineEditor) && inlineEditor.IsFocused) return;
-                    if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await Guard(() => RestartSessionAsync(id, resume: true)); }
-                    else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; await Guard(() => RestartSessionAsync(id)); }
-                    else if (e.Key == Key.Escape) { e.Handled = true; await Guard(() => CloseSessionAsync(id)); }
-                }, RoutingStrategies.Tunnel);
-            }
-            // Right-click covers the everyday pane actions, so they no longer require the palette.
-            var menu = new ContextMenu();
-            var renameItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
-            renameItem.Click += (_, _) => BeginPaneTitleEdit(id);
-            var splitRight = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitRight"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderHorizontalOutlined) };
-            splitRight.Click += async (_, _) => { ActivatePane(id); await Guard(() => CreateShellAsync("vertical")); };
-            var splitDown = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitDown"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined) };
-            splitDown.Click += async (_, _) => { ActivatePane(id); await Guard(() => CreateShellAsync("horizontal")); };
-            var restartItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Restart"), Icon = ThemeTokens.Icon(AntDesignIconKind.ReloadOutlined) };
-            restartItem.Click += async (_, _) => await Guard(() => RestartSessionAsync(id));
-            var closeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Close"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined) };
-            closeItem.Click += async (_, _) => await Guard(() => CloseSessionAsync(id));
-            var menuItems = new List<object> { renameItem };
-            if (session.TitleSource == "manual")
-            {
-                var restoreTitle = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RestoreTitle"), Icon = ThemeTokens.Icon(AntDesignIconKind.UndoOutlined) };
-                restoreTitle.Click += async (_, _) => await Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); });
-                menuItems.Add(restoreTitle);
-            }
-            menuItems.AddRange(new object[] { splitRight, splitDown, new Separator(), restartItem, closeItem });
-            menu.ItemsSource = menuItems;
-            border.ContextMenu = menu;
-            menuButton.Click += (_, _) => { ActivatePane(id); menu.Open(border); };
-            border.AddHandler(PointerPressedEvent, (_, _) => ActivatePane(id), RoutingStrategies.Tunnel);
-            border.AddHandler(GotFocusEvent, (_, _) => ActivatePane(id), RoutingStrategies.Bubble);
-            return border;
+
+            var paneView = new TerminalPaneView(
+                session,
+                DisplayPaneTitle(session),
+                PaneMarkerColor(id),
+                statusTip,
+                id == _layout.SelectedSessionId,
+                content,
+                new TerminalPaneActions(
+                    Activate: () => ActivatePane(id),
+                    CycleMarker: () => CyclePaneMarker(id),
+                    CommitTitleAsync: _ => Guard(() => CommitPaneTitleAsync(id, _paneTitles[id])),
+                    CancelTitleEdit: () => CancelPaneTitleEdit(id),
+                    BeginTitleEdit: () => BeginPaneTitleEdit(id),
+                    RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
+                    SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
+                    RestartAsync: resume => Guard(() => RestartSessionAsync(id, resume)),
+                    CloseAsync: () => Guard(() => CloseSessionAsync(id))));
+
+            _paneBorders[id] = paneView;
+            _paneTitles[id] = paneView.TitleEditor;
+            if (content is TerminalControl) _terminalHosts[id] = paneView.HostGrid;
+            return paneView;
         }
         var vertical = node.Orientation == "vertical";
         var grid = new Grid();

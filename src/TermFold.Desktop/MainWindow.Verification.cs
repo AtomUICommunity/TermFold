@@ -870,6 +870,19 @@ public sealed partial class MainWindow
             await Task.Delay(6500);
             if (C<Alert>("NoticeAlert").IsVisible) throw new Exception("A success notice did not clear itself.");
             checks.Add("Success notices clear themselves while errors stay until dismissed");
+            // TF-P0-4: verify the active TerminalControl's visual tree exposes a TextInputMethodClient for IME composition.
+            var activeTerminal = _terminals.Values.First();
+            var imeArgs = new Avalonia.Input.TextInput.TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
+            foreach (var visual in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(activeTerminal).OfType<InputElement>().Prepend(activeTerminal))
+            {
+                visual.RaiseEvent(imeArgs);
+                if (imeArgs.Client is not null) break;
+            }
+            if (imeArgs.Client is null)
+                throw new Exception("TerminalControl did not expose a TextInputMethodClient for IME composition.");
+            _ = imeArgs.Client.CursorRectangle;
+            checks.Add("Active terminal pane exposes a TextInputMethodClient with readable CursorRectangle for IME");
+
             // The update flow stops the host before the installer replaces host binaries; without it the
             // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
             var hostBeforeInstall = _client.HostProcessId;

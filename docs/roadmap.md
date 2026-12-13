@@ -1,6 +1,6 @@
 # TermFold 版本与交付规划
 
-当前源码版本：**0.2.0**（已合入自更新、AtomUI 界面全面迁移、协议 v2 事件推送与状态中枢、CLI 控制面、三语本地化与 NativeAOT 支持，见 [version.json](../version.json)）。具体待办与工程质量追踪以 [优化执行清单](optimization-backlog.md) 为准。
+当前源码版本：**0.2.6**（已合入自更新、AtomUI 界面全面迁移、协议 v2 事件推送与状态中枢、CLI 控制面与 `integration install`/`explain`/`stop`/`restart`、三语本地化、NativeAOT 默认发布、通道清单 ECDSA 签名支持与带并发合并的 `ProxyGuard`，见 [version.json](../version.json)）。具体待办与工程质量追踪以 [优化执行清单](optimization-backlog.md) 为准。
 
 ## 版本递增规则
 

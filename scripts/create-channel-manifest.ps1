@@ -1,4 +1,10 @@
-param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][ValidateSet('stable','preview')][string]$Channel, [Parameter(Mandatory)][string]$Repository, [string]$PackageDirectory = '')
+param(
+  [Parameter(Mandatory)][string]$Version,
+  [Parameter(Mandatory)][ValidateSet('stable','preview')][string]$Channel,
+  [Parameter(Mandatory)][string]$Repository,
+  [string]$PackageDirectory = '',
+  [string]$SigningKeyPem = $env:UPDATE_SIGNING_PRIVATE_KEY
+)
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(-preview\.\d+)?$' -or ($Channel -eq 'stable' -and $Version.Contains('-')) -or ($Channel -eq 'preview' -and -not $Version.Contains('-'))) { throw 'Version/channel mismatch.' }
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub repository.' }
@@ -27,4 +33,19 @@ foreach ($required in @(
 )) {
   if ($required -notin $assets.fileName) { throw "Missing required package: $required" }
 }
-[ordered]@{ schemaVersion = 1; channel = $Channel; version = $Version; releaseUrl = "https://github.com/$Repository/releases/tag/v$Version"; assets = $assets } | ConvertTo-Json -Depth 8 | Set-Content "$PackageDirectory/$Channel.json" -Encoding utf8NoBOM
+$manifest = [ordered]@{ schemaVersion = 1; channel = $Channel; version = $Version; releaseUrl = "https://github.com/$Repository/releases/tag/v$Version"; assets = $assets }
+if (-not [string]::IsNullOrWhiteSpace($SigningKeyPem)) {
+  $orderedAssets = ($assets | Sort-Object @{ Expression = { $_.runtime } }, @{ Expression = { $_.fileName } } | ForEach-Object {
+    "$($_.runtime):$($_.fileName):$($_.sha256):$($_.size)"
+  }) -join '|'
+  $canonical = [System.Text.Encoding]::UTF8.GetBytes("1|$Channel|$Version|$orderedAssets")
+  $ecdsa = [System.Security.Cryptography.ECDsa]::Create()
+  try {
+    $ecdsa.ImportFromPem($SigningKeyPem)
+    $sig = $ecdsa.SignData($canonical, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    $manifest.signature = [Convert]::ToBase64String($sig)
+  } finally {
+    $ecdsa.Dispose()
+  }
+}
+$manifest | ConvertTo-Json -Depth 8 | Set-Content "$PackageDirectory/$Channel.json" -Encoding utf8NoBOM

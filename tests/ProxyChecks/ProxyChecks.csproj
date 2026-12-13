@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/TermFold.Protocol/TermFold.Protocol.csproj" />
+    <Compile Include="../../src/TermFold.SessionHost/ProxyGuard.cs" Link="ProxyGuard.cs" />
+  </ItemGroup>
+</Project>

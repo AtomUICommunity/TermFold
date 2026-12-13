@@ -308,7 +308,10 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     if (string.IsNullOrEmpty(request.Id) && request.Action != "input") throw new InvalidDataException("Requests require an id");
                     switch (request.Action)
                     {
-                        case "input": await session.InputAsync(request.Get<InputRequest>().Data, ct); break;
+                        case "input":
+                            await ProxyGuard.VerifyAsync(session.Launch, ct);
+                            await session.InputAsync(request.Get<InputRequest>().Data, ct);
+                            break;
                         case "resize": var size = request.Get<ResizeRequest>(); session.Resize(size.Columns, size.Rows); break;
                         case "stop": await session.StopAsync(); break;
                         default: throw new InvalidOperationException($"Unknown attached action '{request.Action}'");
@@ -364,6 +367,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 {
                     var spec = Validate(request.Get<LaunchSpec>());
                     if (_sessions.ContainsKey(spec.Id!) || _history.ContainsKey(spec.Id!)) throw new HostCodedException(ErrorCodes.AlreadyExists, $"Session '{spec.Id}' already exists");
+                    await ProxyGuard.VerifyAsync(spec, _stopping.Token);
                     var session = await SpawnAsync(spec);
                     _sessions[spec.Id!] = session;
                     BroadcastEvent(new SessionEvent("upsert", Session: session.Info));
@@ -420,6 +424,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         var validSpec = Validate(spec);
                         var useResume = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase) && validSpec.ResumeArguments is { Count: > 0 };
                         var spawnSpec = useResume ? validSpec with { Arguments = validSpec.ResumeArguments } : validSpec;
+                        await ProxyGuard.VerifyAsync(spawnSpec, _stopping.Token);
                         if (old is not null) await old.StopAsync();
                         var replacement = await SpawnAsync(spawnSpec, validSpec);
                         _sessions[id] = replacement;
@@ -456,6 +461,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private static Dictionary<string, string> BuildSpawnEnvironment(LaunchSpec spec, string pipeName)
     {
         var env = new Dictionary<string, string>(spec.Environment, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        ProxyGuard.Apply(env);
         if (!string.IsNullOrWhiteSpace(spec.Id) && !env.ContainsKey("TERMFOLD_SESSION_ID"))
         {
             env["TERMFOLD_SESSION_ID"] = spec.Id;
