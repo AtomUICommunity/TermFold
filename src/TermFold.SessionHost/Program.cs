@@ -72,7 +72,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 {
     private readonly ConcurrentDictionary<string, HostedSession> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, Channel<SessionEvent>> _eventSubscribers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, EventMailbox> _eventSubscribers = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _management = new(1);
     private readonly object _stateGate = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -82,12 +82,40 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private bool _preserveOriginal;
     private void MarkDirty() => Interlocked.Increment(ref _revision);
 
+    // Only the sender takes snapshots. A stalled pipe retains at most 128 pending deltas,
+    // never blocks publishers and collapses overflow into one full refresh on resume.
+    private sealed class EventMailbox
+    {
+        private readonly Channel<SessionEvent> _queue = Channel.CreateBounded<SessionEvent>(128);
+        private bool _refresh;
+
+        public void Publish(SessionEvent ev)
+        {
+            lock (_queue)
+                if (!_refresh && !_queue.Writer.TryWrite(ev)) _refresh = true;
+        }
+
+        public async ValueTask<SessionEvent?> NextAsync(CancellationToken ct)
+        {
+            await _queue.Reader.WaitToReadAsync(ct);
+            lock (_queue)
+            {
+                // Clear only deltas preceding the snapshot. New arrivals during Snapshot()
+                // must remain queued. Never acquire a session lock under the mailbox lock.
+                if (_refresh)
+                {
+                    while (_queue.Reader.TryRead(out _)) { }
+                    _refresh = false;
+                    return null;
+                }
+                return _queue.Reader.TryRead(out var ev) ? ev : null;
+            }
+        }
+    }
+
     private void BroadcastEvent(SessionEvent ev)
     {
-        foreach (var (_, channel) in _eventSubscribers)
-        {
-            channel.Writer.TryWrite(ev);
-        }
+        foreach (var (_, mailbox) in _eventSubscribers) mailbox.Publish(ev);
     }
 
     private void OnSessionChanged(SessionInfo info)
@@ -123,15 +151,20 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     _preserveOriginal = true;
                     continue;
                 }
-                // Older builds persisted the full inherited environment. Drop entries that still match
-                // this process so tokens/PATH from an old state file do not survive an upgrade.
-                var kept = info.Launch.Environment
-                    .Where(pair => !(processEnvironment[pair.Key] is string inherited && inherited == pair.Value))
-                    .ToDictionary(pair => pair.Key, pair => pair.Value);
+                // Legacy files do not distinguish inherited values from explicit overrides.
+                // Preserve the existing matching rule until migration can ask for confirmation.
+                var launch = info.Launch;
+                if (launch.Environment.Count != 0)
+                {
+                    var kept = launch.Environment
+                        .Where(pair => !(processEnvironment[pair.Key] is string inherited && inherited == pair.Value))
+                        .ToDictionary(pair => pair.Key, pair => pair.Value);
+                    launch = launch with { Environment = kept };
+                }
                 _history[info.Id] = info with
                 {
                     State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true,
-                    Launch = info.Launch with { Environment = kept }
+                    Launch = launch
                 };
             }
             if (_preserveOriginal) log.Write("state load: skipped invalid or duplicate records");
@@ -160,7 +193,8 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     _preserveOriginal = false;
                     log.Write("state save: preserved original state before replacement");
                 }
-                File.WriteAllText(target + ".tmp", System.Text.Json.JsonSerializer.Serialize(Snapshot().ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()));
+                using (var output = File.Create(target + ".tmp"))
+                    System.Text.Json.JsonSerializer.Serialize(output, Snapshot(), ProtocolJsonContext.TypeInfo<SessionInfo[]>());
                 File.Move(target + ".tmp", target, overwrite: true);
                 _savedRevision = revision;
             }
@@ -229,7 +263,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         }
                         if (request.Action == "subscribe-events")
                         {
-                            await ServeEventsAsync(request.Id, Send);
+                            await ServeEventsAsync(request.Id, reader, Send);
                             return;
                         }
                         var resultObject = await ControlAsync(request);
@@ -425,24 +459,36 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         return env;
     }
 
-    private async Task ServeEventsAsync(string requestId, Func<Message, CancellationToken, Task> send)
+    private async Task ServeEventsAsync(string requestId, StreamReader reader, Func<Message, CancellationToken, Task> send)
     {
         var subscriberId = Guid.NewGuid().ToString("N");
-        var channel = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
-        _eventSubscribers[subscriberId] = channel;
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+        // Subscription pipes are one-way after the handshake. Notice EOF even when idle.
+        async Task WatchDisconnectAsync()
+        {
+            try { await reader.ReadAsync(new char[1].AsMemory(), ended.Token); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+            finally { ended.Cancel(); }
+        }
+        var mailbox = new EventMailbox();
+        _eventSubscribers[subscriberId] = mailbox;
+        var watch = WatchDisconnectAsync();
         try
         {
-            await send(Message.Create(requestId, "ok", true), _stopping.Token);
-            await send(Message.Create(null, "event", new SessionEvent("snapshot", Sessions: Snapshot())), _stopping.Token);
-            await foreach (var ev in channel.Reader.ReadAllAsync(_stopping.Token))
+            await send(Message.Create(requestId, "ok", true), ended.Token);
+            await send(Message.Create(null, "event", new SessionEvent("snapshot", Sessions: Snapshot())), ended.Token);
+            while (!ended.IsCancellationRequested)
             {
-                await send(Message.Create(null, "event", ev), _stopping.Token);
+                var ev = await mailbox.NextAsync(ended.Token) ?? new SessionEvent("snapshot", Sessions: Snapshot());
+                await send(Message.Create(null, "event", ev), ended.Token);
             }
         }
+        catch (Exception ex) when (ex is IOException || ex is OperationCanceledException && ended.IsCancellationRequested) { }
         finally
         {
             _eventSubscribers.TryRemove(subscriberId, out _);
-            channel.Writer.TryComplete();
+            ended.Cancel();
+            await watch;
         }
     }
 

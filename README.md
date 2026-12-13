@@ -32,6 +32,12 @@
 
 ## English
 
+### What's new in 0.2.5
+
+- Overlapping Git refreshes for the same project and directory share one query. Switching projects cancels stale queries.
+- Each session event subscriber queues at most 128 pending changes. Slow subscribers receive a fresh snapshot after overflow; the desktop waits for each UI update before consuming the next event. This does not change terminal output replay.
+- History saves now stream JSON to a temporary file. The [macOS guide](docs/macos-keyboard.md) explains how AtomUI handles the title bar; physical Mac verification is still pending.
+
 ### What's new in 0.2.4
 
 - Enter `!` in the command palette to find sessions waiting for input or reporting failed commands across projects. Add words to narrow the results.
@@ -142,6 +148,12 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 ---
 
 ## 简体中文
+
+### 0.2.5 更新说明
+
+- 同一项目、同一目录的并发 Git 刷新共用一次查询，切换项目时取消过期查询。
+- 每个会话事件订阅者最多排队 128 条变更。积压超限后，慢订阅者会收到最新快照。桌面端等待界面更新完成再消费下一条事件，不改变终端输出回放。
+- 历史记录改为流式写入临时文件。[macOS 指南](docs/macos-keyboard.md) 补充了 AtomUI 标题栏的实现依据，尚未在 Mac 实机验证。
 
 ### 0.2.4 更新说明
 

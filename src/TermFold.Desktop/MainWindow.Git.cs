@@ -7,45 +7,50 @@ namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
     private readonly GitService _git = new();
-    private readonly SemaphoreSlim _gitRefreshGate = new(1, 1);
+    private CancellationTokenSource? _gitPending;
+    private Task _gitRefresh = Task.CompletedTask;
+    private string? _gitProjectId;
     private string? _gitStatusDirectory;
     private DateTimeOffset _gitLastRefresh;
     private GitStatusResult? _gitStatus;
     private string? _gitStatusError;
 
-    private async Task RefreshGitStatusAsync(bool force = false)
+    private Task RefreshGitStatusAsync(bool force = false)
     {
-        if (_quitting) return;
-        string? requestedProjectId = null;
-        string? requestedDirectory = null;
-        await _gitRefreshGate.WaitAsync();
+        if (_quitting) return Task.CompletedTask;
+        var projectId = Project?.Id;
+        var directory = ResolveGitStatusDirectory();
+        // UI-thread callers share an active lookup, including overlapping manual clicks.
+        if (directory != null && projectId == _gitProjectId && PathEquals(directory, _gitStatusDirectory))
+        {
+            if (!_gitRefresh.IsCompleted) return _gitRefresh;
+            if (!force && DateTimeOffset.UtcNow - _gitLastRefresh < TimeSpan.FromSeconds(15)) return Task.CompletedTask;
+        }
+        else
+        {
+            var previous = _gitPending;
+            _gitPending = null;
+            previous?.Cancel();
+            _gitProjectId = projectId;
+            _gitLastRefresh = default;
+            _gitStatusDirectory = directory;
+            _gitStatus = null;
+            _gitStatusError = null;
+            RenderGitStatus();
+        }
+        if (projectId is null || directory is null) return Task.CompletedTask;
+        _gitPending = new CancellationTokenSource();
+        return _gitRefresh = QueryGitAsync(projectId, directory, _gitPending);
+    }
+
+    private async Task QueryGitAsync(string projectId, string directory, CancellationTokenSource pending)
+    {
+        bool IsCurrent() => !_quitting && _gitPending == pending && Project?.Id == projectId &&
+            PathEquals(directory, ResolveGitStatusDirectory());
         try
         {
-            if (_quitting) return;
-            var project = Project;
-            var directory = ResolveGitStatusDirectory();
-            requestedProjectId = project?.Id;
-            requestedDirectory = directory;
-            if (project is null || directory is null)
-            {
-                _gitStatusDirectory = null;
-                _gitStatus = null;
-                _gitStatusError = null;
-                RenderGitStatus();
-                return;
-            }
-            if (!force && PathEquals(directory, _gitStatusDirectory) && DateTimeOffset.UtcNow - _gitLastRefresh < TimeSpan.FromSeconds(15)) return;
-            if (!PathEquals(directory, _gitStatusDirectory))
-            {
-                _gitLastRefresh = default;
-                _gitStatusDirectory = directory;
-                _gitStatus = null;
-                _gitStatusError = null;
-                RenderGitStatus();
-            }
-
-            var result = await _git.GetStatusAsync(directory);
-            if (Project?.Id != project.Id || !PathEquals(directory, ResolveGitStatusDirectory())) return;
+            var result = await _git.GetStatusAsync(directory, pending.Token);
+            if (!IsCurrent()) return;
             _gitStatusDirectory = directory;
             _gitLastRefresh = DateTimeOffset.UtcNow;
             _gitStatus = result;
@@ -54,18 +59,19 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            var currentDirectory = ResolveGitStatusDirectory();
-            if (requestedProjectId is not null && Project?.Id == requestedProjectId && requestedDirectory is not null &&
-                currentDirectory is not null && PathEquals(currentDirectory, requestedDirectory))
+            if (IsCurrent())
             {
-                _gitStatusDirectory = requestedDirectory;
                 _gitLastRefresh = DateTimeOffset.UtcNow;
                 _gitStatus = null;
                 _gitStatusError = ex.Message;
                 RenderGitStatus();
             }
         }
-        finally { _gitRefreshGate.Release(); }
+        finally
+        {
+            if (_gitPending == pending) _gitPending = null;
+            pending.Dispose();
+        }
     }
 
     private string? ResolveGitStatusDirectory()

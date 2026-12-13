@@ -15,6 +15,15 @@ macOS 默认使用 Command（⌘）。按键编辑器支持 `Cmd`、`Command`、
 
 运行 `dotnet run --project tests/MacShortcutChecks -c Release` 在任意平台核对两种默认键表是否有重复、符号能否往返解析和终端控制键是否被窗口默认键占用。模拟测试不等于 macOS 原生窗口验证。
 
+## 标题栏源码核查
+
+TermFold 使用 `atom:Window` 和左右附加内容，不自行绘制系统按钮。根据 AtomUI.Desktop.Controls 6.3.3 的 NuGet 元数据，实际源码提交为 `26058128edbaf83deb0116e916d0978ed78512ee`：
+
+- [WindowTitleBarTheme.axaml](https://github.com/AtomUI/AtomUI/blob/26058128edbaf83deb0116e916d0978ed78512ee/src/AtomUI.Desktop.Controls/WindowTitleBar/Themes/WindowTitleBarTheme.axaml#L200) 为 macOS 单独选择模板；[macOS 布局策略](https://github.com/AtomUI/AtomUI/blob/26058128edbaf83deb0116e916d0978ed78512ee/src/AtomUI.Desktop.Controls/WindowTitleBar/Strategies/MacOSWindowTitleBarLayoutStrategy.cs) 负责平台布局。
+- [Window.ConfigureMacOsWindow](https://github.com/AtomUI/AtomUI/blob/26058128edbaf83deb0116e916d0978ed78512ee/src/AtomUI.Desktop.Controls/Window/Window.cs#L2064) 检查系统按钮可见性，设置标准按钮布局并读取 `NSWindowButton.CloseButton` 原生坐标。窗口打开和大小改变会重新排版。因此保留框架的标准按钮，不叠加自绘红黄绿按钮或固定左边距。
+
+以上是实现依据，不是发行包的屏幕截图或真机验证结果。
+
 ## 真机待验收
 
 1. 在 Intel 和 Apple Silicon 的正式应用包中检查左上角红黄绿按钮与标题、搜索等操作没有重叠。窗口控制由 AtomUI 模板提供，快捷键改动不改变系统装饰或按钮位置。

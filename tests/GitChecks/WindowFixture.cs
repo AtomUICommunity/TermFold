@@ -1,6 +1,23 @@
 // Link the real refresh code, substituting only view dependencies and the project selector.
 namespace TermFold.Desktop
 {
+    // Delay delivery after real Git queries to make overlap deterministic even on a fast machine.
+    internal sealed class GitService
+    {
+        private readonly TermFold.Data.GitService _real = new();
+        public int Calls;
+        public TaskCompletionSource? Hold;
+        public CancellationToken LastToken;
+        public async Task<TermFold.Data.GitStatusResult> GetStatusAsync(string directory, CancellationToken token = default)
+        {
+            Calls++;
+            LastToken = token;
+            var hold = Hold;
+            var result = await _real.GetStatusAsync(directory, token);
+            if (hold != null) await hold.Task;
+            return result;
+        }
+    }
     public sealed partial class MainWindow
     {
         private bool _quitting => false;
@@ -35,6 +52,28 @@ namespace TermFold.Desktop
                 if (_gitStatus?.Branch != Project.Id) throw new Exception($"Wrong branch after switch {i}");
             }
             Console.WriteLine($"T09 stale query recovery={recovered} switches=100 final={_gitStatus?.Branch}");
+            var before = _git.Calls;
+            _git.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var burst = Enumerable.Range(0, 32).Select(_ => RefreshGitStatusAsync(true)).ToArray();
+            _git.Hold.SetResult();
+            _git.Hold = null;
+            await Task.WhenAll(burst);
+            var queries = _git.Calls - before;
+            await RefreshGitStatusAsync();
+            if (queries != 1 || _git.Calls != before + 1) throw new Exception($"Burst queries={queries}");
+            await RefreshGitStatusAsync(true);
+            if (_git.Calls != before + 2) throw new Exception("Manual refresh ignored");
+            _git.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var stale = RefreshGitStatusAsync(true);
+            var oldToken = _git.LastToken;
+            var hold = _git.Hold;
+            _git.Hold = null;
+            Project = alpha;
+            await RefreshGitStatusAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            hold.SetResult();
+            await stale;
+            if (!oldToken.IsCancellationRequested || _gitStatus?.Branch != alpha.Id) throw new Exception("Cancellation failed");
+            Console.WriteLine($"Burst=32 queries={queries} cached=0 manual=1 cancelled=True final={_gitStatus.Branch}");
             return recovered;
         }
     }

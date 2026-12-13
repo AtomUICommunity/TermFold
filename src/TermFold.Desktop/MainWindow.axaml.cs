@@ -251,11 +251,9 @@ public sealed partial class MainWindow : Window
         {
             try
             {
+                // Keep one event in flight rather than moving an unbounded backlog to the UI.
                 await _client.SubscribeEventsAsync(ev =>
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = ApplySessionEventAsync(ev));
-                    return Task.CompletedTask;
-                }, ct);
+                    Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ApplySessionEventAsync(ev)), ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex)

@@ -48,6 +48,25 @@ try {
     if ([IO.File]::ReadAllText($path) -ne '[]' -or [IO.Directory]::GetFiles($dir,'retry.json.invalid-*').Length -ne 1) { throw 'Retry failed' }
     'PASS T06 write failure and retry'
     $load = $server.GetMethod('LoadState',$flags)
+    $path = Join-Path $dir 'legacy.json'
+    $key = 'TF_TEST_' + [guid]::NewGuid().ToString('N')
+    $fixture = ConvertFrom-Json $row
+    $fixture.launch.environment = @{ $key = 'process'; "${key}_PROXY" = 'http://proxy.invalid'; "${key}_REMOVE" = '' }
+    [IO.File]::WriteAllText($path,(ConvertTo-Json -InputObject @($fixture) -Depth 8))
+    try {
+        [Environment]::SetEnvironmentVariable($key,'process')
+        foreach ($pass in 1,2) {
+            $instance = New-Server $path
+            $load.Invoke($instance,$null)
+            $server.GetMethod('MarkDirty',$flags).Invoke($instance,$null)
+            $save.Invoke($instance,$null)
+            $records = ConvertFrom-Json ([IO.File]::ReadAllText($path)) -AsHashtable -NoEnumerate
+            $envMap = $records[0].launch.environment
+            if ($records.Count -ne 1 -or $envMap.Count -ne 2 -or $envMap.Contains($key) -or
+                $envMap["${key}_PROXY"] -cne 'http://proxy.invalid' -or $envMap["${key}_REMOVE"] -cne '') { throw 'Legacy environment changed' }
+        }
+    } finally { [Environment]::SetEnvironmentVariable($key,$null) }
+    'PASS legacy environment compatibility'
     foreach ($n in 100,1000,10000) {
         $path = Join-Path $dir "$n.json"
         $items = foreach ($i in 1..$n) { $row.Replace('"a"',('"'+$i+'"')) }
