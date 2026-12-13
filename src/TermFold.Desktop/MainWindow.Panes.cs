@@ -277,8 +277,6 @@ public sealed partial class MainWindow
                     Classes = { "secondary" }, LineHeight = 26 }
                 : await GetTerminalAsync(session);
             // Keep the terminal control and PTY attachment alive across layout redraws.
-            var reparenting = content is TerminalControl && _terminalHosts.ContainsKey(id);
-            if (reparenting) ((TerminalControl)content).BeginReparent();
             if (_terminalHosts.TryGetValue(id, out var previousHost)) previousHost.Children.Remove(content);
 
             var paneView = new TerminalPaneView(
@@ -299,7 +297,6 @@ public sealed partial class MainWindow
                     RestartAsync: resume => Guard(() => RestartSessionAsync(id, resume)),
                     CloseAsync: () => Guard(() => CloseSessionAsync(id))));
 
-            if (reparenting) ((TerminalControl)content).EndReparent();
             _paneBorders[id] = paneView;
             _paneTitles[id] = paneView.TitleEditor;
             if (content is TerminalControl) _terminalHosts[id] = paneView.HostGrid;

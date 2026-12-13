@@ -512,17 +512,10 @@ public sealed partial class MainWindow : Window
                 return term;
             }
             _connections[session.Id] = connection;
-            // Terminal controls are reused across re-renders; attach the pipe exactly once even if reparented.
-            if (_attachedTerminals.Add(session.Id))
-            {
-                var attachedOnce = false;
-                term.AttachedToVisualTree += (_, _) =>
-                {
-                    if (attachedOnce) return;
-                    attachedOnce = true;
-                    term.AttachConnection(connection);
-                };
-            }
+            // Terminal controls are detached on area.Children.Clear() during layout redraws, so
+            // AttachedToVisualTree must re-attach the connection each time the control re-enters the tree;
+            // _attachedTerminals ensures we only register one handler per session.
+            if (_attachedTerminals.Add(session.Id)) term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
         }
         catch { _terminals.Remove(session.Id); throw; }
         return term;
