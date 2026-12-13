@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         body.ColumnDefinitions = collapsed
             ? new ColumnDefinitions("0,0,*,Auto")
             : new ColumnDefinitions($"{ClampedSidebarWidth.ToString(System.Globalization.CultureInfo.InvariantCulture)},6,*,Auto");
-        if (this.FindControl<Border>("SidebarPane") is { } sidebar) sidebar.IsVisible = !collapsed;
+        if (TryFind<Border>("SidebarPane") is { } sidebar) sidebar.IsVisible = !collapsed;
         if (this.FindControl<Grid>("SidebarSplitter") is { } splitter) splitter.IsVisible = !collapsed;
         if (this.FindControl<Button>("SidebarToggleButton") is { } toggle)
         {
@@ -79,7 +79,7 @@ public sealed partial class MainWindow
 
     internal void ToggleProjectFilter()
     {
-        ShowProjectFilter(this.FindControl<TextBox>("ProjectFilter") is not { IsVisible: true });
+        ShowProjectFilter(TryFind<TextBox>("ProjectFilter") is not { IsVisible: true });
     }
 
     private void CloseFilterClick(object? sender, RoutedEventArgs e) => ShowProjectFilter(false);
@@ -87,9 +87,9 @@ public sealed partial class MainWindow
     /// <summary>The search field takes over the header row, then the row returns to its normal icons.</summary>
     internal void ShowProjectFilter(bool show)
     {
-        if (this.FindControl<TextBox>("ProjectFilter") is not { } filter) return;
+        if (TryFind<TextBox>("ProjectFilter") is not { } filter) return;
         if (_settings.SidebarCollapsed && show) { _settings.SidebarCollapsed = false; ApplySidebarState(); }
-        if (this.FindControl<Grid>("SidebarHeader") is { } header) header.IsVisible = !show;
+        if (TryFind<Grid>("SidebarHeader") is { } header) header.IsVisible = !show;
         filter.IsVisible = show;
         if (show)
         {

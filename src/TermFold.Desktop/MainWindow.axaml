@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:atom="https://atomui.net"
              xmlns:antdicons="https://atomui.net/icons/antdesign"
+             xmlns:controls="clr-namespace:TermFold.Desktop.Controls"
              xmlns:l10n="clr-namespace:TermFold.Desktop.Localization"
              x:Class="TermFold.Desktop.MainWindow"
              Title="TermFold"
@@ -37,31 +38,7 @@
 
   <Grid RowDefinitions="*,Auto">
     <Grid Name="BodyGrid" ColumnDefinitions="248,6,*,Auto">
-      <Border Name="SidebarPane" Background="{DynamicResource SurfaceContainer}">
-        <Grid RowDefinitions="Auto,*">
-          <Grid Margin="14,8,8,6">
-            <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto">
-              <atom:TextBlock Text="{l10n:Tr Sidebar.Projects}" Classes="eyebrow" VerticalAlignment="Center"/>
-              <atom:Button Grid.Column="1" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=FilterOutlined}"
-                           Click="FilterToggleClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.FilterTip}" AutomationProperties.Name="{l10n:Tr A11y.SearchProjects}"/>
-              <atom:Button Grid.Column="2" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=FolderAddOutlined}"
-                           Click="AddProjectClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.AddProjectTip}" AutomationProperties.Name="{l10n:Tr A11y.AddProject}"/>
-            </Grid>
-            <atom:LineEdit Name="ProjectFilter" IsVisible="False" SizeType="Small" IsAllowClear="True"
-                           AutomationProperties.Name="{l10n:Tr A11y.FilterProjects}" PlaceholderText="{l10n:Tr Sidebar.FilterPlaceholder}"
-                           InnerLeftContent="{antdicons:AntDesignIconProvider Kind=FilterOutlined}"
-                           TextChanged="FilterChanged" KeyDown="FilterKeyDown"/>
-          </Grid>
-          <Grid Grid.Row="1">
-            <atom:ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Name="ProjectList" Spacing="1" Margin="6,0,6,10"/></atom:ScrollViewer>
-            <StackPanel Name="ProjectEmptyState" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" Spacing="12">
-              <atom:Empty Name="ProjectEmpty" SizeType="Small" PresetImage="Simple"/>
-              <atom:Button Name="ClearProjectFilterButton" Content="{l10n:Tr Sidebar.ClearFilter}" IsVisible="False" HorizontalAlignment="Center" Click="ClearProjectFilterClick"/>
-              <atom:Button Name="AddFirstProjectButton" Content="{l10n:Tr Sidebar.AddProject}" ButtonType="Primary" IsVisible="False" HorizontalAlignment="Center" Click="AddProjectClick"/>
-            </StackPanel>
-          </Grid>
-        </Grid>
-      </Border>
+      <controls:SidebarPanel x:Name="SidebarPanelControl"/>
       <Grid Grid.Column="1" Name="SidebarSplitter" Background="{DynamicResource SurfaceLayout}" Cursor="SizeWestEast"
             PointerPressed="SidebarSplitterPressed" PointerMoved="SidebarSplitterMoved" PointerReleased="SidebarSplitterReleased">
         <Border Width="1" Background="{DynamicResource SurfaceLine}" HorizontalAlignment="Center"/>

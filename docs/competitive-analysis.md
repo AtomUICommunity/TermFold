@@ -482,7 +482,7 @@ TermFold (UI)          264.4 MB WS   188 MB Private   60 线程   846 句柄
 | P1 | AtomUI 裁剪（只引用实际用到的控件） | 内存 -10~30 MB | 中 | 待做 |
 | P2 | `DOTNET_GCConserveMemory=5` | 内存 -10~20% | 1 行 | 待做 |
 | P2 | 延迟启动 Host（首个终端才 spawn） | 启动 -200 ms | 小 | 待做 |
-| P3 | Native AOT | 启动 -70% / 内存 -40% | 大（AtomUI 可能不兼容） | 待评估 |
+| P3 | Native AOT | 启动 -70% / 内存 -40% | 大（AtomUI 可能不兼容） | ✅ 已于 0.2.4 默认发布 |
 
 ### 9.6 复现脚本
 
@@ -507,6 +507,8 @@ Get-Process TermFold.SessionHost -EA SilentlyContinue | Stop-Process -Force
 ```
 
 ### 9.7 待补测（需要安装竞品）
+
+- **2026-12-14 同机复测（`0.2.7` Release JIT 构建，Windows 本机）**：`TermFold.exe` 首窗口 1339 ms、Desktop WS 290.5 MB + SessionHost WS 45.9 MB（合计 336.4 MB，不含 NativeAOT）；同机运行中 `WindowsTerminal.exe` 单进程 WS 101.5 MB。
 
 | 竞品 | 技术栈 | 预期量级 | 状态 |
 |---|---|---|---|

@@ -60,7 +60,10 @@ public sealed partial class MainWindow : Window
     private bool HasTray => _windowsTray is not null || _tray?.Icon is not null;
     private ProjectProfile? Project => _projects.FirstOrDefault(p => p.Id == _layout.SelectedProjectId);
     private SessionInfo? Session => _sessions.FirstOrDefault(s => s.Id == _layout.SelectedSessionId);
-    private T C<T>(string name) where T : Control => this.FindControl<T>(name)!;
+    private T? TryFind<T>(string name) where T : Control =>
+        this.FindControl<T>(name)
+        ?? this.FindControl<Controls.SidebarPanel>("SidebarPanelControl")?.FindChild<T>(name);
+    private T C<T>(string name) where T : Control => TryFind<T>(name)!;
 
     public MainWindow()
     {
@@ -71,6 +74,12 @@ public sealed partial class MainWindow : Window
         TransparencyBackgroundFallback = Brushes.Black;
         Background = Brushes.Transparent;
         AvaloniaXamlLoader.Load(this);
+        var sidebar = C<Controls.SidebarPanel>("SidebarPanelControl");
+        sidebar.FilterToggleRequested += FilterToggleClick;
+        sidebar.AddProjectRequested += AddProjectClick;
+        sidebar.ClearFilterRequested += ClearProjectFilterClick;
+        sidebar.FilterTextChanged += FilterChanged;
+        sidebar.FilterKeyDownRequested += FilterKeyDown;
 
         Opened += async (_, _) =>
         {
