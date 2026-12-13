@@ -37,6 +37,7 @@ public sealed partial class MainWindow
             if (!force && PathEquals(directory, _gitStatusDirectory) && DateTimeOffset.UtcNow - _gitLastRefresh < TimeSpan.FromSeconds(15)) return;
             if (!PathEquals(directory, _gitStatusDirectory))
             {
+                _gitLastRefresh = default;
                 _gitStatusDirectory = directory;
                 _gitStatus = null;
                 _gitStatusError = null;

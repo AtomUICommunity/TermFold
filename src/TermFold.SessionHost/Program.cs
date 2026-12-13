@@ -59,7 +59,7 @@ internal sealed class HostLog(string path, bool enabled = true)
                 File.AppendAllText(path, $"{DateTimeOffset.Now:O} {message}{System.Environment.NewLine}");
             }
         }
-        catch (IOException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
     }
 }
 
@@ -79,6 +79,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private readonly ConcurrentDictionary<string, byte> _restarting = new(StringComparer.Ordinal);
     private long _revision;
     private long _savedRevision;
+    private bool _preserveOriginal;
     private void MarkDirty() => Interlocked.Increment(ref _revision);
 
     private void BroadcastEvent(SessionEvent ev)
@@ -110,10 +111,18 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     {
         try
         {
-            if (!File.Exists(statePath)) return;
             var processEnvironment = System.Environment.GetEnvironmentVariables();
-            foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()) ?? [])
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(statePath));
+            foreach (var row in document.RootElement.EnumerateArray())
             {
+                SessionInfo? info;
+                try { info = System.Text.Json.JsonSerializer.Deserialize(row, ProtocolJsonContext.TypeInfo<SessionInfo>()); }
+                catch (System.Text.Json.JsonException) { _preserveOriginal = true; continue; }
+                if (info?.Launch?.Environment is null || string.IsNullOrWhiteSpace(info.Id) || _history.ContainsKey(info.Id))
+                {
+                    _preserveOriginal = true;
+                    continue;
+                }
                 // Older builds persisted the full inherited environment. Drop entries that still match
                 // this process so tokens/PATH from an old state file do not survive an upgrade.
                 var kept = info.Launch.Environment
@@ -125,7 +134,15 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     Launch = info.Launch with { Environment = kept }
                 };
             }
-        }catch (Exception ex) { log.Write($"state load: {ex.Message}"); }
+            if (_preserveOriginal) log.Write("state load: skipped invalid or duplicate records");
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception ex)
+        {
+            _preserveOriginal = true;
+            log.Write($"state load: {ex.GetType().Name}");
+        }
     }
     private void SaveState()
     {
@@ -137,6 +154,12 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 if (revision == _savedRevision) return;
                 var target = Path.GetFullPath(statePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                if (_preserveOriginal)
+                {
+                    File.Copy(target, target + ".invalid-" + Guid.NewGuid().ToString("N"));
+                    _preserveOriginal = false;
+                    log.Write("state save: preserved original state before replacement");
+                }
                 File.WriteAllText(target + ".tmp", System.Text.Json.JsonSerializer.Serialize(Snapshot().ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()));
                 File.Move(target + ".tmp", target, overwrite: true);
                 _savedRevision = revision;

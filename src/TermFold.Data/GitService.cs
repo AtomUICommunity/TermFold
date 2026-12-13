@@ -24,13 +24,15 @@ public sealed class GitService
     {
         var result = await RunAsync(workingDirectory, new[] { "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=all" }, cancellationToken);
         if (!result.Succeeded) return new(false, null, false, Array.Empty<GitStatusEntry>(), result.ExitCode, result.TimedOut, result.Truncated, result.Error);
-        var records = result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        // A capped capture can end inside a path. Only consume NUL-terminated fields.
+        var records = result.Output.Split('\0');
+        var completeCount = records.Length - 1;
         string? branch = null;
         var detached = false;
         var ahead = 0;
         var behind = 0;
         var entries = new List<GitStatusEntry>();
-        for (var i = 0; i < records.Length; i++)
+        for (var i = 0; i < completeCount; i++)
         {
             var record = records[i];
             if (record.StartsWith("## ", StringComparison.Ordinal))
@@ -60,7 +62,11 @@ public sealed class GitService
             }
             if (record.Length < 4) continue;
             string? original = null;
-            if ((record[0] is 'R' or 'C' || record[1] is 'R' or 'C') && i + 1 < records.Length) original = records[++i];
+            if (record[0] is 'R' or 'C' || record[1] is 'R' or 'C')
+            {
+                if (++i >= completeCount) break;
+                original = records[i];
+            }
             entries.Add(new(record[0], record[1], record[3..], original));
         }
         return new(true, branch, detached, entries, result.ExitCode, false, result.Truncated, null, ahead, behind);

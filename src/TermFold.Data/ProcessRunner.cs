@@ -51,8 +51,11 @@ internal static class ProcessRunner
         }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
-        var stdout = CaptureAsync(process.StandardOutput, cts.Token);
-        var stderr = CaptureAsync(process.StandardError, cts.Token);
+        // Accessing the redirected readers transfers responsibility for closing their pipes to us.
+        using var outputReader = process.StandardOutput;
+        using var errorReader = process.StandardError;
+        var stdout = CaptureAsync(outputReader, cts.Token);
+        var stderr = CaptureAsync(errorReader, cts.Token);
         try
         {
             await process.WaitForExitAsync(cts.Token);
