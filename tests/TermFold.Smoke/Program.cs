@@ -404,6 +404,15 @@ static async Task<int> SmokeAsync(string[] args)
     }
     catch (Exception ex)
     {
+        // Public CI annotations must not include PTY output, environment values or local paths.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+        {
+            var locations = new StackTrace(ex, true).GetFrames()
+                .Where(frame => frame.GetFileLineNumber() > 0)
+                .Select(frame => $"{Path.GetFileName(frame.GetFileName())}:{frame.GetFileLineNumber()}")
+                .Take(5);
+            Console.Error.WriteLine($"::warning title=Session smoke failure::{ex.GetType().Name} at {string.Join(" > ", locations)}");
+        }
         Console.Error.WriteLine(ex);
         DumpHostLog(temp);
         Console.Error.WriteLine("Smoke artifacts: " + temp);
