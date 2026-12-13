@@ -184,21 +184,46 @@ public sealed class SessionClient : IDisposable
     public async Task SubscribeEventsAsync(Func<SessionEvent, Task> onEvent, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        using var pipe = NewPipe();
-        using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        connectTimeout.CancelAfter(_options.RequestTimeout);
-        await pipe.ConnectAsync(connectTimeout.Token).ConfigureAwait(false);
-        using var reader = Wire.Reader(pipe);
-        using var writer = Wire.Writer(pipe);
-        var id = Guid.NewGuid().ToString("N");
-        await Wire.WriteAsync(writer, Message.Create(id, "subscribe-events"), connectTimeout.Token).ConfigureAwait(false);
-        var reply = await Wire.ReadAsync(reader, connectTimeout.Token).ConfigureAwait(false) ?? throw new SessionException("Host disconnected during subscribe-events", ErrorCodes.HostDisconnected);
-        CheckReply(reply, id);
-        while (await Wire.ReadAsync(reader, cancellationToken).ConfigureAwait(false) is { } msg)
+        var (pipe, reader, writer) = await OpenEventSubscriptionAsync(cancellationToken).ConfigureAwait(false);
+        using (pipe)
+        using (reader)
+        using (writer)
         {
-            if (msg.Action != "event") throw new SessionException($"Unexpected event action '{msg.Action}'", ErrorCodes.UnexpectedResponse);
-            await onEvent(msg.Get<SessionEvent>()).ConfigureAwait(false);
+            while (await Wire.ReadAsync(reader, cancellationToken).ConfigureAwait(false) is { } msg)
+            {
+                if (msg.Action != "event") throw new SessionException($"Unexpected event action '{msg.Action}'", ErrorCodes.UnexpectedResponse);
+                await onEvent(msg.Get<SessionEvent>()).ConfigureAwait(false);
+            }
         }
+    }
+
+    private async Task<(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer)> OpenEventSubscriptionAsync(CancellationToken cancellationToken)
+    {
+        try { return await OpenEventSubscriptionOnceAsync(cancellationToken).ConfigureAwait(false); }
+        catch (Exception ex) when (IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            return await OpenEventSubscriptionOnceAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer)> OpenEventSubscriptionOnceAsync(CancellationToken cancellationToken)
+    {
+        var pipe = NewPipe();
+        try
+        {
+            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            connectTimeout.CancelAfter(_options.RequestTimeout);
+            await pipe.ConnectAsync(connectTimeout.Token).ConfigureAwait(false);
+            var reader = Wire.Reader(pipe);
+            var writer = Wire.Writer(pipe);
+            var id = Guid.NewGuid().ToString("N");
+            await Wire.WriteAsync(writer, Message.Create(id, "subscribe-events"), connectTimeout.Token).ConfigureAwait(false);
+            var reply = await Wire.ReadAsync(reader, connectTimeout.Token).ConfigureAwait(false) ?? throw new SessionException($"Host disconnected during subscribe-events{HostState()}", ErrorCodes.HostDisconnected);
+            CheckReply(reply, id);
+            return (pipe, reader, writer);
+        }
+        catch { pipe.Dispose(); throw; }
     }
 
     private NamedPipeClientStream NewPipe() => new(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

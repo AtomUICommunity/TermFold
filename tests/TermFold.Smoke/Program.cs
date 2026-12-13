@@ -364,7 +364,19 @@ static async Task<int> SmokeAsync(string[] args)
             using var subCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var events = new System.Threading.Channels.Channel<SessionEvent>[1];
             events[0] = System.Threading.Channels.Channel.CreateUnbounded<SessionEvent>();
-            var subTask = Task.Run(() => client.SubscribeEventsAsync(ev => { events[0].Writer.TryWrite(ev); return Task.CompletedTask; }, subCts.Token));
+            var subTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await client.SubscribeEventsAsync(ev => { events[0].Writer.TryWrite(ev); return Task.CompletedTask; }, subCts.Token);
+                    events[0].Writer.TryComplete();
+                }
+                catch (Exception ex)
+                {
+                    events[0].Writer.TryComplete(ex);
+                    throw;
+                }
+            });
             var snap = await events[0].Reader.ReadAsync(subCts.Token);
             Check(snap.Kind == "snapshot" && snap.Sessions is not null, "subscribe-events pushes initial snapshot");
             var evSession = await client.CreateAsync(spec with { Id = "ev-check", Name = "EventCheck" });

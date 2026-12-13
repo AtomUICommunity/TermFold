@@ -210,20 +210,28 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
             try { while (true) { await Task.Delay(500, _stopping.Token); SaveState(); } }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         });
+        // Keep a standby listener constructed while accepting so Unix NamedPipeServerStream never drops
+        // its shared socket refcount to zero and unlinks the socket between consecutive client connects.
+        var nextPipe = CreateServerPipe();
         try
         {
             while (!_stopping.IsCancellationRequested)
             {
-                var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                var standby = CreateServerPipe();
+                var pipe = nextPipe;
+                nextPipe = standby;
                 try { await pipe.WaitForConnectionAsync(_stopping.Token); }
                 catch { pipe.Dispose(); throw; }
                 _ = ServeAsync(pipe);
             }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
-        finally { _stopping.Cancel(); await persistence; SaveState(); }
+        finally { nextPipe.Dispose(); _stopping.Cancel(); await persistence; SaveState(); }
     }
+
+    private NamedPipeServerStream CreateServerPipe() => new(pipeName, PipeDirection.InOut,
+        NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     private HostedSession Get(string id) => _sessions.TryGetValue(id, out var session) ? session : throw new KeyNotFoundException($"Session '{id}' does not exist");
 
