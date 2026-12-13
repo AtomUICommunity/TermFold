@@ -314,8 +314,8 @@ public sealed partial class MainWindow
         {
             (Localization.Strings.T("Palette.NewSession"),NewSessionAsync),
             (Localization.Strings.T("Palette.NewWorkspace"),NewWorkspaceAsync),
-            (Localization.Strings.T("Palette.SplitVertical"),() => CreateShellAsync("vertical")),
-            (Localization.Strings.T("Palette.SplitHorizontal"),() => CreateShellAsync("horizontal")),
+            (Localization.Strings.T("Palette.SplitVertical"),() => ExecuteShortcutAsync("pane.split-vertical")),
+            (Localization.Strings.T("Palette.SplitHorizontal"),() => ExecuteShortcutAsync("pane.split-horizontal")),
             (Localization.Strings.T("Palette.SinglePane"),SinglePaneAsync),
             (Localization.Strings.T("Palette.RestartSession"),() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
             (Localization.Strings.T("Palette.ResumeSession"),() => Session is {} resumeTarget ? RestartSessionAsync(resumeTarget.Id, resume: true) : Task.CompletedTask),
@@ -325,7 +325,7 @@ public sealed partial class MainWindow
             (Localization.Strings.T("Palette.CloseSession"),Session is {} closing ? () => CloseSessionAsync(closing.Id) : () => Task.CompletedTask),
             (Localization.Strings.T("Palette.OpenFolder"),OpenWorkspaceFolderAsync),
             (Localization.Strings.T("Palette.ToggleInspector"),() => { InspectorClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.NewTool"),NewToolSessionAsync),
+            (Localization.Strings.T("Palette.NewTool"),() => ExecuteShortcutAsync("terminal.pick-tool")),
             (Localization.Strings.T("Palette.AddProject"),() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             (Localization.Strings.T("Sidebar.AddProject"),() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             (Localization.Strings.T("Palette.Settings"),() => { SettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
@@ -349,10 +349,34 @@ public sealed partial class MainWindow
             (Localization.Strings.T("Palette.Quit"),() => { Quit(); return Task.CompletedTask; }),
             (Localization.Strings.T("Palette.QuitAll"),QuitAllAsync)
         };
-        actions.AddRange(_sessions.Select(session => (Localization.Strings.F("Palette.SwitchSession", session.Name),(Func<Task>)(() => SelectSessionAsync(session)))));
-        actions.AddRange(_layout.WorkspaceTabs.Select(workspace => (Localization.Strings.F("Palette.SwitchWorkspace", workspace.Name),(Func<Task>)(() => SelectWorkspaceAsync(workspace)))));
-        // Deduplicate identical titles while keeping the richer command first.
+        foreach (var command in ShortcutMap.ExtraPaletteCommands)
+            actions.Add((command.Label, () => ExecuteShortcutAsync(command.Id)));
+        // Only static commands are aliases. Two identically named terminals are distinct destinations.
         var unique = actions.GroupBy(action => action.Title, StringComparer.Ordinal).Select(group => group.First()).ToList();
+        var projectNames = _projects.ToDictionary(p => p.Id, p => p.Name);
+        var owners = new Dictionary<string, string>();
+        foreach (var workspace in _layout.WorkspaceTabs)
+        {
+            foreach (var id in PaneLayout.SessionIds(workspace.Panes)) owners.TryAdd(id, workspace.Name);
+            var title = string.Join(" / ", projectNames.GetValueOrDefault(workspace.ProjectId), workspace.Name);
+            unique.Add((Localization.Strings.F("Palette.SwitchWorkspace", title), () => SelectWorkspaceAsync(workspace)));
+        }
+        var destinations = _sessions.Where(session => session.ProjectId is not null && projectNames.ContainsKey(session.ProjectId))
+            .Select(session => new PaletteDestination(session.Id, projectNames[session.ProjectId!], owners.GetValueOrDefault(session.Id),
+                DisplayPaneTitle(session), session.State, session.AgentState, session.LastCommandExitCode, session.AttentionAt)).ToArray();
+        async Task Jump(string id, bool attentionOnly)
+        {
+            var target = _sessions.FirstOrDefault(candidate => candidate.Id == id);
+            if (target?.ProjectId is not { } project || !_projects.Any(p => p.Id == project)
+                || (attentionOnly && !PaletteDestination.NeedsAttention(target.State, target.AgentState, target.LastCommandExitCode)))
+            {
+                Notice(Localization.Strings.T("Palette.TargetChanged"), true);
+                return;
+            }
+            await SelectSessionAsync(target);
+        }
+        foreach (var item in destinations)
+            unique.Add((Localization.Strings.F("Palette.SwitchSession", item.Label), () => Jump(item.Id, false)));
         var buttons = new List<Button>();
         var current = 0;
         List<(string Title, Func<Task> Run)> visible = [];
@@ -383,15 +407,24 @@ public sealed partial class MainWindow
         void Filter()
         {
             var text = (search.Text ?? "").Trim();
-            var ranked = unique
+            if (text.StartsWith('!') || text.StartsWith('！'))
+            {
+                visible = [];
+                foreach (var item in PaletteDestination.Pending(destinations, text[1..]))
+                {
+                    var reason = item.Agent == "blocked" ? Localization.Strings.T("Palette.Blocked")
+                        : Localization.Strings.F("Palette.Failed", item.ExitCode);
+                    visible.Add(($"{reason}  ·  {item.Label}", () => Jump(item.Id, true)));
+                }
+            }
+            else visible = unique
                 .Select(action => (action, score: text.Length == 0 ? 1
                     : action.Title.StartsWith(text, StringComparison.OrdinalIgnoreCase) ? 3
                     : action.Title.Contains(text, StringComparison.OrdinalIgnoreCase) ? 2 : -1))
                 .Where(item => item.score > 0)
                 .OrderByDescending(item => item.score)
                 .ThenBy(item => item.action.Title, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            visible = ranked.Select(item => item.action).ToList();
+                .Select(item => item.action).ToList();
             current = 0; buttons.Clear(); list.Children.Clear();
             if (visible.Count == 0)
             {

@@ -1228,14 +1228,12 @@ public sealed partial class MainWindow : Window
     internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {
-        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox && !IsAlwaysAvailableShortcut(e.Key, e.KeyModifiers))
+        var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
+        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox &&
+            action is not ("terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset"))
             return;
-        if (ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, e.Key, e.KeyModifiers)) is { } matched)
-        { e.Handled = true; await Guard(() => ExecuteShortcutAsync(matched.Id)); return; }
-        // Alt+Enter is Windows Terminal's second default gesture for fullscreen; the rebindable catalog only
-        // stores one gesture per command, so the alias is kept here.
-        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Alt)
-        { e.Handled = true; ToggleFullScreen(); return; }
+        if (action is not null)
+        { e.Handled = true; await Guard(() => ExecuteShortcutAsync(action)); return; }
         // Windows Terminal's ctrl+alt+1..8 activates tab N; workspace count is dynamic, so it is handled here
         // instead of adding eight entries to the rebindable catalog.
         if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) && DigitIndex(e.Key) is { } workspaceIndex)
@@ -1426,14 +1424,16 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private bool IsAlwaysAvailableShortcut(Key key, KeyModifiers modifiers) =>
-        ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, key, modifiers))?.Id
-            is "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset";
     internal async Task ExecuteShortcutAsync(string id)
     {
         switch (id)
         {
             case "terminal.new": await NewSessionAsync(); break;
+            case "terminal.pick-tool": await NewToolSessionAsync(); break;
+            case "workspace.last":
+                if (_layout.WorkspaceTabs.LastOrDefault(w => w.ProjectId == _layout.SelectedProjectId) is { } lastWorkspace)
+                    await SelectWorkspaceAsync(lastWorkspace);
+                break;
             case "pane.duplicate": await DuplicateSessionAsync(); break;
             case "session.reopen": await ReopenLastClosedAsync(); break;
             case "pane.broadcast": ToggleBroadcastInput(); break;

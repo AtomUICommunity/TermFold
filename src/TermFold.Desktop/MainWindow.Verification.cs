@@ -203,6 +203,26 @@ public sealed partial class MainWindow
             _settings.Shortcuts = defaultShortcuts; RefreshShortcuts();
             if (!ShortcutMatches("terminal.new", Key.T, KeyModifiers.Control | KeyModifiers.Shift))
                 throw new Exception("Restoring defaults did not restore the built-in gesture.");
+            var wtDefaults = ShortcutMap.Resolve(null);
+            var ctrlAlt = KeyModifiers.Control | KeyModifiers.Alt;
+            var ctrlShift = KeyModifiers.Control | KeyModifiers.Shift;
+            if (ShortcutMap.ActionFor(wtDefaults, Key.D9, ctrlAlt) != "workspace.last"
+                || ShortcutMap.ActionFor(wtDefaults, Key.NumPad9, ctrlAlt) != "workspace.last"
+                || ShortcutMap.ActionFor(wtDefaults, Key.Space, ctrlShift) != "terminal.pick-tool"
+                || ShortcutMap.ActionFor(wtDefaults, Key.Add, KeyModifiers.Control) != "terminal.zoom-in"
+                || ShortcutMap.ActionFor(wtDefaults, Key.Subtract, KeyModifiers.Control) != "terminal.zoom-out"
+                || ShortcutMap.ActionFor(wtDefaults, Key.NumPad0, KeyModifiers.Control) != "terminal.zoom-reset"
+                || ShortcutMap.ActionFor(wtDefaults, Key.C, KeyModifiers.Control) is not null
+                || ShortcutMap.ActionFor(wtDefaults, Key.Space, KeyModifiers.Control) is not null
+                || !ShortcutMap.ExtraPaletteCommands.Any(c => c.Id == "pane.resize-up")
+                || ShortcutMap.ExtraPaletteCommands.Any(c => c.Id == "palette.open"))
+                throw new InvalidOperationException("Windows Terminal gesture and palette regression");
+            var wtOverrides = ShortcutMap.Resolve(new Dictionary<string,string>
+                { ["terminal.new"] = "Ctrl+Alt+9", ["terminal.zoom-in"] = "F8", ["workspace.next"] = "Ctrl+Subtract" });
+            if (ShortcutMap.ActionFor(wtOverrides, Key.D9, ctrlAlt) != "terminal.new"
+                || ShortcutMap.ActionFor(wtOverrides, Key.Add, KeyModifiers.Control) is not null
+                || ShortcutMap.ActionFor(wtOverrides, Key.Subtract, KeyModifiers.Control) != "workspace.next")
+                throw new InvalidOperationException("Custom shortcut precedence regression");
             if (!ShortcutMap.TryParse("ctrl+alt+t", out var parsedKey, out var parsedModifiers)
                 || parsedKey != Key.T || parsedModifiers != (KeyModifiers.Control | KeyModifiers.Alt)
                 || ShortcutMap.Format("ctrl+alt+t") != "Ctrl+Alt+T"

@@ -58,8 +58,44 @@ internal static class ShortcutMap
         new("window.material-cycle", "循环切换透明材质", Key.M, KeyModifiers.Control | KeyModifiers.Alt),
         new("window.opacity-up", "提高窗口背景不透明度", Key.Up, KeyModifiers.Control | KeyModifiers.Alt),
         new("window.opacity-down", "降低窗口背景不透明度", Key.Down, KeyModifiers.Control | KeyModifiers.Alt),
-        new("window.opacity-reset", "恢复窗口背景不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt)
+        new("window.opacity-reset", "恢复窗口背景不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt),
+        new("workspace.last", "切换到当前项目最后一个工作区", Key.D9, KeyModifiers.Control | KeyModifiers.Alt),
+        new("terminal.pick-tool", "选择工具新建终端", Key.Space, KeyModifiers.Control | KeyModifiers.Shift)
     ];
+
+    public static IEnumerable<ShortcutCommand> ExtraPaletteCommands => Commands.Where(command => command.Id is
+        "pane.duplicate" or "pane.focus-previous" or "workspace.next" or "workspace.previous" or "workspace.last"
+        or "workspace.rename" or "window.fullscreen" or "window.material-cycle"
+        || command.Id.StartsWith("pane.focus-", StringComparison.Ordinal)
+        || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
+        || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
+        || command.Id.StartsWith("terminal.zoom-", StringComparison.Ordinal)
+        || command.Id.StartsWith("window.opacity-", StringComparison.Ordinal));
+
+    public static string? ActionFor(IReadOnlyDictionary<string, (Key Key, KeyModifiers Modifiers)> map, Key key, KeyModifiers modifiers)
+    {
+        // An explicit assignment from an older settings file wins over newly introduced defaults.
+        string? fallback = null;
+        foreach (var command in Commands)
+        {
+            if (!Matches(map, command.Id, key, modifiers)) continue;
+            if (command.Key != key || command.Modifiers != modifiers) return command.Id;
+            fallback ??= command.Id;
+        }
+        if (fallback is not null) return fallback;
+        string? alias = (key, modifiers) switch
+        {
+            (Key.Add, KeyModifiers.Control) => "terminal.zoom-in",
+            (Key.Subtract, KeyModifiers.Control) => "terminal.zoom-out",
+            (Key.NumPad0, KeyModifiers.Control) => "terminal.zoom-reset",
+            (Key.NumPad9, KeyModifiers.Control | KeyModifiers.Alt) => "workspace.last",
+            (Key.Enter, KeyModifiers.Alt) => "window.fullscreen",
+            _ => null
+        };
+        if (alias is null) return null;
+        var original = Commands.First(command => command.Id == alias);
+        return Matches(map, alias, original.Key, original.Modifiers) ? alias : null;
+    }
 
     /// <summary>Resolves overrides on top of the defaults; unusable overrides fall back silently.</summary>
     public static Dictionary<string, (Key Key, KeyModifiers Modifiers)> Resolve(IReadOnlyDictionary<string, string>? overrides)
@@ -145,7 +181,8 @@ internal static class ShortcutMap
                 default: return false;
             }
         }
-        if (!Enum.TryParse<Key>(NormalizeKeyName(keyText), ignoreCase: true, out key)) return false;
+        if (keyText.Length == 1 && char.IsAsciiDigit(keyText[0])) keyText = "D" + keyText;
+        if (!Enum.TryParse<Key>(NormalizeKeyName(keyText), ignoreCase: true, out key) || !Enum.IsDefined(key)) return false;
         return key is not (Key.None or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin);
     }
 

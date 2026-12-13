@@ -34,12 +34,12 @@
 
 ### Why TermFold
 
-- **Sessions outlive the UI.** `TermFold.SessionHost` owns the PTYs, so closing the window (or crashing) never kills a running build, agent or REPL. Reopen and every pane replays its buffer and reattaches.
+- **Sessions outlive the UI.** Choose **Quit UI** to leave builds, agents and shells running in `TermFold.SessionHost`. Reopen TermFold to reattach. Replay is bounded and can be disabled.
 - **Every pane carries its own identity.** `OSC 0/2` titles, `OSC 133/633` command boundaries and exit codes, attention cues from `OSC 9/99/1337`: the sidebar shows a "needs you" inbox that jumps straight to the blocked pane.
 - **An agent-friendly control plane.** The `termfold` CLI (`list` / `new` / `send` / `wait` / `events` / `state` / `hook-snippet`) talks to the same host, and spawned processes get `TERMFOLD_SESSION_ID` + `TERMFOLD_PIPE` injected, so scripts and AI agents can drive or observe panes without screen-scraping.
 - **One process, one tray icon.** Since 0.2.2 a second launch surfaces the running window instead of starting a rival instance, and the tray menu is a real native menu with both "quit the UI" and "quit everything".
 
-### What's new in 0.2.2
+### Windows integration since 0.2.2
 
 - **Native Windows tray**: built on `Shell_NotifyIcon` + `TrackPopupMenuEx` instead of Avalonia's themed popup, so right-click actually opens a menu; it survives Explorer restarts and restores the window on left click.
 - **Real "quit the application"**: the tray menu and the command palette now offer *quit everything* (stops the host, ends the PTYs) next to *quit the UI* (keeps background sessions).
@@ -53,38 +53,60 @@ Everything from 0.2.x is still here: AtomUI-native dialogs and five token-driven
 
 | Platform | Package |
 | --- | --- |
-| Windows 10/11 x64 | `TermFold-0.2.2-win-x64-setup.exe` (per-user install, no admin) or `…-win-x64.zip` for the self-updater |
-| Ubuntu 24.04 / Debian / Fedora / RHEL / Arch | `.deb`, `.rpm`, `.pkg.tar.zst`, portable `.tar.gz` |
+| Windows 10/11 x64 | Choose `*-win-x64-setup.exe` for a per-user install. The ZIP is the update payload. |
+| Linux x64 | Choose `.deb` for Ubuntu/Debian, `.rpm` for Fedora, `.pkg.tar.zst` for Arch, or extract the portable `.tar.gz` and run `./TermFold`. |
 | macOS 12+ | `.dmg` (arm64 / x64) or portable `.tar.gz` |
 
-Download from [Releases](https://github.com/AtomUICommunity/TermFold/releases/latest); each asset ships a `.sha256`. The app checks the stable channel (`stable.json` on the `channel-stable` release) and can download, verify (ECDSA-signed manifest + SHA-256) and install updates itself. macOS builds are unsigned: right-click → Open, or `xattr -dr com.apple.quarantine`.
+Download from [Releases](https://github.com/AtomUICommunity/TermFold/releases/latest). Compare the package hash (`Get-FileHash` on Windows, `sha256sum` on Linux, `shasum -a 256` on macOS) with the matching `.sha256`. On macOS use `osx-arm64` for Apple silicon or `osx-x64` for Intel. Drag TermFold from the disk image to Applications. Builds are unsigned; follow your system's security policy.
+
+### First workspace
+
+1. Open TermFold, create a workspace and choose a project directory. Start a terminal and run your usual shell command. Install any agent CLI separately.
+2. Split the pane to run tests alongside the first command. Check that broadcast input is off before typing a command intended for just one pane.
+3. In Settings, choose English, Simplified Chinese or Traditional Chinese. The Windows installer has a separate language selection (English or Simplified Chinese).
+4. Choose **Quit UI** and reopen to reconnect. **Quit everything** stops the host and its terminals. Save work before installing updates.
+
+### Recovery and limits
+
+If a session appears disconnected, reopen the UI first. After a reboot or host failure, history can restore launch settings, not process memory. Review the command before restarting: repeating a build or deployment may have side effects. If history contains invalid entries, TermFold keeps valid records where possible and backs up the original as `*.invalid-<id>` before replacing it. Treat backups as private; they may contain paths and environment values. A truncated Git status is a partial list: run `git status` in the project for the full result.
 
 ### Build and test
 
-Requires .NET SDK 10.0.403+ (NativeAOT) and PowerShell 7.
+Run from the repository root in PowerShell 7 with a compatible .NET 10 SDK (10.0.403 or later for Native AOT). The release workflow publishes the desktop, host and CLI with Native AOT on each target OS. The packages do not need a separate .NET installation. Keep the `host/`, `cli/` and native libraries together. For local AOT builds install MSVC Desktop development with C++ and Windows SDK, Linux Clang and zlib headers, or Xcode command line tools on macOS. The commands below target Windows x64.
 
 ```powershell
 ./scripts/run.ps1 -Release                       # build and launch
 
-dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release   # data & diagnostics (91 checks)
+dotnet build TermFold.slnx -c Release
+dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
+dotnet run --project tests/GitChecks -c Release   # requires Git
+./tests/VerifyHostRecovery.ps1 -HostDll src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost.dll
 dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$PWD/src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost.exe"  # PTY lifecycle
-./scripts/verify-ui.ps1 -Configuration Release    # Windows UI acceptance (64 checks, real window + real host)
+./scripts/verify-ui.ps1 -Configuration Release    # opens a real window
 
 ./scripts/publish.ps1 -Runtime win-x64 -SelfContained   # ReadyToRun + TieredPGO
 ./scripts/publish.ps1 -Runtime win-x64 -Aot             # NativeAOT
-./scripts/package.ps1 -Runtime win-x64                  # installer, zip, checksums
+dotnet run --project tests/HostRace -c Release --artifacts-path tests/HostRace/obj/race -- artifacts/TermFold-win-x64-aot/host/TermFold.SessionHost.exe
+./scripts/package.ps1 -Runtime win-x64 -Aot -SkipPublish  # reuse verified output; requires Inno Setup
 ```
 
-> The session host keeps running in the background. If a `Debug` build refuses to overwrite `bin/Debug/net10.0/host/TermFold.SessionHost.exe`, use `-Release` or run `TermFold.exe --shutdown-host` first.
+> If a Debug host locks build output, use a separate Release build. `TermFold.exe --shutdown-host` ends running sessions; save work first.
 
 ### Keyboard shortcuts
+
+Press `Ctrl+Shift+P` and enter `!` or `！` to find sessions needing attention across projects. Try `! web shell` to match multiple words in a project, workspace or terminal label. Check the project and workspace before selecting a result. If its status changed, reopen the palette. Waiting and command failure indicators depend on the shell or agent reporting its state.
+
+These are defaults. Custom bindings take priority. See the [keyboard comparison](docs/terminal-keyboard-comparison.md). Run `dotnet run --project tests/PaletteChecks -c Release` to check filtering.
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+Shift+P` | Command palette |
+| `Ctrl+Shift+Space` | Choose a tool for a new terminal |
+| `Ctrl+Alt+9` | Last workspace in the current project (also supports numpad 9) |
+| `Ctrl` + numpad `+` / `-` / `0` | Zoom in / out / reset terminal font |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | New terminal in workspace / new workspace |
 | `Ctrl+Shift+D` | Duplicate the focused pane (same directory, same program) |
-| `Alt+Shift++` / `Alt+Shift+-` | Split right/down · split down/right (nested) |
+| `Alt+Shift++` / `Alt+Shift+-` | Split side by side / top and bottom |
 | `Alt+Arrows` / `Alt+Shift+Arrows` | Move focus between panes / resize the split |
 | `Ctrl+Tab` / `Ctrl+Alt+1..8` | Next workspace / jump to workspace N |
 | `F2` / `Shift+F2` | Rename pane / workspace in place |
@@ -115,12 +137,12 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 ### 为什么是 TermFold
 
-- **界面退出，任务不停。** PTY 全都握在 `TermFold.SessionHost` 手里：关窗口、甚至界面崩了，正在跑的构建、Agent、REPL 都不受影响。再次打开时每个窗格回放缓冲并重新接上。
+- **界面退出，任务不停。** 选择「退出界面」，构建、Agent 和 Shell 会继续在 `TermFold.SessionHost` 中运行。再次打开即可重连。回放缓冲有大小上限，也可关闭。
 - **每个窗格都有自己的身份。** 解析 `OSC 0/2` 标题、`OSC 133/633` 命令边界与退出码、`OSC 9/99/1337` 注意力信号；侧栏「需要你」收件箱可一键跳到卡住的那个窗格。
 - **给 Agent 用的控制面。** `termfold` CLI（`list` / `new` / `send` / `wait` / `events` / `state` / `hook-snippet`）直连同一个 host，子进程自动注入 `TERMFOLD_SESSION_ID` 与 `TERMFOLD_PIPE`，脚本与 AI Agent 不必去截屏。
 - **一个进程、一个托盘图标。** 0.2.2 起重复启动只会把已有窗口拉到前面；托盘是原生 Win32 菜单，同时提供「退出界面」和「退出程序」。
 
-### 0.2.2 更新要点
+### 自 0.2.2 起提供的 Windows 集成
 
 - **原生 Windows 托盘**：改用 `Shell_NotifyIcon` + `TrackPopupMenuEx`，右键真正能弹出菜单；资源管理器重启后自动重新注册，左键单击把窗口恢复出来。
 - **真正的「退出程序」**：托盘菜单与命令面板新增 *退出 TermFold（结束后台会话）*，与「退出界面（后台会话继续）」并列。
@@ -134,17 +156,35 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows 10/11 x64 | `TermFold-0.2.2-win-x64-setup.exe`（每用户安装，无需管理员）或 `…-win-x64.zip`（自更新用） |
-| Ubuntu 24.04 / Debian / Fedora / RHEL / Arch | `.deb`、`.rpm`、`.pkg.tar.zst`、便携 `.tar.gz` |
+| Windows 10/11 x64 | 首次安装选 `*-win-x64-setup.exe`，按当前用户安装。ZIP 用于自更新。 |
+| Linux x64 | Ubuntu/Debian 选 `.deb`，Fedora 选 `.rpm`，Arch 选 `.pkg.tar.zst`。也可解压 `.tar.gz`，运行 `./TermFold`。 |
 | macOS 12+ | `.dmg`（arm64 / x64）或便携 `.tar.gz` |
 
-从 [Releases](https://github.com/AtomUICommunity/TermFold/releases/latest) 下载，每个包都附 `.sha256`。应用会检查 stable 通道（`channel-stable` 发布里的 `stable.json`），可自行下载、校验（ECDSA 签名清单 + SHA-256）并安装更新。macOS 包未签名：右键「打开」，或执行 `xattr -dr com.apple.quarantine`。
+从 [Releases](https://github.com/AtomUICommunity/TermFold/releases/latest) 下载，用 Windows 的 `Get-FileHash`、Linux 的 `sha256sum` 或 macOS 的 `shasum -a 256` 与同名 `.sha256` 核对。Apple 芯片选 `osx-arm64`，Intel 选 `osx-x64`，打开磁盘映像后把应用拖到「应用程序」。macOS 包未签名，请遵循系统安全策略。
+
+### 第一个工作区
+
+1. 打开 TermFold，新建工作区并选择项目目录。启动终端，运行常用命令。需要的 Agent CLI 请另行安装。
+2. 拆分窗格，在另一侧运行测试。只想向一个窗格输入时，先确认广播输入已关闭。
+3. 在设置里切换简体中文、繁体中文或英语。Windows 安装器的语言单独选择，支持简体中文和英语。
+4. 选择「退出界面」，重新打开即可重连。「退出程序」会终止宿主和后台会话，更新前请先保存工作。
+
+### 故障恢复与限制
+
+连接断开时先重开界面。重启电脑或宿主异常退出后，历史记录能恢复启动配置，不能恢复进程内存。重新启动前请确认原命令可以重复执行，尤其是部署任务。历史文件有坏记录时，程序会尽量保留可用条目，替换原件前先备份到同目录的 `*.invalid-<id>`。备份可能含路径和环境变量，请勿直接公开。Git 状态提示截断时，只显示部分完整记录，请在项目目录运行 `git status` 查看全部变更。
 
 ### 快捷键
+
+按 `Ctrl+Shift+P`，输入 `!` 或 `！`，跨项目查看等待输入或命令失败的会话。试试 `! web shell`：多个词可分别匹配项目名、工作区名和终端标题。选择结果前核对所属项目和工作区；状态变化时请重新打开面板。等待与失败提示依赖 Shell 或 Agent 上报状态。
+
+下表为默认键位，自定义绑定优先。详见[终端键盘对照](docs/terminal-keyboard-comparison.md)。运行 `dotnet run --project tests/PaletteChecks -c Release` 可验证筛选逻辑。
 
 | 快捷键 | 功能 |
 |---|---|
 | `Ctrl+Shift+P` | 打开命令面板（也可点右上角放大镜图标） |
+| `Ctrl+Shift+Space` | 选择工具新建终端 |
+| `Ctrl+Alt+9` | 当前项目最后一个工作区，也支持小键盘 9 |
+| `Ctrl` + 小键盘 `+` / `-` / `0` | 放大、缩小、重置终端字号 |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | 当前工作区新建终端 / 新建工作区 |
 | `Ctrl+Shift+D` | 在同目录同程序复制当前终端窗格 |
 | `Alt+Shift++` / `Alt+Shift+-` | 左右分屏 / 上下分屏（支持递归嵌套） |
@@ -158,19 +198,25 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 ### 构建与验证
 
+在仓库根目录使用 PowerShell 7 和兼容的 .NET 10 SDK，Native AOT 要求 10.0.403 或更新的 10.x SDK。发布流水线在各目标系统分别原生编译桌面端、宿主和 CLI。安装包无需单独安装 .NET，但需保留 `host/`、`cli/` 和原生依赖库。自行编译 AOT 时，Windows 需要 MSVC 的「使用 C++ 的桌面开发」和 Windows SDK，Linux 需要 Clang 和 zlib 开发包，macOS 需要 Xcode 命令行工具。以下以 Windows x64 为例。
+
 ```powershell
 ./scripts/run.ps1 -Release                        # 构建并启动
 
-dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release   # 数据与诊断（91 项）
+dotnet build TermFold.slnx -c Release
+dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
+dotnet run --project tests/GitChecks -c Release   # 需要 Git
+./tests/VerifyHostRecovery.ps1 -HostDll src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost.dll
 dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$PWD/src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost.exe"  # PTY 生命周期
-./scripts/verify-ui.ps1 -Configuration Release     # Windows 桌面验收（64 项，真窗口 + 真后台）
+./scripts/verify-ui.ps1 -Configuration Release     # 打开真实窗口
 
 ./scripts/publish.ps1 -Runtime win-x64 -SelfContained   # ReadyToRun + TieredPGO
 ./scripts/publish.ps1 -Runtime win-x64 -Aot             # NativeAOT
-./scripts/package.ps1 -Runtime win-x64                  # 安装器、zip、校验和
+dotnet run --project tests/HostRace -c Release --artifacts-path tests/HostRace/obj/race -- artifacts/TermFold-win-x64-aot/host/TermFold.SessionHost.exe
+./scripts/package.ps1 -Runtime win-x64 -Aot -SkipPublish  # 复用验证过的产物，需 Inno Setup
 ```
 
-> 后台常驻：若 `Debug` 编译提示 `host/TermFold.SessionHost.exe` 被占用，用 `-Release` 启动，或先执行 `TermFold.exe --shutdown-host`。
+> 若调试版宿主占用编译文件，建议改用独立的 Release 构建。`TermFold.exe --shutdown-host` 会结束后台会话，执行前请先保存工作。
 
 ### 文档
 
