@@ -32,6 +32,10 @@
 
 ## English
 
+### What's new in 0.2.8
+
+- **Updater payload-mismatch fix**: `UpdateCoordinator.CheckAsync` and `UpdateState.HasVerifiedPayload` now verify that a cached payload's filename matches the new manifest before reusing it, preventing a newer check from accidentally installing an older downloaded zip.
+
 ### What's new in 0.2.7
 
 - **Self-update single-instance fix**: the `--apply-update` updater helper no longer acquires the desktop `SingleInstance` mutex, and newly launched builds wait for any legacy updater in `Updates/` to finish its 8-second health check instead of signalling it and exiting (which previously caused `UpdateRunner` to roll back).
@@ -158,6 +162,10 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 ---
 
 ## 简体中文
+
+### 0.2.8 更新说明
+
+- **修复跨版本更新复用旧包的问题**：`UpdateCoordinator.CheckAsync` 与 `UpdateState.HasVerifiedPayload` 现在会在复用本地缓存包前核对文件名与新版本清单一致，避免新版本检查误把之前下载的旧版本 zip 当成新版本直接安装。
 
 ### 0.2.7 更新说明
 

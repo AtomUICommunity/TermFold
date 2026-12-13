@@ -78,6 +78,9 @@ internal sealed class UpdateCoordinator
             {
                 Available = null; Stage = UpdateStage.Idle; Notify(); return Stage;
             }
+            var samePendingPayload = State.HasVerifiedPayload(CurrentVersion)
+                && string.Equals(State.Version, update.Manifest.Version, StringComparison.Ordinal)
+                && string.Equals(State.FileName, update.Asset.FileName, StringComparison.OrdinalIgnoreCase);
             State.Version = update.Manifest.Version;
             State.FileName = update.Asset.FileName;
             State.Url = update.Asset.Url;
@@ -85,13 +88,13 @@ internal sealed class UpdateCoordinator
             State.Size = update.Asset.Size;
             State.Kind = update.Kind;
             Available = update;
-            if (State.HasVerifiedPayload(CurrentVersion) && State.Version == update.Manifest.Version)
+            if (samePendingPayload)
             {
                 Progress = new UpdateProgress(State.Size, State.Size, 0, TimeSpan.Zero);
                 Stage = UpdateStage.Ready; Error = null; State.Save(); Notify(); return Stage;
             }
             // A newer version invalidates an older verified payload.
-            if (!State.HasVerifiedPayload(CurrentVersion)) { State.Path = null; State.Directory = null; State.DownloadedAt = null; }
+            State.Path = null; State.Directory = null; State.DownloadedAt = null;
             State.LastError = null; State.Save();
             Stage = UpdateStage.Available; Error = null; Notify();
             return Stage;

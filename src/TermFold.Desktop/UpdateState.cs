@@ -53,9 +53,11 @@ internal sealed class UpdateState
         }
     }
 
-    /// <summary>True when the recorded payload is still on disk and belongs to a newer version.</summary>
+    /// <summary>True when the recorded payload is still on disk and belongs to the expected newer version.</summary>
     public bool HasVerifiedPayload(string? currentVersion) =>
         !string.IsNullOrWhiteSpace(Path) && File.Exists(Path) && Version is not null
+        && !string.IsNullOrWhiteSpace(FileName)
+        && string.Equals(System.IO.Path.GetFileName(Path), FileName, StringComparison.OrdinalIgnoreCase)
         && AppVersion.Compare(Version, currentVersion ?? "0.0.0") > 0;
 
     /// <summary>A skip only applies until that version ships; once installed it can be forgotten.</summary>
