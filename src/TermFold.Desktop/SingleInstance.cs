@@ -41,11 +41,12 @@ internal static class SingleInstance
         if (!owned)
         {
             mutex.Dispose();
-            // Surface the owner if it is listening. If nothing listens, the previous owner is most likely
-            // still exiting (the updater relaunches immediately), so keep trying instead of silently
-            // dropping the relaunch on the floor.
-            if (SignalRunningInstance()) return false;
-            for (var attempt = 0; attempt < 20 && !owned; attempt++)
+            // An older updater (<=0.2.6) held SingleInstance during its 8s health check of the new build.
+            // If an updater process is running from Updates/, wait for it to finish and release the mutex
+            // instead of signalling its dummy pipe and exiting (which triggers a rollback).
+            if (!IsUpdaterRunning() && SignalRunningInstance()) return false;
+            var attempts = IsUpdaterRunning() ? 80 : 20;
+            for (var attempt = 0; attempt < attempts && !owned; attempt++)
             {
                 Thread.Sleep(150);
                 mutex = new Mutex(initiallyOwned: true, name, out owned);
@@ -63,6 +64,25 @@ internal static class SingleInstance
     {
         _mutex?.Dispose();
         _mutex = null;
+    }
+
+    private static bool IsUpdaterRunning()
+    {
+        var updatesPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(Program.DataDirectory, "Updates")))
+            + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("TermFold"))
+        {
+            try
+            {
+                if (process.Id != Environment.ProcessId && process.MainModule?.FileName is { } exe
+                    && Path.GetFullPath(exe).StartsWith(updatesPrefix, comparison))
+                    return true;
+            }
+            catch { /* Access denied or exited while inspecting. */ }
+            finally { process.Dispose(); }
+        }
+        return false;
     }
 
     private static string BuildIdentity()

@@ -60,7 +60,10 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Fatal(e.ExceptionObject as Exception, "Unhandled exception");
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error(e.Exception, "Unobserved task exception"); e.SetObserved(); };
 
-        if (!SingleInstance.TryAcquire())
+        // Updater mode (--apply-update) is a short-lived helper that runs while the parent exits
+        // and while the newly installed desktop starts its 8s health check; it must not claim the
+        // desktop SingleInstance mutex or the new build will signal the updater and exit immediately.
+        if (UpdatePlan is null && !SingleInstance.TryAcquire())
         {
             // The owning instance was asked to surface itself; this process has nothing left to do.
             Log.Information("Another TermFold instance owns this data directory; asked it to show.");
@@ -70,7 +73,7 @@ internal static class Program
 
         try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
         catch (Exception ex) { Log.Fatal(ex, "Desktop crashed"); throw; }
-        finally { SingleInstance.Release(); Log.CloseAndFlush(); }
+        finally { if (UpdatePlan is null) SingleInstance.Release(); Log.CloseAndFlush(); }
     }
 
     public static SessionClientOptions CreateSessionClientOptions()

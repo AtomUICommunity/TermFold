@@ -32,6 +32,10 @@
 
 ## English
 
+### What's new in 0.2.7
+
+- **Self-update single-instance fix**: the `--apply-update` updater helper no longer acquires the desktop `SingleInstance` mutex, and newly launched builds wait for any legacy updater in `Updates/` to finish its 8-second health check instead of signalling it and exiting (which previously caused `UpdateRunner` to roll back).
+
 ### What's new in 0.2.6
 
 - **Control-plane & CLI parity**: `termfold` now includes `stop`, `restart [--resume]`, `explain [--json]`, and `integration install [pwsh|bash|claude] [--preview] [--uninstall]` alongside `hook-snippet`.
@@ -154,6 +158,10 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 ---
 
 ## 简体中文
+
+### 0.2.7 更新说明
+
+- **彻底修复自更新回滚问题**：`--apply-update` 更新器进程不再抢占桌面 `SingleInstance` 单实例锁与 `.show` 管道；同时新版本启动若检测到 `Updates/` 目录下仍有旧版更新器运行，会等待其完成 8 秒健康检查并退出后再接管单实例锁，避免新版本误判已有实例运行而主动退出导致回滚。
 
 ### 0.2.6 更新说明
 
