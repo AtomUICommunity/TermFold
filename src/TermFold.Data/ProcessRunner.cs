@@ -69,7 +69,7 @@ internal static class ProcessRunner
             catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
             // Observe both read tasks after cancellation; no detached readers or unbounded wait for grandchildren.
             try { await Task.WhenAll(stdout, stderr); }
-            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException) { }
             cancellationToken.ThrowIfCancellationRequested();
             return new(null, "", "", true, false, "Process timed out.");
         }

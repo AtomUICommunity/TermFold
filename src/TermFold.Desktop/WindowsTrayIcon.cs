@@ -47,6 +47,7 @@ internal sealed class WindowsTrayIcon : IDisposable
     private readonly IntPtr _hInstance;
     private readonly IntPtr _menu;
     private readonly IntPtr _icon;
+    private readonly bool _ownsIcon;
     private readonly uint _taskbarCreated;
     private readonly string _toolTip;
     private readonly WndProc _wndProc;
@@ -91,6 +92,7 @@ internal sealed class WindowsTrayIcon : IDisposable
         Serilog.Log.Information("Tray menu: {Count} entries ({Labels})", labels.Count, string.Join(" | ", labels));
         _icon = LoadImageW(IntPtr.Zero, iconPath is null ? null : Path.GetFullPath(iconPath), IMAGE_ICON, 0, 0,
             LR_LOADFROMFILE | LR_DEFAULTSIZE);
+        _ownsIcon = _icon != IntPtr.Zero;
         if (_icon == IntPtr.Zero) _icon = LoadIconW(IntPtr.Zero, IdcArrow);
         AddIcon(toolTip);
     }
@@ -162,6 +164,7 @@ internal sealed class WindowsTrayIcon : IDisposable
             _added = false;
         }
         if (_menu != IntPtr.Zero) DestroyMenu(_menu);
+        if (_ownsIcon && _icon != IntPtr.Zero) DestroyIcon(_icon);
         if (_hwnd != IntPtr.Zero) DestroyWindow(_hwnd);
         UnregisterClassW(_className, _hInstance);
     }
@@ -262,6 +265,9 @@ internal sealed class WindowsTrayIcon : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadIconW(IntPtr instance, IntPtr name);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern bool Shell_NotifyIconW(uint message, ref NOTIFYICONDATAW data);

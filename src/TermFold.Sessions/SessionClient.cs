@@ -128,6 +128,7 @@ public sealed class SessionClient : IDisposable
     /// </summary>
     public async Task<SessionInfo> CreateAsync(LaunchSpec spec, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(spec.Id)) spec = spec with { Id = Guid.NewGuid().ToString("N") };
         try { return await RequestAsync<SessionInfo>("create", spec, cancellationToken).ConfigureAwait(false); }
         catch (Exception ex) when (IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
         {
@@ -291,5 +292,10 @@ public sealed class SessionClient : IDisposable
     }
 
     // Attachments own their own lifetime; disposing this management object never kills sessions or attachments.
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        _disposed = true;
+        _hostProcess?.Dispose();
+        _hostProcess = null;
+    }
 }

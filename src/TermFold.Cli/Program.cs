@@ -265,7 +265,7 @@ internal static class Program
             Console.Error.WriteLine("Timed out waiting for session.");
             return 124;
         }
-        return await done.Task;
+        return done.Task.IsCompleted ? await done.Task : 1;
     }
 
     private static async Task<int> EventsAsync(SessionClient client)

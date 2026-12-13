@@ -120,6 +120,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 
     private void OnSessionChanged(SessionInfo info)
     {
+        if (_sessions.TryGetValue(info.Id, out var active) && active.Info.Pid != info.Pid) return;
         MarkDirty();
         BroadcastEvent(new SessionEvent("upsert", Session: info));
     }
@@ -425,11 +426,10 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         var useResume = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase) && validSpec.ResumeArguments is { Count: > 0 };
                         var spawnSpec = useResume ? validSpec with { Arguments = validSpec.ResumeArguments } : validSpec;
                         await ProxyGuard.VerifyAsync(spawnSpec, _stopping.Token);
-                        if (old is not null) await old.StopAsync();
+                        if (old is not null) await old.ReleaseAsync();
                         var replacement = await SpawnAsync(spawnSpec, validSpec);
                         _sessions[id] = replacement;
                         _history.TryRemove(id, out _);
-                        if (old is not null) await old.ReleaseAsync();
                         BroadcastEvent(new SessionEvent("upsert", Session: replacement.Info));
                         return replacement.Info;
                     }

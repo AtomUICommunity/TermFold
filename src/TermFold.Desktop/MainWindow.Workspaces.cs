@@ -28,8 +28,8 @@ public sealed partial class MainWindow
             return;
         }
         SaveWorkspaceSnapshot();
-        _layout.Panes = PaneLayout.Split(current.Panes, current.SelectedSessionId, sessionId, orientation);
-        _layout.SelectedSessionId = sessionId;
+        current.Panes = PaneLayout.Split(current.Panes, current.SelectedSessionId, sessionId, orientation);
+        current.SelectedSessionId = sessionId;
         WorkspaceLayout.Select(_layout, current, projectId);
         _layout.SelectedSessionId = sessionId;
     }

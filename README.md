@@ -32,6 +32,10 @@
 
 ## English
 
+### What's new in 0.2.9
+
+- **Workspace, connection & resource fixes**: fixed `AttachSessionToWorkspace` preserving newly split panes, guarded `TerminalControl` against duplicate `AttachedToVisualTree` attachments and async close races, assigned client-side IDs before `CreateAsync` retry deduplication, prevented `DuplicateSessionAsync` and `SendTextToActivePaneAsync` edge-case attachment/layout errors, prevented `termfold wait` from hanging on clean host EOF, eliminated stale `"exited"` event broadcasts on `restart`, and disposed `WindowsTrayIcon` `HICON` and `SessionClient` host process handles.
+
 ### What's new in 0.2.8
 
 - **Updater payload-mismatch fix**: `UpdateCoordinator.CheckAsync` and `UpdateState.HasVerifiedPayload` now verify that a cached payload's filename matches the new manifest before reusing it, preventing a newer check from accidentally installing an older downloaded zip.
@@ -162,6 +166,10 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 ---
 
 ## 简体中文
+
+### 0.2.9 更新说明
+
+- **工作区、会话连接与句柄稳定性修复**：修复 `AttachSessionToWorkspace` 分屏被覆写、窗格重排重复挂载 `TerminalControl` 与并发关闭泄漏连接、`CreateAsync` `Id == null` 断线重试重复创建、`DuplicateSessionAsync` / `SendTextToActivePaneAsync` 异常与占锁、`termfold wait` 宿主正常退出挂死、`restart` 晚到退出事件覆盖状态，以及托盘 `HICON` 与 `SessionClient` 进程句柄未释放等问题。
 
 ### 0.2.8 更新说明
 

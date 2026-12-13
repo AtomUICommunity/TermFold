@@ -506,9 +506,23 @@ public sealed partial class MainWindow : Window
         try
         {
             var connection = await _client.AttachAsync(session.Id);
+            if (_quitting || !_terminals.TryGetValue(session.Id, out var currentTerm) || !ReferenceEquals(currentTerm, term))
+            {
+                connection.Dispose();
+                return term;
+            }
             _connections[session.Id] = connection;
-            // Terminal controls are reused across re-renders; attach the pipe exactly once.
-            if (_attachedTerminals.Add(session.Id)) term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
+            // Terminal controls are reused across re-renders; attach the pipe exactly once even if reparented.
+            if (_attachedTerminals.Add(session.Id))
+            {
+                var attachedOnce = false;
+                term.AttachedToVisualTree += (_, _) =>
+                {
+                    if (attachedOnce) return;
+                    attachedOnce = true;
+                    term.AttachConnection(connection);
+                };
+            }
         }
         catch { _terminals.Remove(session.Id); throw; }
         return term;
@@ -740,7 +754,8 @@ public sealed partial class MainWindow : Window
             });
             // Always attach the clone: a split inside the current workspace, or a new workspace when the
             // layout had none, so the shortcut can never leave an orphan session behind.
-            if (owningWorkspace is null) BeginWorkspace(project.Id, clone.Id, clone.Name);
+            if (owningWorkspace is null || panes is null || !PaneLayout.SessionIds(panes).Contains(activeId))
+                BeginWorkspace(project.Id, clone.Id, clone.Name);
             else
             {
                 WorkspaceLayout.Select(_layout, owningWorkspace, project.Id);
@@ -887,8 +902,9 @@ public sealed partial class MainWindow : Window
         if (Session is not { } active) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
         if (!_connections.TryGetValue(active.Id, out var conn))
         {
-            conn = await _client.AttachAsync(active.Id);
-            _connections[active.Id] = conn;
+            if (active.Pid == 0) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
+            await GetTerminalAsync(active);
+            if (!_connections.TryGetValue(active.Id, out conn)) return;
         }
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
         await conn.WriterStream.WriteAsync(bytes);
