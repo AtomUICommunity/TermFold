@@ -70,7 +70,24 @@ internal static class Strings
         _l10nDictionary = next;
     }
 
-    public static string T(string key) => ActiveTable().TryGetValue(key, out var value) ? value : ZhCn.GetValueOrDefault(key, key);
+    public static string T(string key)
+    {
+        var table = ActiveTable();
+        var text = table.TryGetValue(key, out var value) ? value : ZhCn.GetValueOrDefault(key, key);
+        return OperatingSystem.IsMacOS() ? MacShortcutHints(key, text) : text;
+    }
+
+    private static string MacShortcutHints(string key, string text)
+    {
+        if (key == "Settings.TerminalNote") return "⌘C / ⌘V · ⌃C → Shell · ⌘+ / ⌘- / ⌘0 · ⌃Tab / ⌃⇧Tab";
+        if (key == "Settings.WorkspaceShortcutsNote") return T("Welcome.ShortcutsHint") + " · ⌘1–9 · ⌃⌘F";
+        if (!text.Contains("Ctrl+") && !text.Contains("Alt+Shift+")) return text;
+        return text.Replace("Ctrl+Shift+Alt+T", "⇧⌘T").Replace("Ctrl+Shift+T", "⌘T")
+            .Replace("Ctrl+Shift+N", "⌘N").Replace("Ctrl+Shift+W", "⌘W")
+            .Replace("Ctrl+Shift+P", "⇧⌘P").Replace("Ctrl+Shift+F", "⌘F")
+            .Replace("Alt+Shift++ / -", "⌘D / ⇧⌘D").Replace("Alt+Shift++", "⌘D").Replace("Alt+Shift+-", "⇧⌘D")
+            .Replace("Ctrl+O", "⌘O").Replace("Ctrl+B", "⌘B").Replace("Ctrl+F", "⇧⌘F").Replace("Ctrl+,", "⌘,");
+    }
 
     public static string F(string key, params object?[] args) => string.Format(CultureInfo.CurrentCulture, T(key), args);
 
@@ -165,6 +182,9 @@ internal static class Strings
         ["Status.HostLost"] = "● 后台连接中断",
         ["Status.SidebarToggleTip"] = "收起 / 展开左侧面板 · Ctrl+B",
         ["Status.InspectorToggleTip"] = "切换会话详情面板 · Ctrl+Shift+I",
+        ["Shortcut.terminal.copy"] = "复制",
+        ["Shortcut.terminal.paste"] = "粘贴",
+        ["Shortcut.window.quit"] = "退出应用",
         ["Title.CommandPaletteTip"] = "命令面板 · Ctrl+Shift+P",
         ["Title.ThemeTip"] = "切换深色 / 浅色",
         ["Title.SettingsTip"] = "设置",
@@ -662,6 +682,9 @@ internal static class Strings
         ["Status.HostBroadcastPrefix"] = "📡 廣播 · ",
         ["Status.HostDisconnected"] = "● 後台連線中斷 · 正在重試",
         ["Status.HostLost"] = "● 後台連線中斷",
+        ["Shortcut.terminal.copy"] = "複製",
+        ["Shortcut.terminal.paste"] = "貼上",
+        ["Shortcut.window.quit"] = "結束應用程式",
         ["Status.SidebarToggleTip"] = "收合 / 展開左側面板 · Ctrl+B",
         ["Status.InspectorToggleTip"] = "切換工作階段詳情面板 · Ctrl+Shift+I",
         ["Title.CommandPaletteTip"] = "命令面板 · Ctrl+Shift+P",
@@ -1159,6 +1182,9 @@ internal static class Strings
         ["Status.HostConnecting"] = "● LOCAL HOST · Connecting",
         ["Status.HostRunning"] = "● LOCAL HOST · {0} running",
         ["Status.HostBroadcastPrefix"] = "📡 Broadcast · ",
+        ["Shortcut.terminal.copy"] = "Copy",
+        ["Shortcut.terminal.paste"] = "Paste",
+        ["Shortcut.window.quit"] = "Quit",
         ["Status.HostDisconnected"] = "● Host disconnected · Retrying",
         ["Status.HostLost"] = "● Host disconnected",
         ["Status.SidebarToggleTip"] = "Toggle sidebar · Ctrl+B",

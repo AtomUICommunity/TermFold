@@ -94,6 +94,8 @@ dotnet run --project tests/HostRace -c Release --artifacts-path tests/HostRace/o
 
 ### Keyboard shortcuts
 
+On macOS use `⇧⌘P` for the palette, `⌘T` for a terminal, and `⌘D` / `⇧⌘D` for splits. `⌃C` remains available to the shell. See [macOS shortcuts](docs/macos-keyboard.md). The table below lists Windows and Linux defaults.
+
 Press `Ctrl+Shift+P` and enter `!` or `！` to find sessions needing attention across projects. Try `! web shell` to match multiple words in a project, workspace or terminal label. Check the project and workspace before selecting a result. If its status changed, reopen the palette. Waiting and command failure indicators depend on the shell or agent reporting its state.
 
 These are defaults. Custom bindings take priority. See the [keyboard comparison](docs/terminal-keyboard-comparison.md). Run `dotnet run --project tests/PaletteChecks -c Release` to check filtering.
@@ -174,6 +176,8 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 连接断开时先重开界面。重启电脑或宿主异常退出后，历史记录能恢复启动配置，不能恢复进程内存。重新启动前请确认原命令可以重复执行，尤其是部署任务。历史文件有坏记录时，程序会尽量保留可用条目，替换原件前先备份到同目录的 `*.invalid-<id>`。备份可能含路径和环境变量，请勿直接公开。Git 状态提示截断时，只显示部分完整记录，请在项目目录运行 `git status` 查看全部变更。
 
 ### 快捷键
+
+macOS 使用 `⇧⌘P` 打开面板、`⌘T` 新建终端、`⌘D` / `⇧⌘D` 分屏。`⌃C` 保留给 Shell。详见 [macOS 键位](docs/macos-keyboard.md)。下表为 Windows 和 Linux 默认键位。
 
 按 `Ctrl+Shift+P`，输入 `!` 或 `！`，跨项目查看等待输入或命令失败的会话。试试 `! web shell`：多个词可分别匹配项目名、工作区名和终端标题。选择结果前核对所属项目和工作区；状态变化时请重新打开面板。等待与失败提示依赖 Shell 或 Agent 上报状态。
 

@@ -16,7 +16,7 @@ internal sealed record ShortcutCommand(string Id, string DefaultLabel, Key Key, 
 /// </summary>
 internal static class ShortcutMap
 {
-    public static IReadOnlyList<ShortcutCommand> Commands { get; } =
+    private static readonly ShortcutCommand[] StandardCommands =
     [
         new("terminal.new", "当前工作区新终端", Key.T, KeyModifiers.Control | KeyModifiers.Shift),
         new("workspace.new", "新建工作区", Key.N, KeyModifiers.Control | KeyModifiers.Shift),
@@ -63,6 +63,31 @@ internal static class ShortcutMap
         new("terminal.pick-tool", "选择工具新建终端", Key.Space, KeyModifiers.Control | KeyModifiers.Shift)
     ];
 
+    public static IReadOnlyList<ShortcutCommand> Commands { get; } = Defaults(OperatingSystem.IsMacOS());
+
+    internal static IReadOnlyList<ShortcutCommand> Defaults(bool mac)
+    {
+        if (!mac) return StandardCommands;
+        const KeyModifiers cmd = KeyModifiers.Meta;
+        return StandardCommands.Select(c => c.Id switch
+        {
+            "terminal.new" or "workspace.new" or "session.close" or "terminal.search" or "project.add"
+                or "sidebar.toggle" or "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset"
+                or "window.settings" or "workspace.last" => c with { Modifiers = cmd },
+            "palette.open" or "inspector.toggle" or "folder.open" or "project.filter" or "session.reopen"
+                => c with { Modifiers = cmd | KeyModifiers.Shift },
+            "pane.split-vertical" => c with { Key = Key.D, Modifiers = cmd },
+            "pane.split-horizontal" => c with { Key = Key.D, Modifiers = cmd | KeyModifiers.Shift },
+            "window.fullscreen" => c with { Key = Key.F, Modifiers = cmd | KeyModifiers.Control },
+            _ => c
+        }).Concat(new ShortcutCommand[]
+        {
+            new("terminal.copy", "复制", Key.C, cmd),
+            new("terminal.paste", "粘贴", Key.V, cmd),
+            new("window.quit", "退出应用", Key.Q, cmd)
+        }).ToArray();
+    }
+
     public static IEnumerable<ShortcutCommand> ExtraPaletteCommands => Commands.Where(command => command.Id is
         "pane.duplicate" or "pane.focus-previous" or "workspace.next" or "workspace.previous" or "workspace.last"
         or "workspace.rename" or "window.fullscreen" or "window.material-cycle"
@@ -83,12 +108,14 @@ internal static class ShortcutMap
             fallback ??= command.Id;
         }
         if (fallback is not null) return fallback;
+        var zoomModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         string? alias = (key, modifiers) switch
         {
-            (Key.Add, KeyModifiers.Control) => "terminal.zoom-in",
-            (Key.Subtract, KeyModifiers.Control) => "terminal.zoom-out",
-            (Key.NumPad0, KeyModifiers.Control) => "terminal.zoom-reset",
-            (Key.NumPad9, KeyModifiers.Control | KeyModifiers.Alt) => "workspace.last",
+            (Key.Add, _) when modifiers == zoomModifier => "terminal.zoom-in",
+            (Key.OemPlus, KeyModifiers.Meta | KeyModifiers.Shift) when OperatingSystem.IsMacOS() => "terminal.zoom-in",
+            (Key.Subtract, _) when modifiers == zoomModifier => "terminal.zoom-out",
+            (Key.NumPad0, _) when modifiers == zoomModifier => "terminal.zoom-reset",
+            (Key.NumPad9, _) when modifiers == WorkspaceModifier => "workspace.last",
             (Key.Enter, KeyModifiers.Alt) => "window.fullscreen",
             _ => null
         };
@@ -96,6 +123,8 @@ internal static class ShortcutMap
         var original = Commands.First(command => command.Id == alias);
         return Matches(map, alias, original.Key, original.Modifiers) ? alias : null;
     }
+
+    internal static KeyModifiers WorkspaceModifier => OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control | KeyModifiers.Alt;
 
     /// <summary>Resolves overrides on top of the defaults; unusable overrides fall back silently.</summary>
     public static Dictionary<string, (Key Key, KeyModifiers Modifiers)> Resolve(IReadOnlyDictionary<string, string>? overrides)
@@ -134,8 +163,16 @@ internal static class ShortcutMap
     public static bool Matches(IReadOnlyDictionary<string, (Key Key, KeyModifiers Modifiers)> map, string id, Key key, KeyModifiers modifiers) =>
         map.TryGetValue(id, out var binding) && binding.Key == key && binding.Modifiers == modifiers;
 
-    public static string Format(Key key, KeyModifiers modifiers)
+    public static string Format(Key key, KeyModifiers modifiers) => Format(key, modifiers, OperatingSystem.IsMacOS());
+
+    internal static string Format(Key key, KeyModifiers modifiers, bool mac)
     {
+        if (mac)
+            return (modifiers.HasFlag(KeyModifiers.Control) ? "⌃" : "")
+                + (modifiers.HasFlag(KeyModifiers.Alt) ? "⌥" : "")
+                + (modifiers.HasFlag(KeyModifiers.Shift) ? "⇧" : "")
+                + (modifiers.HasFlag(KeyModifiers.Meta) ? "⌘" : "")
+                + (key is >= Key.D0 and <= Key.D9 ? key.ToString()[1..] : key == Key.OemComma ? "," : KeyName(key));
         var parts = new List<string>();
         if (modifiers.HasFlag(KeyModifiers.Control)) parts.Add("Ctrl");
         if (modifiers.HasFlag(KeyModifiers.Alt)) parts.Add("Alt");
@@ -154,6 +191,8 @@ internal static class ShortcutMap
         modifiers = KeyModifiers.None;
         if (string.IsNullOrWhiteSpace(text)) return false;
         var trimmed = text.Trim();
+        if (trimmed[0] is '⌃' or '⌥' or '⇧' or '⌘')
+            trimmed = trimmed.Replace("⌃", "Ctrl+").Replace("⌥", "Alt+").Replace("⇧", "Shift+").Replace("⌘", "Cmd+");
         // The plus key itself is written "Ctrl++": keep the trailing "+" as the key, not a separator.
         string keyText;
         string[] modifierParts;
@@ -175,9 +214,9 @@ internal static class ShortcutMap
             switch (modifier.ToLowerInvariant())
             {
                 case "ctrl" or "control": modifiers |= KeyModifiers.Control; break;
-                case "alt": modifiers |= KeyModifiers.Alt; break;
+                case "alt" or "option": modifiers |= KeyModifiers.Alt; break;
                 case "shift": modifiers |= KeyModifiers.Shift; break;
-                case "win" or "meta" or "cmd": modifiers |= KeyModifiers.Meta; break;
+                case "win" or "meta" or "cmd" or "command": modifiers |= KeyModifiers.Meta; break;
                 default: return false;
             }
         }
@@ -190,6 +229,7 @@ internal static class ShortcutMap
     {
         "+" or "plus" => nameof(Key.OemPlus),
         "-" or "minus" => nameof(Key.OemMinus),
+        "," => nameof(Key.OemComma),
         " " or "space" => nameof(Key.Space),
         "esc" => nameof(Key.Escape),
         "enter" or "return" => nameof(Key.Enter),

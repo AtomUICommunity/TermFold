@@ -1229,6 +1229,8 @@ public sealed partial class MainWindow : Window
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {
         var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
+        if (action is "terminal.copy" or "terminal.paste" &&
+            (Session is not { } selected || !_terminals.TryGetValue(selected.Id, out var focused) || !focused.IsKeyboardFocusWithin)) return;
         if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox &&
             action is not ("terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset"))
             return;
@@ -1236,7 +1238,7 @@ public sealed partial class MainWindow : Window
         { e.Handled = true; await Guard(() => ExecuteShortcutAsync(action)); return; }
         // Windows Terminal's ctrl+alt+1..8 activates tab N; workspace count is dynamic, so it is handled here
         // instead of adding eight entries to the rebindable catalog.
-        if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) && DigitIndex(e.Key) is { } workspaceIndex)
+        if (e.KeyModifiers == ShortcutMap.WorkspaceModifier && DigitIndex(e.Key) is { } workspaceIndex)
         { e.Handled = true; await Guard(() => ActivateWorkspaceIndexAsync(workspaceIndex)); }
     }
     /// <summary>
@@ -1428,6 +1430,13 @@ public sealed partial class MainWindow : Window
     {
         switch (id)
         {
+            case "terminal.copy":
+                if (Session is { } copy && _terminals.TryGetValue(copy.Id, out var source)) await source.CopyAsync();
+                break;
+            case "terminal.paste":
+                if (Session is { } paste && _terminals.TryGetValue(paste.Id, out var target)) await target.PasteAsync();
+                break;
+            case "window.quit": Quit(); break;
             case "terminal.new": await NewSessionAsync(); break;
             case "terminal.pick-tool": await NewToolSessionAsync(); break;
             case "workspace.last":
