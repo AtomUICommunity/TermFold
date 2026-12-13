@@ -141,7 +141,21 @@ internal sealed class UpdateService
     /// "termfold" to "TermFold". Manifests published before and after that rename carry the same
     /// assets under different casing, so the repository segment is compared without case.
     /// </summary>
-    internal static string? ConfiguredManifestPublicKeyPem => Environment.GetEnvironmentVariable("TERMFOLD_UPDATE_PUBKEY");
+    /// <summary>
+    /// Embedded ECDSA P-256 public key used to verify release channel manifests (TF-Q-8).
+    /// TERMFOLD_UPDATE_PUBKEY overrides it for isolated tests and key-rotation drills.
+    /// </summary>
+    internal const string EmbeddedManifestPublicKeyPem = """
+        -----BEGIN PUBLIC KEY-----
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3Ng1CfNKg3YZDKZUwZNOjTOyWzJw
+        a0DIK4I2ygIww7Ngmu1nudh/6ScLKXUaZFlqgImT97HYW/2PeQ1FA7CZKA==
+        -----END PUBLIC KEY-----
+        """;
+
+    internal static string? ConfiguredManifestPublicKeyPem =>
+        Environment.GetEnvironmentVariable("TERMFOLD_UPDATE_PUBKEY") is { Length: > 0 } custom
+            ? custom
+            : EmbeddedManifestPublicKeyPem;
 
     internal static byte[] CanonicalManifestPayload(ChannelManifest manifest)
     {

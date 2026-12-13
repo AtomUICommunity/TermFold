@@ -72,7 +72,7 @@
 | **TF-P3-4** | NativeAOT 默认化评估与三平台 CI 验证 | — | 1–2 天 | 已完成（0.2.4） |
 | **TF-P3-5** | `MainWindow.*.cs` 界面组件解耦（独立 AtomUI 控件） | — | 2–3 天 | 已完成首阶段（`Controls/TerminalPaneView.cs`） |
 | **TF-P0-4（收口）** | 中文 IME 真机候选窗定位验收与 `CaretBounds` 桥接 | — | 0.5–1 天 | 已补充自动化 `TextInputMethodClient` 校验；待多 DPI 真机实测 |
-| **TF-Q-8（闭环）** | CI 私钥离线签发清单与内置公钥验签闭环 + 安装包签名 | — | 1–2 天 | 清单 ECDSA 签名链已就绪（待配置 `UPDATE_SIGNING_PRIVATE_KEY` 密钥与系统代码签名证书） |
+| **TF-Q-8（闭环）** | CI 私钥离线签发清单与内置公钥验签闭环 + 安装包签名 | — | 1–2 天 | 客户端已内置 ECDSA P-256 公钥强制验签，CI 签发链路已就绪（配置 `UPDATE_SIGNING_PRIVATE_KEY` Secret 即可生效；系统代码签名待证书） |
 
 ### 工程质量（2026-12-12 代码审查发现，明细见 §9）
 
