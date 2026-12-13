@@ -32,6 +32,12 @@
 
 ## English
 
+### What's new in 0.2.4
+
+- Enter `!` in the command palette to find sessions waiting for input or reporting failed commands across projects. Add words to narrow the results.
+- New shortcuts include choosing a terminal tool and switching to the last workspace. macOS Command mappings passed automated key-map tests on Windows. The native title bar is unchanged; keyboard events and window buttons have not been verified on a Mac.
+- Git status ignores incomplete paths and refreshes after switching repositories. Session history preserves damaged originals before replacement. The release workflow now builds the desktop, host and CLI with Native AOT.
+
 ### Why TermFold
 
 - **Sessions outlive the UI.** Choose **Quit UI** to leave builds, agents and shells running in `TermFold.SessionHost`. Reopen TermFold to reattach. Replay is bounded and can be disabled.
@@ -136,6 +142,12 @@ These are defaults. Custom bindings take priority. See the [keyboard comparison]
 ---
 
 ## 简体中文
+
+### 0.2.4 更新说明
+
+- 在命令面板输入 `!`，跨项目查看等待输入或报告命令失败的会话。追加关键词可缩小范围。
+- 新增选择终端工具、切换到最后一个工作区等快捷键。macOS Command 键映射已在 Windows 上通过自动化测试。原生标题栏未改动，实际按键和窗口按钮尚未在 Mac 上验证。
+- Git 状态过滤截断的路径，切换仓库后重新刷新。历史文件损坏时，替换前先备份原件。发布流水线现使用 Native AOT 构建桌面端、宿主和 CLI。
 
 ### 为什么是 TermFold
 
