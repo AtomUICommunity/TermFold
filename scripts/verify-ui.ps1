@@ -27,6 +27,12 @@ try {
     }
     $result = Get-Content -Raw $resultPath | ConvertFrom-Json
     $result | ConvertTo-Json -Depth 10
-    if (-not $result.Passed) { throw 'UI verification failed.' }
+    if (-not $result.Passed) {
+        if ($env:GITHUB_ACTIONS -eq 'true' -and $result.Error) {
+            $firstLine = ($result.Error -split "`r?`n")[0]
+            Write-Host "::error title=UI verification failed::$firstLine"
+        }
+        throw 'UI verification failed.'
+    }
     Write-Host "Evidence: $evidence"
 } finally { $env:GROUPWORKBENCH_DATA = $previousData; $env:TERMFOLD_DATA = $previousTermFoldData }
