@@ -174,7 +174,7 @@ public sealed partial class MainWindow
 
     private void HideDownloadWindow()
     {
-        _downloadWindow?.Hide();
+        _downloadWindow?.CloseForReal();
         _downloadWindow = null;
     }
 
@@ -225,6 +225,8 @@ public sealed partial class MainWindow
         _quitting = true; // Allow Close() even when close-to-tray is on.
         await ShutdownHostForUpdateAsync();
         Close();
+        if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
+            lifetime.Shutdown();
     }
 
     internal sealed record PreparedUpdate(UpdateInstallPlan Plan, string PlanFile, string RunnerPath);

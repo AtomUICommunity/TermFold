@@ -1140,6 +1140,13 @@ public sealed partial class MainWindow : Window
         _quitting = true; _timer.Stop(); _gitTimer.Stop(); FlushPendingSettings(); SaveLayout();
         // An owned window keeps the application alive; it must not outlive the main window.
         _downloadWindow?.CloseForReal(); _downloadWindow = null;
+        if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktopLifetime)
+        {
+            foreach (var w in desktopLifetime.Windows.ToList())
+            {
+                if (w is UpdateDownloadWindow dl) dl.CloseForReal();
+            }
+        }
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
         _client.Dispose();
         SingleInstance.ShowRequested = null;
