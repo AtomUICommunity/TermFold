@@ -77,6 +77,7 @@
           <atom:TextBlock Name="SessionDetails" Text="{l10n:Tr Inspector.Empty}" TextWrapping="Wrap" LineHeight="22" Classes="secondary"/>
           <atom:Button Content="{l10n:Tr Inspector.Diagnose}" Icon="{antdicons:AntDesignIconProvider Kind=MedicineBoxOutlined}" Click="DiagnoseClick" HorizontalAlignment="Stretch"/>
           <atom:TextBlock Name="DiagnosticText" TextWrapping="Wrap" LineHeight="22"/>
+          <atom:Button Content="{l10n:Tr Diagnostics.ExportBtn}" Icon="{antdicons:AntDesignIconProvider Kind=FileZipOutlined}" Click="ExportDiagnosticsClick" HorizontalAlignment="Stretch"/>
           <atom:Separator/>
           <atom:TextBlock Text="{l10n:Tr Inspector.GitSection}" Classes="eyebrow"/>
           <atom:Button Content="{l10n:Tr Inspector.RefreshGit}" Icon="{antdicons:AntDesignIconProvider Kind=BranchesOutlined}" Click="GitClick" HorizontalAlignment="Stretch"/>

@@ -304,8 +304,53 @@ public sealed partial class MainWindow
                 Notice(Localization.Strings.T("Transfer.Imported")); d.Close(true);
             }
         });
-        d.Add(export); d.Add(import); await d.ShowDialog<bool>(this);
+        d.Add(export); d.Add(import);
+        var exportDiag = new Button { Content = Localization.Strings.T("Diagnostics.ExportBtn"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        exportDiag.Click += async (_, _) => await Guard(async () => { await ExportDiagnosticsAsync(); d.Close(true); });
+        d.Add(exportDiag);
+        await d.ShowDialog<bool>(this);
     });
+
+    private async void ExportDiagnosticsClick(object? s, RoutedEventArgs e) => await Guard(ExportDiagnosticsAsync);
+
+    internal async Task ExportDiagnosticsAsync()
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = Localization.Strings.T("Diagnostics.ExportTitle"),
+            SuggestedFileName = $"termfold-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            DefaultExtension = "zip",
+            FileTypeChoices = [new FilePickerFileType(Localization.Strings.T("Diagnostics.FilterZip")) { Patterns = ["*.zip"] }]
+        });
+        if (file?.TryGetLocalPath() is not { } path) return;
+        var logCount = await DiagnosticsExporter.ExportAsync(
+            path,
+            Program.DataDirectory,
+            AppVersion.Current,
+            C<TextBlock>("HostStatus").Text ?? "",
+            _sessions.Count,
+            _updates.State);
+        RevealExportedFile(path);
+        Notice(Localization.Strings.F("Diagnostics.Exported", logCount));
+    }
+
+    private static void RevealExportedFile(string filePath)
+    {
+        var fullPath = Path.GetFullPath(filePath);
+        try
+        {
+            if (OperatingSystem.IsWindows())
+                Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true, Arguments = $"/select,\"{fullPath}\"" });
+            else if (OperatingSystem.IsMacOS())
+                Process.Start(new ProcessStartInfo("open") { ArgumentList = { "-R", fullPath } });
+            else if (Path.GetDirectoryName(fullPath) is { } dir)
+                Process.Start(new ProcessStartInfo("xdg-open") { ArgumentList = { dir } });
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "Opening file manager for exported file failed");
+        }
+    }
     private async void CommandClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {
         var d = new FormDialog(Localization.Strings.T("Palette.Title"),620); var search = d.Text(Localization.Strings.T("Palette.Search"),"",Localization.Strings.T("Palette.SearchHint"));
@@ -346,6 +391,7 @@ public sealed partial class MainWindow
             (Localization.Strings.T("Palette.SaveLayout"),SaveLayoutTemplateDialogAsync),
             (Localization.Strings.T("Palette.ApplyLayout"),ApplyLayoutTemplateDialogAsync),
             (Localization.Strings.T("Palette.ExplorerMenu"),ToggleExplorerContextMenuAsync),
+            (Localization.Strings.T("Palette.ExportDiagnostics"),ExportDiagnosticsAsync),
             (Localization.Strings.T("Palette.Quit"),() => { Quit(); return Task.CompletedTask; }),
             (Localization.Strings.T("Palette.QuitAll"),QuitAllAsync)
         };

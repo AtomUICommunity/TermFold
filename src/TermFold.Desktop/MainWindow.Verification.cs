@@ -883,6 +883,23 @@ public sealed partial class MainWindow
             _ = imeArgs.Client.CursorRectangle;
             checks.Add("Active terminal pane exposes a TextInputMethodClient with readable CursorRectangle for IME");
 
+            var diagZip = Path.Combine(output, "diagnostics-verify.zip");
+            var sentinelInvalid = Path.Combine(Program.DataDirectory, "session-host-state.json.invalid-sentinel");
+            File.WriteAllText(sentinelInvalid, "SENSITIVE_ENV_TOKEN=should_never_be_exported");
+            var exportedLogs = await DiagnosticsExporter.ExportAsync(diagZip, Program.DataDirectory, AppVersion.Current, "connected", _sessions.Count, _updates.State);
+            using (var diagArchive = System.IO.Compression.ZipFile.OpenRead(diagZip))
+            {
+                var names = diagArchive.Entries.Select(e => e.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (!names.Contains("diagnostics-summary.txt") || exportedLogs == 0 || !names.Any(n => n.StartsWith("logs/", StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("Diagnostics bundle did not include summary and active log files.");
+                if (names.Any(n => n.Contains("workbench.db", StringComparison.OrdinalIgnoreCase)
+                        || n.Contains("session-host-state", StringComparison.OrdinalIgnoreCase)
+                        || n.Contains(".invalid-", StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("Diagnostics bundle leaked excluded database or state files.");
+            }
+            File.Delete(sentinelInvalid);
+            checks.Add("Diagnostics bundle exports active logs and summary while excluding database and state backups");
+
             // The update flow stops the host before the installer replaces host binaries; without it the
             // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
             var hostBeforeInstall = _client.HostProcessId;
