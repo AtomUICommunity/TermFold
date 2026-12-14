@@ -492,7 +492,8 @@ public sealed partial class MainWindow : Window
     {
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
         var term = new TerminalControl { FontFamily = new FontFamily(_settings.FontFamily), FontSize = _settings.FontSize,
-            Background = TerminalBackgroundBrush(), Foreground = TextBrush, ShortcutMode = Iciclecreek.Terminal.ShortcutMode.Terminal,
+            Background = TerminalBackgroundBrush(), Foreground = TextBrush,
+            ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
             Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
 
