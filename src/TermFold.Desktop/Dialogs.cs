@@ -61,6 +61,21 @@ internal sealed class FormSection
         return field;
     }
 
+    public AtomUI.Desktop.Controls.NumericUpDown Number(string label, double value, double min, double max, double increment = 1, string format = "0")
+    {
+        var input = new AtomUI.Desktop.Controls.NumericUpDown
+        {
+            Value = (decimal)Math.Clamp(value, min, max),
+            Minimum = (decimal)min,
+            Maximum = (decimal)max,
+            Increment = (decimal)increment,
+            FormatString = format,
+            ClipValueToMinMax = true
+        };
+        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        return input;
+    }
+
     public CheckBox Check(string label, bool value) => Add(new CheckBox { Content = label, IsChecked = value });
 
     public void Note(string text) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } });
@@ -145,6 +160,9 @@ internal sealed class FormDialog : Window
     public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false) => _rootSection.Text(label, value, hint, multiline);
 
     public ChoiceField Select(string label, IEnumerable<string> items, int index = 0) => _rootSection.Select(label, items, index);
+
+    public AtomUI.Desktop.Controls.NumericUpDown Number(string label, double value, double min, double max, double increment = 1, string format = "0") =>
+        _rootSection.Number(label, value, min, max, increment, format);
 
     public CheckBox Check(string label, bool value) => _rootSection.Check(label, value);
 

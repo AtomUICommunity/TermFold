@@ -283,6 +283,16 @@ public sealed partial class MainWindow
 
     // ---------------------------------------------------------------- settings dialog
 
+    private async void CheckUpdatesClick(object? sender, RoutedEventArgs e)
+    {
+        if (_updates.Stage is UpdateStage.Available or UpdateStage.Downloading or UpdateStage.Ready)
+        {
+            UpdateChipClick(sender, e);
+            return;
+        }
+        await Guard(() => CheckForUpdatesAsync(false));
+    }
+
     private async void UpdatesClick(object? sender, RoutedEventArgs e) => await Guard(async () =>
     {
         var settings = UpdateSettings.Load();

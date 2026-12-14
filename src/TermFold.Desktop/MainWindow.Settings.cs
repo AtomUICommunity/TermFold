@@ -78,7 +78,7 @@ public sealed partial class MainWindow
         var colorTheme = appearanceTab.Select(Localization.Strings.T("Settings.ColorTheme"), ColorThemes.Ids.Select(ColorThemes.Name), ColorThemes.IndexOf(_settings.ColorTheme));
         var theme = appearanceTab.Select(Localization.Strings.T("Settings.Appearance"), new[] { Localization.Strings.T("Settings.Dark"), Localization.Strings.T("Settings.Light") }, _settings.Theme == "light" ? 1 : 0);
         appearanceTab.Note(Localization.Strings.T("Settings.ThemeNote"));
-        var terminalOpacity = appearanceTab.Text(Localization.Strings.T("Settings.Opacity"), _settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture), Localization.Strings.T("Settings.OpacityHint"));
+        var terminalOpacity = appearanceTab.Number(Localization.Strings.T("Settings.Opacity"), _settings.TerminalBackgroundOpacity, 0, 100, 5);
         var backdropModes = new[] { "acrylic", "mica", "blur", "transparent", "off" };
         var backdrop = appearanceTab.Select(Localization.Strings.T("Settings.Backdrop"),
             new[] { Localization.Strings.T("Settings.Backdrop.Acrylic"), Localization.Strings.T("Settings.Backdrop.Mica"), Localization.Strings.T("Settings.Backdrop.Blur"), Localization.Strings.T("Settings.Backdrop.Transparent"), Localization.Strings.T("Settings.Backdrop.Off") },
@@ -94,7 +94,7 @@ public sealed partial class MainWindow
         var font = terminalTab.Select(Localization.Strings.T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
         var (cjkChoices, cjkIndex) = BuildCjkFontChoices(_settings.CjkFontFamily);
         var cjkFont = terminalTab.Select(Localization.Strings.T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
-        var size = terminalTab.Text(Localization.Strings.T("Settings.FontSize"), _settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
         var shortcutsButton = new Button { Content = Localization.Strings.T("Settings.ShortcutsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
@@ -156,8 +156,10 @@ public sealed partial class MainWindow
         toolsTab.Add(updatesButton);
         d.Actions(async () =>
         {
-            if(!double.TryParse(size.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var value) || !double.IsFinite(value) || value < 9 || value > 32) { throw new ArgumentException(Localization.Strings.T("Settings.FontSizeErr")); }
-            if(!double.TryParse(terminalOpacity.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var opacity) || !double.IsFinite(opacity) || opacity < 0 || opacity > 100) { throw new ArgumentException(Localization.Strings.T("Settings.OpacityErr")); }
+            if (size.Value is not { } rawSize || rawSize < 9 || rawSize > 32) { throw new ArgumentException(Localization.Strings.T("Settings.FontSizeErr")); }
+            if (terminalOpacity.Value is not { } rawOpacity || rawOpacity < 0 || rawOpacity > 100) { throw new ArgumentException(Localization.Strings.T("Settings.OpacityErr")); }
+            var value = (double)rawSize;
+            var opacity = (double)rawOpacity;
             var bg = (terminalBackground.Text ?? "theme").Trim();
             if(bg.Equals("theme",StringComparison.OrdinalIgnoreCase)) bg = "theme";
             if(bg != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(bg,@"^#[0-9A-Fa-f]{6}$")) { throw new ArgumentException(Localization.Strings.T("Settings.BgErr")); }

@@ -89,7 +89,7 @@
       </Border>
     </Grid>
     <Border Grid.Row="1" Classes="status-bar">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
         <atom:Button Name="SidebarToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=MenuFoldOutlined}"
                      Click="ToggleSidebarClick" atom:ToolTip.Tip="{l10n:Tr Status.SidebarToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleSidebar}"/>
         <atom:Button Grid.Column="1" Name="GitStatusButton" ButtonType="Text" SizeType="Small" MaxWidth="270"
@@ -101,9 +101,11 @@
         <atom:Button Grid.Column="3" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloudDownloadOutlined}"
                      Click="UpdateChipClick" AutomationProperties.Name="{l10n:Tr A11y.UpdateStatus}"/>
-        <atom:Button Grid.Column="4" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
+        <atom:Button Grid.Column="4" Name="CheckUpdatesButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=SyncOutlined}"
+                     Click="CheckUpdatesClick" atom:ToolTip.Tip="{l10n:Tr Tray.CheckUpdates}" AutomationProperties.Name="{l10n:Tr Tray.CheckUpdates}"/>
+        <atom:Button Grid.Column="5" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
                      Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Status.InspectorToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleInspector}"/>
-        <atom:TextBlock Grid.Column="5" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
+        <atom:TextBlock Grid.Column="6" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
       </Grid>
     </Border>
   </Grid>
