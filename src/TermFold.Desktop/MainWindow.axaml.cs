@@ -97,6 +97,12 @@ public sealed partial class MainWindow : Window
         {
             if (args.Property == WindowStateProperty || args.Property == ActualTransparencyLevelProperty)
                 Avalonia.Threading.Dispatcher.UIThread.Post(ApplyWindowsBackdrop, Avalonia.Threading.DispatcherPriority.Background);
+            if (args.Property == WindowStateProperty && WindowState != WindowState.Minimized)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not TextBox)
+                        FocusActiveTerminal();
+                }, Avalonia.Threading.DispatcherPriority.Input);
         };
         _settingsSaveTimer.Tick += (_, _) => FlushPendingSettings();
         _timer.Tick += async (_, _) => { try { await RefreshAsync(); } catch (Exception ex) { Log.Error(ex, "refresh tick failed"); } };
@@ -503,6 +509,7 @@ public sealed partial class MainWindow : Window
             Dispatcher.UIThread.Post(async () => await RefreshAsync());
         };
         term.UrlClicked += (_, e) => { /* Links stay explicit through terminal context interactions. */ };
+        AttachImeShiftSymbolWorkaround(term, session.Id);
         _terminals[session.Id] = term;
         try
         {
@@ -520,6 +527,55 @@ public sealed partial class MainWindow : Window
         }
         catch { _terminals.Remove(session.Id); throw; }
         return term;
+    }
+
+    /// <summary>
+    /// Workaround for Iciclecreek.Avalonia.Terminal 4.2.1 in Win32 input mode: a standalone modifier
+    /// keydown (such as Shift before an IME-committed symbol) sets _win32RecordSentForThisStroke,
+    /// causing the subsequent TextInput event (which fires before Key.ImeProcessed) to be marked
+    /// Handled without writing anything to the PTY. Forward that swallowed text once when no
+    /// non-modifier keydown preceded it and InputSent did not fire.
+    /// </summary>
+    private void AttachImeShiftSymbolWorkaround(TerminalControl term, string sessionId)
+    {
+        var lastKeyDownWasModifierOnly = false;
+        var inputSentDuringTextInput = false;
+
+        term.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            lastKeyDownWasModifierOnly = e.Key is Key.LeftShift or Key.RightShift
+                or Key.LeftCtrl or Key.RightCtrl
+                or Key.LeftAlt or Key.RightAlt
+                or Key.LWin or Key.RWin;
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+
+        term.InputSent += (_, _) => inputSentDuringTextInput = true;
+
+        term.AddHandler(TextInputEvent, (_, _) =>
+        {
+            inputSentDuringTextInput = false;
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+
+        term.AddHandler(TextInputEvent, async (_, e) =>
+        {
+            if (!e.Handled || inputSentDuringTextInput || !lastKeyDownWasModifierOnly || string.IsNullOrEmpty(e.Text))
+                return;
+
+            lastKeyDownWasModifierOnly = false;
+            if (!_connections.TryGetValue(sessionId, out var conn))
+                return;
+
+            try
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(e.Text);
+                await conn.WriterStream.WriteAsync(bytes);
+                await conn.WriterStream.FlushAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "failed to forward swallowed IME text for session {SessionId}", sessionId);
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
     private Color Token(SharedTokenKind kind, Color fallback) => ThemeTokens.Color(this, kind, fallback);
     private IBrush TextBrush => new SolidColorBrush(Token(SharedTokenKind.ColorText, Colors.White));

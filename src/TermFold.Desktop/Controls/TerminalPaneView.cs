@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Iciclecreek.Terminal;
 using TermFold.Protocol;
 
@@ -47,7 +48,7 @@ internal sealed class TerminalPaneView : Border
         Classes.Add("pane-frame");
         if (isActive) Classes.Add("active");
 
-        var pane = new Grid { RowDefinitions = new RowDefinitions("32,*,Auto") };
+        var pane = new Grid { RowDefinitions = new RowDefinitions("32,*,Auto"), Background = Brushes.Transparent };
         Child = pane;
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
@@ -150,7 +151,16 @@ internal sealed class TerminalPaneView : Border
         menu.ItemsSource = menuItems;
         ContextMenu = menu;
         menuButton.Click += (_, _) => { actions.Activate(); menu.Open(this); };
-        AddHandler(PointerPressedEvent, (_, _) => actions.Activate(), RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            actions.Activate();
+            if (session.State == "exited" && e.Source is Visual source
+                && source != TitleEditor && !TitleEditor.IsVisualAncestorOf(source)
+                && source != menuButton && !menuButton.IsVisualAncestorOf(source))
+            {
+                Focus();
+            }
+        }, RoutingStrategies.Tunnel);
         AddHandler(GotFocusEvent, (_, _) => actions.Activate(), RoutingStrategies.Bubble);
     }
 
