@@ -89,9 +89,10 @@ public sealed partial class MainWindow
             if (untemplated.Length > 0)
                 throw new Exception($"Controls without a theme template: {string.Join(", ", untemplated)}.");
             checks.Add("Every templated control has an AtomUI or app theme; no FluentTheme fallback is needed");
-            if (RightAddOn is not Panel titleActions || titleActions.Children.OfType<WindowTitleBarButton>().Count() != 3
-                || titleActions.Children.OfType<WindowTitleBarButton>().Any(button => button.Icon is null))
-                throw new Exception("The command, theme and settings actions are not AtomUI title bar buttons.");
+            if (RightAddOn is not Panel titleActions || titleActions.Children.OfType<WindowTitleBarButton>().Count() != 2
+                || titleActions.Children.OfType<WindowTitleBarButton>().Any(button => button.Icon is null)
+                || this.FindControl<AtomUI.Desktop.Controls.Button>("CommandPalettePill") is null)
+                throw new Exception("The command pill, theme and settings actions are not properly configured in the title bar.");
             if (this.FindControl<Control>("WindowControls") is not null)
                 throw new Exception("Hand-drawn caption buttons are still present; atom:Window owns them.");
             checks.Add("Title bar actions are AtomUI WindowTitleBarButtons and AtomUI owns the caption buttons");
@@ -398,8 +399,8 @@ public sealed partial class MainWindow
             if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var cnVal) || cnVal?.ToString() != "工作目录")
                 throw new Exception("Simplified Chinese localization did not restore resource dictionary.");
             checks.Add("Three-language localization (zh-CN, zh-TW, en-US) switches live resources cleanly");
-            // Top-right SearchButton opens Command Palette (FormDialog with non-IFormItemAware StackPanel).
-            var paletteButton = titleActions.Children.OfType<WindowTitleBarButton>().First();
+            // Top-right CommandPalettePill opens Command Palette (FormDialog with non-IFormItemAware StackPanel).
+            var paletteButton = C<AtomUI.Desktop.Controls.Button>("CommandPalettePill");
             paletteButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             await Task.Delay(350);
             var paletteWin = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?

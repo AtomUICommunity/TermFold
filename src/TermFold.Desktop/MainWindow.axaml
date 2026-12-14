@@ -27,8 +27,18 @@
   </atom:Window.LeftAddOn>
   <atom:Window.RightAddOn>
     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-      <atom:WindowTitleBarButton Icon="{antdicons:AntDesignIconProvider Kind=SearchOutlined}" Click="CommandClick"
-                                 atom:ToolTip.Tip="{l10n:Tr Title.CommandPaletteTip}" AutomationProperties.Name="{l10n:Tr A11y.CommandPalette}"/>
+      <atom:Button Name="CommandPalettePill" ButtonType="Default" SizeType="Small" Click="CommandClick"
+                   Icon="{antdicons:AntDesignIconProvider Kind=SearchOutlined, Width=13, Height=13}"
+                   Margin="0,0,10,0" Padding="10,0" Height="26" MinWidth="240"
+                   HorizontalContentAlignment="Stretch" VerticalAlignment="Center"
+                   atom:ToolTip.Tip="{l10n:Tr Title.CommandPaletteTip}" AutomationProperties.Name="{l10n:Tr A11y.CommandPalette}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <atom:TextBlock Text="{l10n:Tr Title.CommandPillHint}" Classes="secondary"
+                          FontSize="{atom:SharedTokenResource FontSizeSM}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <atom:TextBlock Grid.Column="1" Text="Ctrl+Shift+P" Classes="secondary"
+                          FontSize="{atom:SharedTokenResource FontSizeSM}" Opacity="0.7" VerticalAlignment="Center"/>
+        </Grid>
+      </atom:Button>
       <atom:WindowTitleBarButton Icon="{antdicons:AntDesignIconProvider Kind=MoonOutlined}" Click="ThemeClick"
                                  atom:ToolTip.Tip="{l10n:Tr Title.ThemeTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleTheme}"/>
       <atom:WindowTitleBarButton Name="SettingsButton" Icon="{antdicons:AntDesignIconProvider Kind=SettingOutlined}" Click="SettingsClick"

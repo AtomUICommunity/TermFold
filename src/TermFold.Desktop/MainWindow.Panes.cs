@@ -307,6 +307,7 @@ public sealed partial class MainWindow
                 statusTip,
                 id == _layout.SelectedSessionId,
                 id == _zoomedSessionId,
+                PaneLayout.SessionIds(_layout.Panes).Count() > 1,
                 content,
                 new TerminalPaneActions(
                     Activate: () => ActivatePane(id),
@@ -317,6 +318,7 @@ public sealed partial class MainWindow
                     BeginTitleEdit: () => BeginPaneTitleEdit(id),
                     RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
                     SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
+                    Find: OpenTerminalFind,
                     ToggleZoom: TogglePaneZoom,
                     ExportOutputAsync: () => Guard(() => ExportTerminalOutputAsync(id)),
                     RestartAsync: resume => Guard(() => RestartSessionAsync(id, resume)),

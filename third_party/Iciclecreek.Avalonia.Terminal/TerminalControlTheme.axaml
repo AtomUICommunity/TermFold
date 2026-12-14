@@ -47,8 +47,10 @@
 
                      So it stays, always, exactly as Windows Terminal and xterm leave it. It goes inert
                      rather than absent when there is nothing to scroll. -->
+                <Border Background="{TemplateBinding Background}">
                 <Grid ColumnDefinitions="*,Auto">
                     <local:TerminalView Name="PART_TerminalView"
+                                       Margin="{TemplateBinding Padding}"
                                        FontFamily="{TemplateBinding FontFamily}"
                                        FontSize="{TemplateBinding FontSize}"
                                        FontStyle="{TemplateBinding FontStyle}"
@@ -98,6 +100,7 @@
                               Orientation="Vertical"
                               AllowAutoHide="False"/>
                 </Grid>
+                </Border>
             </ControlTemplate>
         </Setter>
     </ControlTheme>

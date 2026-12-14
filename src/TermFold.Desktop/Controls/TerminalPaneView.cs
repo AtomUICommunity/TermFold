@@ -23,6 +23,7 @@ internal sealed record TerminalPaneActions(
     Action BeginTitleEdit,
     Func<Task> RestoreTitleAsync,
     Func<string, Task> SplitAsync,
+    Action Find,
     Action ToggleZoom,
     Func<Task> ExportOutputAsync,
     Func<bool, Task> RestartAsync,
@@ -44,6 +45,7 @@ internal sealed class TerminalPaneView : Border
         string statusTip,
         bool isActive,
         bool isZoomed,
+        bool canZoom,
         Control content,
         TerminalPaneActions actions)
     {
@@ -91,6 +93,47 @@ internal sealed class TerminalPaneView : Border
         Grid.SetColumn(TitleEditor, 1);
         header.Children.Add(TitleEditor);
 
+        var findButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(findButton, Localization.Strings.T("TerminalFind.Placeholder"));
+        findButton.Click += (_, _) => { actions.Activate(); actions.Find(); };
+
+        var splitRightButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.BorderHorizontalOutlined),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(splitRightButton, Localization.Strings.T("Pane.Menu.SplitRight"));
+        splitRightButton.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("vertical"); };
+
+        var splitDownButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(splitDownButton, Localization.Strings.T("Pane.Menu.SplitDown"));
+        splitDownButton.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("horizontal"); };
+
+        var zoomButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(isZoomed ? AntDesignIconKind.FullscreenExitOutlined : AntDesignIconKind.FullscreenOutlined),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = canZoom || isZoomed
+        };
+        ToolTip.SetTip(zoomButton, Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"));
+        zoomButton.Click += (_, _) => { actions.Activate(); actions.ToggleZoom(); };
+
         var menuButton = new Button
         {
             ButtonType = ButtonType.Text,
@@ -99,8 +142,26 @@ internal sealed class TerminalPaneView : Border
             VerticalAlignment = VerticalAlignment.Center
         };
         ToolTip.SetTip(menuButton, Localization.Strings.T("Pane.MenuTip"));
-        Grid.SetColumn(menuButton, 2);
-        header.Children.Add(menuButton);
+
+        var closeButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(closeButton, Localization.Strings.T("Pane.Menu.Close"));
+        closeButton.Click += async (_, _) => await actions.CloseAsync();
+
+        var headerActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { findButton, splitRightButton, splitDownButton, zoomButton, menuButton, closeButton }
+        };
+        Grid.SetColumn(headerActions, 2);
+        header.Children.Add(headerActions);
         pane.Children.Add(header);
 
         Grid.SetRow(content, 1);
@@ -186,7 +247,7 @@ internal sealed class TerminalPaneView : Border
             actions.Activate();
             if (session.State == "exited" && e.Source is Visual source
                 && source != TitleEditor && !TitleEditor.IsVisualAncestorOf(source)
-                && source != menuButton && !menuButton.IsVisualAncestorOf(source))
+                && source != headerActions && !headerActions.IsVisualAncestorOf(source))
             {
                 Focus();
             }
