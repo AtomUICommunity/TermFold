@@ -101,8 +101,10 @@ static void CheckDataSmoke(string directory)
         store.SaveSettings(new AppSettings { DefaultShell = unixShell });
         Check(store.LoadSettings().DefaultShell == unixShell, unixShell + " shell settings persist");
     }
-    try { store.SaveSettings(new AppSettings { DefaultShell = "unsupported-shell" }); throw new Exception("Invalid shell was accepted"); }
-    catch (ArgumentException) { Check(true, "unsupported default shell is rejected"); }
+    store.SaveSettings(new AppSettings { DefaultShell = "discovered:Git Bash" });
+    Check(store.LoadSettings().DefaultShell == "discovered:Git Bash", "custom or discovered default shell persists");
+    try { store.SaveSettings(new AppSettings { DefaultShell = "   " }); throw new Exception("Invalid shell was accepted"); }
+    catch (ArgumentException) { Check(true, "empty default shell is rejected"); }
     try { store.SaveSettings(new AppSettings { TerminalBackground = "red" }); throw new Exception("Invalid terminal color was accepted"); }
     catch (ArgumentException) { Check(true, "terminal background settings are validated"); }
 
