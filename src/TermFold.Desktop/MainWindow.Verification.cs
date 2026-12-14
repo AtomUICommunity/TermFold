@@ -399,8 +399,17 @@ public sealed partial class MainWindow
             if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var cnVal) || cnVal?.ToString() != "工作目录")
                 throw new Exception("Simplified Chinese localization did not restore resource dictionary.");
             checks.Add("Three-language localization (zh-CN, zh-TW, en-US) switches live resources cleanly");
-            // Top-right CommandPalettePill opens Command Palette (FormDialog with non-IFormItemAware StackPanel).
+            // Centered CommandPalettePill is pointer-hittable and opens Command Palette.
             var paletteButton = C<AtomUI.Desktop.Controls.Button>("CommandPalettePill");
+            var pillOrigin = paletteButton.TranslatePoint(new Point(paletteButton.Bounds.Width / 2, paletteButton.Bounds.Height / 2), this);
+            if (pillOrigin is null || Math.Abs(pillOrigin.Value.X - Bounds.Width / 2) > 100)
+                throw new Exception($"CommandPalettePill is not centered in the title bar (center X={pillOrigin?.X:F1}, window center={Bounds.Width / 2:F1}).");
+            var titleBarHost = paletteButton.GetVisualAncestors().OfType<AtomUI.Desktop.Controls.WindowTitleBar>().FirstOrDefault()
+                ?? throw new Exception("CommandPalettePill is not mounted inside WindowTitleBar.");
+            var pillInTitleBar = paletteButton.TranslatePoint(new Point(paletteButton.Bounds.Width / 2, paletteButton.Bounds.Height / 2), titleBarHost)!.Value;
+            var pillHit = titleBarHost.InputHitTest(pillInTitleBar) as Visual;
+            if (pillHit is null || (!ReferenceEquals(pillHit, paletteButton) && !pillHit.GetVisualAncestors().Contains(paletteButton)))
+                throw new Exception($"CommandPalettePill is blocked from pointer clicks (hit={pillHit?.GetType().Name ?? "null"}, pt={pillInTitleBar}).");
             paletteButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             await Task.Delay(350);
             var paletteWin = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?

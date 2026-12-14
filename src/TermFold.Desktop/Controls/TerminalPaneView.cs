@@ -46,6 +46,7 @@ internal sealed class TerminalPaneView : Border
         bool isActive,
         bool isZoomed,
         bool canZoom,
+        bool showHeader,
         bool showHeaderActions,
         Func<string, string> shortcutHint,
         Control content,
@@ -56,16 +57,17 @@ internal sealed class TerminalPaneView : Border
         Classes.Add("pane-frame");
         if (isActive) Classes.Add("active");
 
-        var pane = new Grid { RowDefinitions = new RowDefinitions("32,*,Auto"), Background = Brushes.Transparent };
+        var pane = new Grid { RowDefinitions = new RowDefinitions(showHeader ? "32,*,Auto" : "0,*,Auto"), Background = Brushes.Transparent };
         Child = pane;
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
         var headerChrome = new Border
         {
             BorderThickness = new Thickness(0, 0, 0, 1),
+            IsVisible = showHeader,
             Child = header
         };
-        headerChrome[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceContainer");
+        headerChrome[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfacePaneHeader");
         headerChrome[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceLine");
         var marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
         var markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker, Cursor = new Cursor(StandardCursorType.Hand) };

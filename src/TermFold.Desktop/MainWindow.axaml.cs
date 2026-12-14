@@ -14,6 +14,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Iciclecreek.Terminal;
 using Serilog;
 using TermFold.Data;
@@ -131,6 +132,7 @@ public sealed partial class MainWindow : Window
             // The AtomUI theme was already chosen from these settings in Program, so the first frame only needs the
             // window surfaces derived from it.
             ApplySurfaceAppearance();
+            MountCenteredCommandPill();
 
             if (_projects.Count == 0)
             {
@@ -1257,6 +1259,37 @@ public sealed partial class MainWindow : Window
     /// see-through rectangle in an opaque window. Text, accent and every control keep their token colours; only
     /// these backgrounds carry the alpha. The live opacity shortcuts call this directly and never rebuild the theme.
     /// </summary>
+    protected override void OnApplyTemplate(Avalonia.Controls.Primitives.TemplateAppliedEventArgs e)
+    {
+        base.OnApplyTemplate(e);
+        Dispatcher.UIThread.Post(MountCenteredCommandPill, DispatcherPriority.Loaded);
+    }
+
+    private void MountCenteredCommandPill()
+    {
+        var pill = this.FindControl<AtomUI.Desktop.Controls.Button>("CommandPalettePill");
+        if (pill is null) return;
+        var titleBar = pill.GetVisualAncestors().OfType<AtomUI.Desktop.Controls.WindowTitleBar>().FirstOrDefault()
+            ?? this.GetVisualDescendants().OfType<AtomUI.Desktop.Controls.WindowTitleBar>().FirstOrDefault();
+        if (titleBar is null || ReferenceEquals(titleBar.Title, pill)) return;
+        if (pill.Parent is Panel parent) parent.Children.Remove(pill);
+        TitleAlignment = AtomUI.Desktop.Controls.WindowTitleBarTitleAlignment.Center;
+        IsTitleVisible = true;
+        titleBar.TitleAlignment = AtomUI.Desktop.Controls.WindowTitleBarTitleAlignment.Center;
+        titleBar.IsTitleVisible = true;
+        void EnsurePillHitTestable()
+        {
+            for (Visual? cur = pill; cur is not null && !ReferenceEquals(cur, titleBar); cur = cur.GetVisualParent())
+            {
+                if (cur is InputElement ie && !ie.IsHitTestVisible) ie.IsHitTestVisible = true;
+            }
+        }
+        pill.AttachedToVisualTree += (_, _) => EnsurePillHitTestable();
+        titleBar.TitleTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<object>((_, _) => pill);
+        titleBar.Title = pill;
+        Dispatcher.UIThread.Post(EnsurePillHitTestable, DispatcherPriority.Render);
+    }
+
     private void ApplyBackgroundImage()
     {
         var path = (_settings.TerminalBackgroundImage ?? "").Trim();
@@ -1289,9 +1322,16 @@ public sealed partial class MainWindow : Window
         var chrome = alpha >= 0.995 ? 1d : Math.Clamp(alpha + (1 - alpha) * alpha * 0.35, 0, 1);
         var layout = Token(SharedTokenKind.ColorBgLayout, Colors.Black);
         var container = Token(SharedTokenKind.ColorBgContainer, Colors.Black);
+        var terminalBase = ResolveTerminalBackgroundColor();
+        static Color BlendColor(Color a, Color b, double t) => Color.FromRgb(
+            (byte)Math.Clamp(Math.Round(a.R + (b.R - a.R) * t), 0, 255),
+            (byte)Math.Clamp(Math.Round(a.G + (b.G - a.G) * t), 0, 255),
+            (byte)Math.Clamp(Math.Round(a.B + (b.B - a.B) * t), 0, 255));
+        var paneHeader = BlendColor(terminalBase, container, 0.42);
         var resources = Application.Current!.Resources;
         resources["SurfaceLayout"] = Tinted(layout, chrome);
         resources["SurfaceContainer"] = Tinted(container, chrome);
+        resources["SurfacePaneHeader"] = Tinted(paneHeader, chrome);
         resources["SurfaceElevated"] = Tinted(Token(SharedTokenKind.ColorBgElevated, Colors.Black), chrome);
         // Hairlines carry pane borders and splitters, so they keep most of their weight on any wallpaper.
         resources["SurfaceLine"] = Tinted(Token(SharedTokenKind.ColorBorderSecondary, Colors.Gray), Math.Max(chrome, 0.55));

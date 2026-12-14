@@ -270,7 +270,7 @@ public sealed partial class MainWindow
         var visibleIds = PaneLayout.SessionIds(_layout.Panes).ToHashSet();
         if (_zoomedSessionId is { } z && (!visibleIds.Contains(z) || visibleIds.Count <= 1))
             _zoomedSessionId = null;
-        var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + $"|z:{_zoomedSessionId}|h:{_settings.ShowPaneHeaderActions}|" + string.Join('|', visibleIds
+        var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + $"|z:{_zoomedSessionId}|h:{_settings.ShowPaneHeaderActions}|hs:{_settings.HideSinglePaneHeader}|" + string.Join('|', visibleIds
             .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid}:{s.Name}:{s.OscTitle}:{s.TitleSource}:{s.AgentState}:{s.LastCommandExitCode}:{s.State}:{s.ExitCode}:{s.RestoredFromState}"; }));
         if (_workspaceKey == key) { UpdatePaneHighlights(); return; }
         _workspaceKey = key;
@@ -300,6 +300,7 @@ public sealed partial class MainWindow
             // Keep the terminal control and PTY attachment alive across layout redraws.
             if (_terminalHosts.TryGetValue(id, out var previousHost)) previousHost.Children.Remove(content);
 
+            var multiPane = PaneLayout.SessionIds(_layout.Panes).Count() > 1;
             var paneView = new TerminalPaneView(
                 session,
                 DisplayPaneTitle(session),
@@ -307,7 +308,8 @@ public sealed partial class MainWindow
                 statusTip,
                 id == _layout.SelectedSessionId,
                 id == _zoomedSessionId,
-                PaneLayout.SessionIds(_layout.Panes).Count() > 1,
+                multiPane,
+                showHeader: !(_settings.HideSinglePaneHeader && !multiPane),
                 _settings.ShowPaneHeaderActions,
                 cmdId => _shortcuts.TryGetValue(cmdId, out var g) ? ShortcutMap.Format(g.Key, g.Modifiers) : "",
                 content,

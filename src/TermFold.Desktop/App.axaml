@@ -13,6 +13,7 @@
   <Application.Resources>
     <SolidColorBrush x:Key="SurfaceLayout">#11151B</SolidColorBrush>
     <SolidColorBrush x:Key="SurfaceContainer">#191E26</SolidColorBrush>
+    <SolidColorBrush x:Key="SurfacePaneHeader">#151A22</SolidColorBrush>
     <SolidColorBrush x:Key="SurfaceElevated">#222A36</SolidColorBrush>
     <SolidColorBrush x:Key="SurfaceLine">#2B3442</SolidColorBrush>
     <SolidColorBrush x:Key="SurfaceTerminal">#11151B</SolidColorBrush>

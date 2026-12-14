@@ -49,6 +49,8 @@ public sealed class AppSettings
     public double TerminalBackgroundImageOpacity { get; set; } = 20;
     /// <summary>When false, hides the pane header quick-action icon buttons (geek/keyboard-only mode).</summary>
     public bool ShowPaneHeaderActions { get; set; } = true;
+    /// <summary>When true, hides the pane header strip when only one pane is visible (maximal terminal rows).</summary>
+    public bool HideSinglePaneHeader { get; set; }
     /// <summary>
     /// Background opacity (0-100) shared by every surface: title bar, sidebar, status bar, splitters and the
     /// terminals. The property name predates the whole-window effect and is kept for existing settings files.

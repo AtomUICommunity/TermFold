@@ -107,6 +107,7 @@ public sealed partial class MainWindow
         var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var showPaneHeaderActions = terminalTab.Check(Localization.Strings.T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
+        var hideSinglePaneHeader = terminalTab.Check(Localization.Strings.T("Settings.HideSinglePaneHeader"), _settings.HideSinglePaneHeader);
         var terminalColorScheme = terminalTab.Select(
             Localization.Strings.T("Settings.TerminalColorScheme"),
             TerminalPalettes.Ids.Select(TerminalPalettes.DisplayLabel),
@@ -248,6 +249,7 @@ public sealed partial class MainWindow
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
+            updated.HideSinglePaneHeader = hideSinglePaneHeader.IsChecked == true;
             updated.TerminalColorScheme = TerminalPalettes.Ids[Math.Clamp(terminalColorScheme.SelectedIndex, 0, TerminalPalettes.Ids.Length - 1)];
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
             updated.TerminalBackgroundImage = (bgImage.Text ?? "").Trim();
@@ -268,7 +270,8 @@ public sealed partial class MainWindow
             var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase);
             var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
-            var headerActionsChanged = _settings.ShowPaneHeaderActions != updated.ShowPaneHeaderActions;
+            var headerActionsChanged = _settings.ShowPaneHeaderActions != updated.ShowPaneHeaderActions
+                || _settings.HideSinglePaneHeader != updated.HideSinglePaneHeader;
             var fontChanged = !string.Equals(_settings.FontFamily, updated.FontFamily, StringComparison.Ordinal)
                 || !string.Equals(_settings.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
@@ -312,7 +315,7 @@ public sealed partial class MainWindow
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
-            size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true;
+            size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false;
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;
