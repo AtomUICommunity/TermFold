@@ -50,7 +50,7 @@ public sealed partial class MainWindow : Window
     private bool _opacityApplyScheduled;
     private string _surfaceHintMaterial = "";
     private Dictionary<string, (Key Key, KeyModifiers Modifiers)> _shortcuts = ShortcutMap.Resolve(null);
-    private bool _quitting, _hostConnected, _broadcastInput;
+    private bool _quitting, _hostConnected, _broadcastInput, _initialized;
     private DateTimeOffset _lastHostRetry;
     private readonly HashSet<string> _restorationHandled = [];
     private readonly List<LaunchSpec> _recentlyClosed = [];
@@ -84,12 +84,9 @@ public sealed partial class MainWindow : Window
 
         Opened += async (_, _) =>
         {
+            if (_initialized) return;
+            _initialized = true;
             Log.Information("Boot: window shown at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
-            if (OperatingSystem.IsWindows())
-            {
-                _globalHotkey = new Interop.WindowsGlobalHotkey(this, ToggleSummonFromHotkey);
-                _globalHotkey.Apply(_settings.GlobalHotkey);
-            }
             await InitializeAsync();
         };
         Closing += OnClosing;
@@ -124,6 +121,11 @@ public sealed partial class MainWindow : Window
             var hostHandshake = _client.EnsureHostAsync();
             _projects = _store.LoadProjects().ToList(); _tools = _store.LoadTools().ToList();
             _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); RefreshShortcuts(); ApplySidebarState();
+            if (OperatingSystem.IsWindows())
+            {
+                _globalHotkey ??= new Interop.WindowsGlobalHotkey(this, ToggleSummonFromHotkey);
+                _globalHotkey.Apply(_settings.GlobalHotkey);
+            }
             // The AtomUI theme was already chosen from these settings in Program, so the first frame only needs the
             // window surfaces derived from it.
             ApplySurfaceAppearance();
@@ -1223,6 +1225,7 @@ public sealed partial class MainWindow : Window
 
     private void SetupTray()
     {
+        if (HasTray) return;
         void ShowFromTray() { Show(); WindowState = WindowState.Normal; Activate(); SetPolling(true); }
         // A second launch asks the owner to surface through SingleInstance instead of opening a rival window.
         SingleInstance.ShowRequested = ShowFromTray;
