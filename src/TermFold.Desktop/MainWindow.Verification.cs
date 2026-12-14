@@ -900,6 +900,69 @@ public sealed partial class MainWindow
             File.Delete(sentinelInvalid);
             checks.Add("Diagnostics bundle exports active logs and summary while excluding database and state backups");
 
+            // Regression: tray hide/restore must not re-run InitializeAsync or create duplicate tray icons.
+            var trayBeforeHide = _windowsTray;
+            Hide();
+            SetPolling(false);
+            if (_terminals.Count != 0) throw new Exception("SetPolling(false) did not release terminal views while hidden.");
+            Show();
+            SetPolling(true);
+            for (var i = 0; i < 80 && _terminals.Count == 0; i++) await Task.Delay(100);
+            if (_terminals.Count == 0) throw new Exception("Terminal views did not re-attach after tray restore.");
+            if (!ReferenceEquals(trayBeforeHide, _windowsTray))
+                throw new Exception("Restoring from tray created a duplicate WindowsTrayIcon.");
+            checks.Add("Tray hide/restore re-attaches terminals without re-running initialization or duplicating tray icons");
+
+            // Regression: TerminalFindBar opens, searches, and closes cleanly.
+            var findBar = C<Controls.TerminalFindBar>("TerminalFindBarControl");
+            OpenTerminalFind();
+            if (!findBar.IsVisible) throw new Exception("Ctrl+Shift+F did not open TerminalFindBar.");
+            findBar.Close(restoreFocus: true);
+            if (findBar.IsVisible) throw new Exception("TerminalFindBar did not hide on Close().");
+            checks.Add("TerminalFindBar opens on terminal.search and closes cleanly");
+
+            // Regression: Light theme applies readable One Half Light ANSI 16-color palette and MinimumContrastRatio.
+            var savedTheme = _settings.Theme;
+            _settings.Theme = "light";
+            await ApplyThemeAsync();
+            var lightPalette = BuildTerminalTheme();
+            if (lightPalette.Yellow != "#C18401" || lightPalette.BrightYellow != "#986801"
+                || _terminals.Values.First().Terminal.Options.MinimumContrastRatio < 4.49)
+                throw new Exception("Light theme did not apply high-contrast ANSI palette and MinimumContrastRatio.");
+            _settings.Theme = savedTheme;
+            await ApplyThemeAsync();
+            checks.Add("Light theme applies readable ANSI 16-color palette and MinimumContrastRatio=4.5");
+
+            // Regression: CjkFontFamily fallback chain and Settings NumericUpDown width/reset.
+            var savedCjk = _settings.CjkFontFamily;
+            _settings.CjkFontFamily = "Microsoft YaHei UI";
+            if (!EffectiveTerminalFontFamily().EndsWith(", Microsoft YaHei UI", StringComparison.Ordinal))
+                throw new Exception($"EffectiveTerminalFontFamily did not append CJK fallback: {EffectiveTerminalFontFamily()}");
+            _settings.CjkFontFamily = savedCjk;
+            var resetDialog = CreateSettingsDialog();
+            var numericFields = resetDialog.GetLogicalDescendants()
+                .OfType<AtomUI.Desktop.Controls.TabControl>()
+                .SelectMany(tc => tc.Items.OfType<AtomUI.Desktop.Controls.TabItem>())
+                .SelectMany(t => (t.Content as Avalonia.LogicalTree.ILogical)?.GetLogicalDescendants() ?? [])
+                .OfType<AtomUI.Desktop.Controls.Form>()
+                .SelectMany(f => f.Items.OfType<AtomUI.Desktop.Controls.FormItem>())
+                .Select(fi => fi.Content)
+                .OfType<AtomUI.Desktop.Controls.NumericUpDown>()
+                .ToList();
+            if (numericFields.Count < 2 || numericFields.Any(n => n.HorizontalAlignment != Avalonia.Layout.HorizontalAlignment.Stretch))
+                throw new Exception($"Settings dialog NumericUpDown controls are missing or not horizontally stretched (found {numericFields.Count}).");
+            checks.Add("CJK fallback font chain and stretched Settings NumericUpDown controls verified");
+
+            // Regression: UpdateDownloadWindow hide + re-open reuses the same instance instead of leaking hidden windows.
+            ShowDownloadWindow();
+            var firstDownloadWindow = _downloadWindow ?? throw new Exception("ShowDownloadWindow did not create window.");
+            firstDownloadWindow.Hide();
+            ShowDownloadWindow();
+            if (!ReferenceEquals(firstDownloadWindow, _downloadWindow) || !_downloadWindow.IsVisible)
+                throw new Exception("Re-opening a hidden UpdateDownloadWindow leaked a second window instance.");
+            HideDownloadWindow();
+            checks.Add("UpdateDownloadWindow reuses hidden instance on re-open without leaking windows");
+
             // The update flow stops the host before the installer replaces host binaries; without it the
             // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
             var hostBeforeInstall = _client.HostProcessId;

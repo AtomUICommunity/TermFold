@@ -257,7 +257,6 @@ public sealed partial class MainWindow
         foreach (var id in _terminals.Keys.Where(id => !visibleIds.Contains(id)).ToList()) ReleaseTerminal(id);
         _paneBorders.Clear();
         _paneTitles.Clear();
-        _paneTitles.Clear();
         area.Children.Clear(); area.ColumnDefinitions = new ColumnDefinitions("*"); area.RowDefinitions = new RowDefinitions("*");
         if (_layout.Panes is null) return;
         area.Children.Add(await BuildPaneAsync(_layout.Panes));

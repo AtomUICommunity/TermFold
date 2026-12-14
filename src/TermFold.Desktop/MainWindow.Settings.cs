@@ -209,7 +209,7 @@ public sealed partial class MainWindow
                 }
                 else if (Environment.ProcessPath is { Length: > 0 } exePath)
                 {
-                    Interop.WindowsExplorerContextMenu.Install(exePath, "Open in TermFold");
+                    Interop.WindowsExplorerContextMenu.Install(exePath, Localization.Strings.T("Explorer.MenuLabel"));
                     explorerButton.Content = Localization.Strings.T("Settings.ExplorerMenuRemove");
                     Notice(Localization.Strings.T("Settings.ExplorerMenuAdded"));
                 }
@@ -275,6 +275,9 @@ public sealed partial class MainWindow
             if (languageChanged)
             {
                 Localization.Strings.SetLanguage(updated.Language, Application.Current);
+                this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.RefreshLocalization();
+                UpdateUpdateChip();
+                ApplySidebarState();
                 _workspaceKey = "";
                 _ = RenderWorkspaceAsync();
             }
@@ -291,10 +294,13 @@ public sealed partial class MainWindow
             colorTheme.SelectedIndex = ColorThemes.IndexOf(ColorThemes.DefaultId);
             theme.SelectedIndex = 0;
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
-            font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase))); size.Text = "14"; cursorBlink.IsChecked = true;
-            terminalBackground.Text = "theme"; terminalOpacity.Text = "100";
+            font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
+            cjkFont.SelectedIndex = 0;
+            size.Value = 14m; cursorBlink.IsChecked = true;
+            terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             backdrop.SelectedIndex = Math.Max(0, Array.IndexOf(backdropModes, "transparent"));
-            tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 0;
+            if (globalHotkey is not null) globalHotkey.SelectedIndex = 0;
+            tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 1;
             confirmClose.IsChecked = true; sidebarTerminals.IsChecked = false;
             replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = "";
             return Task.CompletedTask;
@@ -515,7 +521,7 @@ public sealed partial class MainWindow
             (Localization.Strings.T("Palette.RestartSession"),() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
             (Localization.Strings.T("Palette.ResumeSession"),() => Session is {} resumeTarget ? RestartSessionAsync(resumeTarget.Id, resume: true) : Task.CompletedTask),
             (Localization.Strings.T("Palette.RestartWorkspace"),() => WorkspaceLayout.Current(_layout) is {} restartWorkspace ? RestartWorkspaceAsync(restartWorkspace) : Task.CompletedTask),
-            (Localization.Strings.T("Palette.SearchTerminal"),() => { SearchClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            (Localization.Strings.T("Palette.SearchTerminal"),() => { OpenTerminalFind(); return Task.CompletedTask; }),
             (Localization.Strings.T("Palette.RenameSession"),RenameSelectedSessionAsync),
             (Localization.Strings.T("Palette.CloseSession"),Session is {} closing ? () => CloseSessionAsync(closing.Id) : () => Task.CompletedTask),
             (Localization.Strings.T("Palette.OpenFolder"),OpenWorkspaceFolderAsync),
@@ -740,26 +746,15 @@ public sealed partial class MainWindow
 
     private Task ToggleExplorerContextMenuAsync()
     {
-        if (!OperatingSystem.IsWindows()) { Notice(Localization.Strings.T("Explorer.WindowsOnly")); return Task.CompletedTask; }
-        const string bgKey = @"Software\Classes\Directory\Background\shell\TermFold";
-        const string dirKey = @"Software\Classes\Directory\shell\TermFold";
-        using var existing = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(bgKey);
-        if (existing is not null)
+        if (!Interop.WindowsExplorerContextMenu.IsSupported()) { Notice(Localization.Strings.T("Explorer.WindowsOnly")); return Task.CompletedTask; }
+        if (Interop.WindowsExplorerContextMenu.IsInstalled())
         {
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(bgKey, false);
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(dirKey, false);
+            Interop.WindowsExplorerContextMenu.Uninstall();
             Notice(Localization.Strings.T("Explorer.Removed"));
             return Task.CompletedTask;
         }
         var exe = Environment.ProcessPath ?? "TermFold.exe";
-        foreach (var (keyPath, arg) in new[] { (bgKey, "\"%V\""), (dirKey, "\"%1\"") })
-        {
-            using var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(keyPath);
-            k.SetValue("", Localization.Strings.T("Explorer.MenuLabel"));
-            k.SetValue("Icon", exe);
-            using var cmd = k.CreateSubKey("command");
-            cmd.SetValue("", $"\"{exe}\" {arg}");
-        }
+        Interop.WindowsExplorerContextMenu.Install(exe, Localization.Strings.T("Explorer.MenuLabel"));
         Notice(Localization.Strings.T("Explorer.Registered"));
         return Task.CompletedTask;
     }

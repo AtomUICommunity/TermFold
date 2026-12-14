@@ -20,6 +20,9 @@ internal sealed class TerminalFindBar : Border
     private readonly LineEdit _queryBox;
     private readonly Avalonia.Controls.TextBlock _countLabel;
     private readonly Button _caseButton;
+    private readonly Button _prevButton;
+    private readonly Button _nextButton;
+    private readonly Button _closeButton;
     private TerminalControl? _target;
     private bool _caseSensitive;
     private Action? _onClosed;
@@ -80,38 +83,38 @@ internal sealed class TerminalFindBar : Border
             _queryBox.Focus();
         };
 
-        var prevButton = new Button
+        _prevButton = new Button
         {
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.UpOutlined)
         };
-        ToolTip.SetTip(prevButton, Localization.Strings.T("TerminalFind.Previous"));
-        prevButton.Click += (_, _) => FindPrevious();
+        ToolTip.SetTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
+        _prevButton.Click += (_, _) => FindPrevious();
 
-        var nextButton = new Button
+        _nextButton = new Button
         {
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.DownOutlined)
         };
-        ToolTip.SetTip(nextButton, Localization.Strings.T("TerminalFind.Next"));
-        nextButton.Click += (_, _) => FindNext();
+        ToolTip.SetTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
+        _nextButton.Click += (_, _) => FindNext();
 
-        var closeButton = new Button
+        _closeButton = new Button
         {
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined)
         };
-        ToolTip.SetTip(closeButton, Localization.Strings.T("TerminalFind.Close"));
-        closeButton.Click += (_, _) => Close();
+        ToolTip.SetTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
+        _closeButton.Click += (_, _) => Close();
 
         Child = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 4,
-            Children = { _queryBox, _countLabel, _caseButton, prevButton, nextButton, closeButton }
+            Children = { _queryBox, _countLabel, _caseButton, _prevButton, _nextButton, _closeButton }
         };
     }
 
@@ -119,6 +122,9 @@ internal sealed class TerminalFindBar : Border
     {
         _queryBox.PlaceholderText = Localization.Strings.T("TerminalFind.Placeholder");
         ToolTip.SetTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
+        ToolTip.SetTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
+        ToolTip.SetTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
+        ToolTip.SetTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
     }
 
     public void Open(TerminalControl target, Action? onClosed = null)

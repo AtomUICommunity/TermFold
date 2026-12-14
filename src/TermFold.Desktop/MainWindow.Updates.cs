@@ -165,7 +165,13 @@ public sealed partial class MainWindow
 
     private void ShowDownloadWindow()
     {
-        if (_downloadWindow is { IsVisible: true }) { _downloadWindow.Activate(); return; }
+        if (_downloadWindow is not null)
+        {
+            _downloadWindow.Refresh();
+            if (!_downloadWindow.IsVisible) _downloadWindow.Show(this);
+            _downloadWindow.Activate();
+            return;
+        }
         _downloadWindow = new UpdateDownloadWindow(_updates, _updates.State.Version ?? AppVersion.Current);
         _downloadWindow.Closed += (_, _) => _downloadWindow = null;
         _downloadWindow.Refresh();

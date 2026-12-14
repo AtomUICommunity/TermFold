@@ -325,7 +325,7 @@ public sealed partial class MainWindow : Window
         finally { _refreshGate.Release(); }
         if (updateHostWhenIdle)
         {
-            await OfferInstallAsync();
+            await RestartIdleHostAsync();
         }
     }
     private void RenderNavigation()
@@ -1192,8 +1192,8 @@ public sealed partial class MainWindow : Window
                 }
             }
             catch (NullReferenceException) { /* Control template not yet applied; Options handles initial theme. */ }
-            UpdateCursorBlink();
         }
+        UpdateCursorBlink();
         UpdatePaneHighlights();
     }
 
@@ -1226,9 +1226,20 @@ public sealed partial class MainWindow : Window
     private void SetupTray()
     {
         if (HasTray) return;
-        void ShowFromTray() { Show(); WindowState = WindowState.Normal; Activate(); SetPolling(true); }
+        void ShowFromTray()
+        {
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            SetPolling(true);
+        }
         // A second launch asks the owner to surface through SingleInstance instead of opening a rival window.
         SingleInstance.ShowRequested = ShowFromTray;
+        SingleInstance.OpenDirectoryRequested = dir =>
+        {
+            ShowFromTray();
+            _ = Guard(() => OpenOrAddProjectDirectoryAsync(dir));
+        };
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         var hasIcon = File.Exists(iconPath);
         if (hasIcon) Icon = new WindowIcon(iconPath);
@@ -1307,6 +1318,7 @@ public sealed partial class MainWindow : Window
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
         _client.Dispose();
         SingleInstance.ShowRequested = null;
+        SingleInstance.OpenDirectoryRequested = null;
         _globalHotkey?.Dispose();
         if (OperatingSystem.IsWindows()) _windowsTray?.Dispose();
         _tray?.Dispose();
@@ -1560,6 +1572,7 @@ public sealed partial class MainWindow : Window
     {
         if (IsVisible && WindowState != WindowState.Minimized && IsActive)
         {
+            _downloadWindow?.Hide();
             Hide();
             SetPolling(false);
             return;

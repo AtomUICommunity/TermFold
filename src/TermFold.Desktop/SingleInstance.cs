@@ -94,7 +94,10 @@ internal static class SingleInstance
         return "termfold-ui-" + hash;
     }
 
-    /// <summary>Pipes "show" into the owning instance so it surfaces instead of looking like a failed start.</summary>
+    /// <summary>Raised on the UI thread when a second launch passes a directory path to open.</summary>
+    public static Action<string>? OpenDirectoryRequested { get; set; }
+
+    /// <summary>Pipes "show" (or "open:&lt;dir&gt;") into the owning instance so it surfaces instead of looking like a failed start.</summary>
     private static bool SignalRunningInstance()
     {
         for (var attempt = 0; attempt < 3; attempt++)
@@ -104,7 +107,7 @@ internal static class SingleInstance
                 using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
                 client.Connect(700);
                 using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
-                writer.WriteLine("show");
+                writer.WriteLine(Program.InitialDirectory is { Length: > 0 } dir ? $"open:{dir}" : "show");
                 return true;
             }
             catch (Exception)
@@ -131,6 +134,15 @@ internal static class SingleInstance
                 {
                     var show = ShowRequested;
                     if (show is not null) Avalonia.Threading.Dispatcher.UIThread.Post(show);
+                }
+                else if (line is not null && line.StartsWith("open:", StringComparison.Ordinal))
+                {
+                    var dir = line["open:".Length..];
+                    var openDir = OpenDirectoryRequested;
+                    if (openDir is not null && Directory.Exists(dir))
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => openDir(dir));
+                    else if (ShowRequested is { } show)
+                        Avalonia.Threading.Dispatcher.UIThread.Post(show);
                 }
             }
             catch (Exception)
