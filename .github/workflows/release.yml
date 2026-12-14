@@ -82,7 +82,7 @@ jobs:
           # rpmbuild builds the Fedora/RHEL package, zstd compresses the Arch package and
           # libarchive-tools supplies the bsdtar that writes its .MTREE index.
           sudo apt-get install -y --no-install-recommends rpm zstd libarchive-tools clang zlib1g-dev
-      - name: Warm up and build
+      - name: Warm up and restore
         shell: pwsh
         run: |
           dotnet --info
@@ -90,7 +90,6 @@ jobs:
           # raw MSBuild tasks that never restore, so a RID-less restore only shows up as NETSDK1047 in the
           # middle of packaging. Restoring per RID here turns that into a failure after ten seconds.
           dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
-          dotnet build TermFold.slnx -c Release --no-restore
       - name: Run data regression
         shell: pwsh
         run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
