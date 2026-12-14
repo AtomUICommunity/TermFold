@@ -48,7 +48,7 @@ public sealed class AppSettings
     public double TerminalBackgroundOpacity { get; set; } = 100;
     public bool CloseToTray { get; set; } = true;
     public string CloseOnExit { get; set; } = "graceful";
-    public string RestoreOnHostRestart { get; set; } = "ask";
+    public string RestoreOnHostRestart { get; set; } = "auto";
     public bool ConfirmCloseRunningSessions { get; set; } = true;
     /// <summary>Sidebar shows terminal nodes under each workspace. Off by default to keep the tree short.</summary>
     public bool ShowSidebarTerminals { get; set; }

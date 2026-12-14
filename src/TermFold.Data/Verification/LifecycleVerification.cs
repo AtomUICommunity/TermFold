@@ -8,8 +8,8 @@ internal static class LifecycleVerification
     {
         var store = new TermFoldStore(Path.Combine(root, "lifecycle"));
         var defaults = store.LoadSettings();
-        check(defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "ask" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals,
-            "lifecycle settings default to graceful/ask/confirm");
+        check(defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "auto" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals,
+            "lifecycle settings default to graceful/auto/confirm");
         check(!defaults.ShowSidebarTerminals, "sidebar terminal nodes are hidden by default");
         check(store.LoadTools().All(t => t.ResumeArguments.Count == 0), "default tools never opt into agent resume");
         store.SaveSettings(new() { ShowSidebarTerminals = true });
@@ -140,14 +140,14 @@ internal static class LifecycleVerification
         }
         var legacy = new TermFoldStore(store.DataDirectory);
         defaults = legacy.LoadSettings();
-        check(defaults.Theme == "light" && defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "ask" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals
+        check(defaults.Theme == "light" && defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "auto" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals
             && defaults.Shortcuts.Count == 0
             && legacy.LoadTools().Single(t => t.Id == "agent").ResumeArguments.Count == 0,
             "legacy schema-1 SQLite documents acquire defaults and tolerate unknown fields");
         await File.WriteAllTextAsync(exportPath, "{\"SchemaVersion\":1,\"Settings\":{\"Theme\":\"light\"},\"Tools\":[{\"Id\":\"old\",\"Name\":\"old\",\"Executable\":\"agent\"}]}");
         await imported.ImportAsync(exportPath, replace: true);
         defaults = imported.LoadSettings();
-        check(defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "ask" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals
+        check(defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "auto" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals
             && imported.LoadTools().Single().ResumeArguments.Count == 0, "legacy schema-1 snapshot imports with lifecycle defaults");
     }
 

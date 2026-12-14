@@ -105,6 +105,7 @@ public sealed partial class MainWindow
                 var swatch = new AButton
                 {
                     Width = 18, Height = 18, Padding = new Thickness(0),
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                     Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse(hex)),
                     BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(90, 128, 128, 128)),
                     BorderThickness = new Thickness(1),
@@ -114,7 +115,16 @@ public sealed partial class MainWindow
                 swatch.Click += (_, _) => bgEdit.Text = hex;
                 swatches.Children.Add(swatch);
             }
-            var resetThemeBg = new AButton { Content = "theme", ButtonType = AtomUI.Desktop.Controls.ButtonType.Text, SizeType = AtomUI.CustomizableSizeType.Small };
+            var resetThemeBg = new AButton
+            {
+                Content = "theme",
+                ButtonType = AtomUI.Desktop.Controls.ButtonType.Text,
+                SizeType = AtomUI.CustomizableSizeType.Small,
+                Height = 20,
+                Padding = new Thickness(6, 0),
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
             resetThemeBg.Click += (_, _) => bgEdit.Text = "theme";
             swatches.Children.Add(resetThemeBg);
             bgEdit.InnerRightContent = swatches;
