@@ -508,6 +508,7 @@ public sealed partial class MainWindow : Window
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
         var term = new TerminalControl { FontFamily = new FontFamily(EffectiveTerminalFontFamily()), FontSize = _settings.FontSize,
             Background = TerminalBackgroundBrush(), Foreground = TextBrush,
+            Options = BuildTerminalOptions(),
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
             Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
@@ -602,6 +603,66 @@ public sealed partial class MainWindow : Window
     private bool Translucent => MaterialActive && SurfaceAlpha < 0.995;
     private static SolidColorBrush Tinted(Color color, double alpha) =>
         new(Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), color.R, color.G, color.B));
+    private XTerm.Options.ThemeOptions BuildTerminalTheme()
+    {
+        if (string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase))
+        {
+            // One Half Light ANSI 16-color palette so bright yellow (e.g. pwsh commands), cyan, and green
+            // stay high-contrast and readable on light backgrounds.
+            return new XTerm.Options.ThemeOptions
+            {
+                Foreground = "#383A42",
+                Background = "#FAFAFA",
+                Cursor = "#383A42",
+                Black = "#383A42",
+                Red = "#E45649",
+                Green = "#50A14F",
+                Yellow = "#C18401",
+                Blue = "#0184BC",
+                Magenta = "#A626A4",
+                Cyan = "#0997B3",
+                White = "#FAFAFA",
+                BrightBlack = "#4F525E",
+                BrightRed = "#D13F33",
+                BrightGreen = "#3A873A",
+                BrightYellow = "#986801",
+                BrightBlue = "#006494",
+                BrightMagenta = "#8E1E8C",
+                BrightCyan = "#00758F",
+                BrightWhite = "#383A42"
+            };
+        }
+
+        return new XTerm.Options.ThemeOptions
+        {
+            Foreground = "#E4E6EB",
+            Background = "#1E1E1E",
+            Cursor = "#E4E6EB",
+            Black = "#282C34",
+            Red = "#E06C75",
+            Green = "#98C379",
+            Yellow = "#E5C07B",
+            Blue = "#61AFEF",
+            Magenta = "#C678DD",
+            Cyan = "#56B6C2",
+            White = "#DCDFE4",
+            BrightBlack = "#5A6374",
+            BrightRed = "#E06C75",
+            BrightGreen = "#98C379",
+            BrightYellow = "#E5C07B",
+            BrightBlue = "#61AFEF",
+            BrightMagenta = "#C678DD",
+            BrightCyan = "#56B6C2",
+            BrightWhite = "#FFFFFF"
+        };
+    }
+
+    private XTerm.Options.TerminalOptions BuildTerminalOptions() => new()
+    {
+        Theme = BuildTerminalTheme(),
+        MinimumContrastRatio = 4.5
+    };
+
     private IBrush TerminalBackgroundBrush()
     {
         var value = _settings.TerminalBackground;
@@ -1111,6 +1172,7 @@ public sealed partial class MainWindow : Window
         Avalonia.Threading.Dispatcher.UIThread.Post(ApplyWindowsBackdrop, Avalonia.Threading.DispatcherPriority.Background);
 
         var text = TextBrush;
+        var terminalTheme = BuildTerminalTheme();
         foreach (var terminal in _terminals.Values)
         {
             // Only what depends on the opacity: re-assigning the font made every wheel notch relayout the
@@ -1118,6 +1180,16 @@ public sealed partial class MainWindow : Window
             // tint, so the terminal itself stays clear instead of stacking a second layer.
             terminal.Background = translucent ? Brushes.Transparent : TerminalBackgroundBrush();
             terminal.Foreground = text;
+            try
+            {
+                if (terminal.Terminal is { } xt)
+                {
+                    xt.Options.MinimumContrastRatio = 4.5;
+                    xt.Colors.ApplyTheme(terminalTheme);
+                    terminal.InvalidateVisual();
+                }
+            }
+            catch (NullReferenceException) { /* Control template not yet applied; Options handles initial theme. */ }
             UpdateCursorBlink();
         }
         UpdatePaneHighlights();
