@@ -3,7 +3,8 @@ param(
   [Parameter(Mandatory)][ValidateSet('stable','preview')][string]$Channel,
   [Parameter(Mandatory)][string]$Repository,
   [string]$PackageDirectory = '',
-  [string]$SigningKeyPem = $env:UPDATE_SIGNING_PRIVATE_KEY
+  [string]$SigningKeyPem = $env:UPDATE_SIGNING_PRIVATE_KEY,
+  [switch]$RequireSignature
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(-preview\.\d+)?$' -or ($Channel -eq 'stable' -and $Version.Contains('-')) -or ($Channel -eq 'preview' -and -not $Version.Contains('-'))) { throw 'Version/channel mismatch.' }
@@ -34,7 +35,9 @@ foreach ($required in @(
   if ($required -notin $assets.fileName) { throw "Missing required package: $required" }
 }
 $manifest = [ordered]@{ schemaVersion = 1; channel = $Channel; version = $Version; releaseUrl = "https://github.com/$Repository/releases/tag/v$Version"; assets = $assets }
-if (-not [string]::IsNullOrWhiteSpace($SigningKeyPem)) {
+if ([string]::IsNullOrWhiteSpace($SigningKeyPem)) {
+  if ($RequireSignature) { throw 'Missing signing key: configure UPDATE_SIGNING_PRIVATE_KEY in repository secrets.' }
+} else {
   $orderedAssets = ($assets | Sort-Object @{ Expression = { $_.runtime } }, @{ Expression = { $_.fileName } } | ForEach-Object {
     "$($_.runtime):$($_.fileName):$($_.sha256):$($_.size)"
   }) -join '|'

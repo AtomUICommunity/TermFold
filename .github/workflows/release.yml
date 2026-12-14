@@ -149,7 +149,7 @@ jobs:
           # owner, so the manifest keeps pointing there; GitHub redirects the download to the current
           # repository and clients from 0.2.3 accept either slug.
           MANIFEST_REPOSITORY: Barryyue/TermFold
-        run: ./scripts/create-channel-manifest.ps1 -Version $env:RELEASE_VERSION -Channel $env:CHANNEL -Repository $env:MANIFEST_REPOSITORY
+        run: ./scripts/create-channel-manifest.ps1 -Version $env:RELEASE_VERSION -Channel $env:CHANNEL -Repository $env:MANIFEST_REPOSITORY -RequireSignature
       - name: Publish versioned release and channel
         shell: pwsh
         env:
