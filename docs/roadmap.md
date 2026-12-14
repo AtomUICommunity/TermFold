@@ -1,6 +1,6 @@
 # TermFold 版本与交付规划
 
-当前源码版本：**0.2.13**（已内置脱敏诊断日志包导出、隐藏下载窗口退出修复、ECDSA P-256 强制验签公钥与发布签名校验，合入多处会话/工作区/资源句柄稳定性修复、自更新单实例锁与旧包缓存校验修复、AtomUI 界面全面迁移、协议 v2 事件推送与状态中枢、CLI 控制面与 `integration install`/`explain`/`stop`/`restart`、三语本地化、NativeAOT 默认发布与带并发合并的 `ProxyGuard`，见 [version.json](../version.json)）。具体待办与工程质量追踪以 [优化执行清单](optimization-backlog.md) 为准。
+当前源码版本：**0.2.14**（已支持设置终端字体可搜索选择与实时生效、Windows 桌面模式 `Ctrl+V` 粘贴、标题栏视觉微调、脱敏诊断日志包导出、隐藏下载窗口退出修复、ECDSA P-256 强制验签公钥与发布签名校验，合入多处会话/工作区/资源句柄稳定性修复、自更新单实例锁与旧包缓存校验修复、AtomUI 界面全面迁移、协议 v2 事件推送与状态中枢、CLI 控制面与 `integration install`/`explain`/`stop`/`restart`、三语本地化、NativeAOT 默认发布与带并发合并的 `ProxyGuard`，见 [version.json](../version.json)）。具体待办与工程质量追踪以 [优化执行清单](optimization-backlog.md) 为准。
 
 ## 版本递增规则
 

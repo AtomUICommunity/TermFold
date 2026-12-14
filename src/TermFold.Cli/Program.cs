@@ -394,7 +394,7 @@ internal static class Program
             }
             if (!uninstall)
             {
-                arr.Add(new System.Text.Json.Nodes.JsonObject
+                arr.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
                 {
                     ["hooks"] = new System.Text.Json.Nodes.JsonArray(
                         new System.Text.Json.Nodes.JsonObject { ["type"] = "command", ["command"] = command })

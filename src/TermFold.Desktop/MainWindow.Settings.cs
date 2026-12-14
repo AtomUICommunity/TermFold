@@ -164,8 +164,26 @@ public sealed partial class MainWindow
             var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase);
             var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
+            var fontChanged = !string.Equals(_settings.FontFamily, updated.FontFamily, StringComparison.Ordinal)
+                || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
+                || _settings.CursorBlink != updated.CursorBlink;
             _store.SaveSettings(updated); _settings = updated;
-            if (languageChanged) Localization.Strings.SetLanguage(updated.Language, Application.Current);
+            if (fontChanged)
+            {
+                var family = new Avalonia.Media.FontFamily(updated.FontFamily);
+                foreach (var (sessionId, term) in _terminals)
+                {
+                    term.FontFamily = family;
+                    term.FontSize = updated.FontSize;
+                    term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
+                }
+            }
+            if (languageChanged)
+            {
+                Localization.Strings.SetLanguage(updated.Language, Application.Current);
+                _workspaceKey = "";
+                _ = RenderWorkspaceAsync();
+            }
             RefreshShortcuts();
             if (themeChanged) _ = ApplyThemeAsync();
             else { _backdropSignature = ""; ApplySurfaceAppearance(); }
