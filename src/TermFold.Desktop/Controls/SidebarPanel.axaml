@@ -7,11 +7,11 @@
   <Border Name="SidebarPane" Background="{DynamicResource SurfaceContainer}">
     <Grid RowDefinitions="Auto,*">
       <Grid Margin="14,8,8,6">
-        <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto">
+        <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
           <atom:TextBlock Text="{l10n:Tr Sidebar.Projects}" Classes="eyebrow" VerticalAlignment="Center"/>
-          <atom:Button Grid.Column="1" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=FilterOutlined}"
+          <atom:Button Grid.Column="1" ButtonType="Text" Icon="{antdicons:AntDesignIconProvider Kind=FilterOutlined, Width=15, Height=15}"
                        Click="OnFilterToggleClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.FilterTip}" AutomationProperties.Name="{l10n:Tr A11y.SearchProjects}"/>
-          <atom:Button Grid.Column="2" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=FolderAddOutlined}"
+          <atom:Button Grid.Column="2" ButtonType="Text" Icon="{antdicons:AntDesignIconProvider Kind=FolderAddOutlined, Width=15, Height=15}"
                        Click="OnAddProjectClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.AddProjectTip}" AutomationProperties.Name="{l10n:Tr A11y.AddProject}"/>
         </Grid>
         <atom:LineEdit Name="ProjectFilter" IsVisible="False" SizeType="Small" IsAllowClear="True"

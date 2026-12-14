@@ -100,7 +100,9 @@ internal sealed class FormSection
             Maximum = (decimal)max,
             Increment = (decimal)increment,
             FormatString = format,
-            ClipValueToMinMax = true
+            ClipValueToMinMax = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 140
         };
         Fields.Items.Add(new FormItem { LabelText = label, Content = input });
         return input;
