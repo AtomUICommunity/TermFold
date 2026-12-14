@@ -993,6 +993,64 @@ public sealed partial class MainWindow
                 throw new Exception("ReadTerminalBufferText returned empty content for a live terminal.");
             checks.Add("URL safety filter, drag-drop quoting, Shell/WSL/SSH discovery, terminal color schemes, and buffer export verified");
 
+            // Regression: DefaultShell supports custom/discovered tools, ProjectFilter keeps text on Enter & matches workspace names, and Broadcast input forwards to siblings.
+            var shellChoices = BuildDefaultShellChoices();
+            if (shellChoices.Count < 2)
+                throw new Exception("BuildDefaultShellChoices returned fewer than 2 shell choices.");
+            var savedDefaultShell = _settings.DefaultShell;
+            var customTool = new ToolProfile { Id = "custom-cmd-test", Name = "Custom CMD", Executable = "cmd.exe", Arguments = ["/c", "echo", "WB_CUSTOM_SHELL_OK"] };
+            _tools.Add(customTool);
+            try
+            {
+                _settings.DefaultShell = customTool.Id;
+                _store.SaveSettings(_settings);
+                if (!string.Equals(ResolveDefaultToolProfile().Id, customTool.Id, StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("ResolveDefaultToolProfile did not resolve a custom ToolProfile assigned to DefaultShell.");
+            }
+            finally
+            {
+                _tools.Remove(customTool);
+                _settings.DefaultShell = savedDefaultShell;
+                _store.SaveSettings(_settings);
+            }
+            var filterBox = C<TextBox>("ProjectFilter");
+            var targetWorkspace = _layout.WorkspaceTabs.First(w => w.ProjectId == project.Id);
+            var originalWsName = targetWorkspace.Name;
+            targetWorkspace.Name = "UniqueWorkspaceFilterTarget";
+            filterBox.Text = "UniqueWorkspaceFilterTarget";
+            RenderNavigation();
+            if (C<StackPanel>("ProjectEmptyState").IsVisible)
+                throw new Exception("Sidebar project filter did not match renamed workspace name.");
+            FilterKeyDown(filterBox, new KeyEventArgs { Key = Key.Enter, RoutedEvent = InputElement.KeyDownEvent });
+            if (filterBox.Text != "UniqueWorkspaceFilterTarget")
+                throw new Exception("Pressing Enter in ProjectFilter cleared the filter text.");
+            FilterKeyDown(filterBox, new KeyEventArgs { Key = Key.Escape, RoutedEvent = InputElement.KeyDownEvent });
+            targetWorkspace.Name = originalWsName;
+            RenderNavigation();
+
+            // Regression: HideSinglePaneHeader hides inline TitleEditor on single-pane mode so F2 falls back instead of focusing an invisible box.
+            var savedHideSingle = _settings.HideSinglePaneHeader;
+            _settings.HideSinglePaneHeader = true;
+            await RenderWorkspaceAsync();
+            if (PaneLayout.SessionIds(_layout.Panes).Count() == 1 && _paneTitles.TryGetValue(_layout.SelectedSessionId!, out var hiddenTitleEd) && hiddenTitleEd.IsEffectivelyVisible)
+                throw new Exception("HideSinglePaneHeader=true did not hide the single-pane TitleEditor.");
+            _settings.HideSinglePaneHeader = savedHideSingle;
+            await RenderWorkspaceAsync();
+
+            // Regression: Broadcast input toggle updates status and BroadcastToSiblingPanesAsync runs cleanly.
+            var wsCountBeforeNew = _layout.WorkspaceTabs.Count;
+            await CreateShellAsync(newWorkspace: true);
+            created.Add(_layout.SelectedSessionId!);
+            if (_layout.WorkspaceTabs.Count != wsCountBeforeNew + 1)
+                throw new Exception("CreateShellAsync(newWorkspace: true) did not create a new workspace.");
+            ToggleBroadcastInput();
+            if (!_broadcastInput) throw new Exception("ToggleBroadcastInput did not enable broadcast mode.");
+            await BroadcastToSiblingPanesAsync(_layout.SelectedSessionId!, System.Text.Encoding.UTF8.GetBytes(""));
+            ToggleBroadcastInput();
+            if (_broadcastInput) throw new Exception("ToggleBroadcastInput did not disable broadcast mode.");
+
+            checks.Add("DefaultShell custom tool resolution, sidebar filter, single-pane header auto-hide, newWorkspace, and broadcast toggle verified");
+
             // The update flow stops the host before the installer replaces host binaries; without it the
             // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
             var hostBeforeInstall = _client.HostProcessId;

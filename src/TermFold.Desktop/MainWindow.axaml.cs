@@ -383,9 +383,11 @@ public sealed partial class MainWindow : Window
         {
             var children = _sessions.Where(s => s.ProjectId == p.Id).ToList();
             var childrenById = children.ToDictionary(c => c.Id, StringComparer.Ordinal);
+            var workspaces = _layout.WorkspaceTabs.Where(w => w.ProjectId == p.Id).ToList();
             var projectMatches = p.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
             var matchingSessions = children.Where(s => s.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (!projectMatches && matchingSessions.Count == 0) continue;
+            var matchingWorkspaces = workspaces.Any(w => w.Name.Contains(filter, StringComparison.OrdinalIgnoreCase));
+            if (!projectMatches && matchingSessions.Count == 0 && !matchingWorkspaces) continue;
             visibleProjectCount++;
 
             var header = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*,Auto"), Margin = new Thickness(0, 0, 0, 2) };
@@ -605,6 +607,11 @@ public sealed partial class MainWindow : Window
         AttachFileDrop(term, session.Id);
         AttachCopyOnSelect(term);
         AttachImeShiftSymbolWorkaround(term, session.Id);
+        term.InputSent += (_, text) =>
+        {
+            if (_broadcastInput && !string.IsNullOrEmpty(text))
+                _ = BroadcastToSiblingPanesAsync(session.Id, System.Text.Encoding.UTF8.GetBytes(text));
+        };
         _terminals[session.Id] = term;
         try
         {
@@ -798,8 +805,7 @@ public sealed partial class MainWindow : Window
 
     private async Task LaunchDiscoveredProfileAsync()
     {
-        var project = Project;
-        if (project is null) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
+        if (Project is not { } project) { Notice(Localization.Strings.T("Notice.SelectProjectFirst")); return; }
         var profiles = ShellDiscovery.Discover();
         if (profiles.Count == 0) return;
         var d = new FormDialog(Localization.Strings.T("Profile.PickTitle"), 520);
@@ -808,24 +814,14 @@ public sealed partial class MainWindow : Window
         d.Actions(async () =>
         {
             var chosen = profiles[Math.Clamp(picker.SelectedIndex, 0, profiles.Count - 1)];
-            var cwd = Session?.Launch.WorkingDirectory is { Length: > 0 } live && Directory.Exists(live) ? live : project.Directory;
-            var overrides = EnvironmentResolver.Resolve(_settings, null, project, includeProcessEnvironment: false);
-            var created = await _client.CreateAsync(new LaunchSpec
+            await CreateShellAsync(explicitTool: new ToolProfile
             {
+                Id = $"discovered:{chosen.Name}",
                 Name = chosen.Name,
-                ProjectId = project.Id,
                 Executable = chosen.Executable,
                 Arguments = chosen.Arguments.ToList(),
-                WorkingDirectory = cwd,
-                Environment = overrides
+                Color = "#56B6C2"
             });
-            _sessions.Add(created);
-            if (_layout.Panes is null || _layout.SelectedSessionId is null)
-                BeginWorkspace(project.Id, created.Id, chosen.Name);
-            else
-                _layout.Panes = PaneLayout.Split(_layout.Panes, _layout.SelectedSessionId, created.Id, "vertical");
-            _layout.SelectedSessionId = created.Id;
-            SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         }, Localization.Strings.T("Profile.LaunchBtn"));
         await d.ShowDialog<bool>(this);
     }
@@ -1003,7 +999,54 @@ public sealed partial class MainWindow : Window
     /// workspace unless <paramref name="newWorkspace"/> is set, so a new terminal never silently
     /// adds a second workspace node for the same directory.
     /// </summary>
-    private async Task CreateShellAsync(string? splitOrientation = null, bool newWorkspace = false)
+    internal List<(string Id, string Label, ToolProfile Preset)> BuildDefaultShellChoices()
+    {
+        var list = new List<(string Id, string Label, ToolProfile Preset)>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tool in _tools)
+        {
+            if (string.IsNullOrWhiteSpace(tool.Executable)) continue;
+            if (seenIds.Add(tool.Id))
+                list.Add((tool.Id, tool.Name, tool));
+        }
+        foreach (var profile in ShellDiscovery.Discover())
+        {
+            var alreadyInTools = _tools.Any(t =>
+                !string.IsNullOrWhiteSpace(t.Executable) &&
+                string.Equals(Path.GetFileNameWithoutExtension(t.Executable), Path.GetFileNameWithoutExtension(profile.Executable), StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(t.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
+            if (alreadyInTools) continue;
+            var id = $"discovered:{profile.Name}";
+            if (!seenIds.Add(id)) continue;
+            list.Add((id, profile.Name, new ToolProfile
+            {
+                Id = id,
+                Name = profile.Name,
+                Executable = profile.Executable,
+                Arguments = profile.Arguments.ToList(),
+                Color = "#56B6C2"
+            }));
+        }
+        return list;
+    }
+
+    private ToolProfile ResolveDefaultToolProfile()
+    {
+        var choices = BuildDefaultShellChoices();
+        if (choices.FirstOrDefault(c => string.Equals(c.Id, _settings.DefaultShell, StringComparison.OrdinalIgnoreCase)) is { Preset: { } matched })
+            return matched;
+        if (OperatingSystem.IsWindows())
+        {
+            if (string.Equals(_settings.DefaultShell, "cmd", StringComparison.OrdinalIgnoreCase))
+                return _tools.FirstOrDefault(t => t.Id == "cmd") ?? new ToolProfile { Id = "cmd", Name = "CMD", Executable = "cmd" };
+            return _tools.FirstOrDefault(t => t.Id == "powershell") ?? new ToolProfile { Id = "powershell", Name = "PowerShell", Executable = "pwsh.exe", Arguments = ["-NoLogo"] };
+        }
+        if (string.Equals(_settings.DefaultShell, "sh", StringComparison.OrdinalIgnoreCase))
+            return _tools.FirstOrDefault(t => t.Id == "sh") ?? new ToolProfile { Id = "sh", Name = "Shell", Executable = "sh" };
+        return _tools.FirstOrDefault(t => t.Id == "bash") ?? new ToolProfile { Id = "bash", Name = "Bash", Executable = "bash" };
+    }
+
+    private async Task CreateShellAsync(string? splitOrientation = null, bool newWorkspace = false, ToolProfile? explicitTool = null)
     {
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
@@ -1019,17 +1062,13 @@ public sealed partial class MainWindow : Window
             // Validate before starting a process so a rejected split leaves no orphan session.
             if(orientation is not null && activeId is not null)
                 PaneLayout.Split(System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(panes, DesktopJsonContext.Instance.PaneNode), DesktopJsonContext.Instance.PaneNode), activeId, "new-pane", orientation);
-            var windows = OperatingSystem.IsWindows();
-            var shellName = windows ? (_settings.DefaultShell == "cmd" ? "cmd" : "powershell") : (_settings.DefaultShell == "sh" ? "sh" : "bash");
-            var preset = _tools.FirstOrDefault(t => t.Id == shellName) ?? new ToolProfile {
-                Id = shellName, Name = shellName, Executable = shellName == "powershell" ? "pwsh.exe" : shellName,
-                Arguments = shellName == "powershell" ? ["-NoLogo"] : [] };
+            var preset = explicitTool ?? ResolveDefaultToolProfile();
             var launch = EnvironmentResolver.ResolveLaunch(_settings, preset, project);
             var executable = new DiagnosticsService().ResolveExecutable(launch.Executable, launch.WorkingDirectory, launch.Environment).FullPath ?? launch.Executable;
-            if (shellName == "powershell" && !File.Exists(executable))
+            if (string.Equals(preset.Id, "powershell", StringComparison.OrdinalIgnoreCase) && !File.Exists(executable))
                 executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             var arguments = launch.Arguments.ToList();
-            if (Program.VerifyMode && shellName == "powershell" && !arguments.Contains("-NoProfile")) arguments.Add("-NoProfile");
+            if (Program.VerifyMode && string.Equals(preset.Id, "powershell", StringComparison.OrdinalIgnoreCase) && !arguments.Contains("-NoProfile")) arguments.Add("-NoProfile");
             var displayName = preset.Name;
             // Persist and stream only explicit overrides: the inherited process environment can contain
             // tokens and proxies and must not land in the host state file or every list response.
@@ -1136,8 +1175,8 @@ public sealed partial class MainWindow : Window
     private Task RenameSelectedSessionAsync()
     {
         if (Session is not { } selected) return Task.CompletedTask;
-        // Prefer the inline pane editor; the dialog is only a fallback when no pane is rendered.
-        if (_paneTitles.ContainsKey(selected.Id))
+        // Prefer the inline pane editor when visible; fall back to the dialog when single-pane headers are hidden.
+        if (_paneTitles.TryGetValue(selected.Id, out var editor) && editor.IsEffectivelyVisible)
         {
             ActivatePane(selected.Id);
             BeginPaneTitleEdit(selected.Id);
@@ -1288,7 +1327,7 @@ public sealed partial class MainWindow : Window
         _reportedConnectionErrors.Remove(id);
         if(_connections.Remove(id,out var connection)) connection.Dispose();
     }
-    private async Task<bool> ConfirmAsync(string title, string text)
+    private async Task<bool> ConfirmAsync(string title, string text, TopLevel? owner = null)
     {
         var result = await MessageBox.ShowMessageBoxModalAsync(
             new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
@@ -1296,7 +1335,7 @@ public sealed partial class MainWindow : Window
             {
                 Title = title, Style = MessageBoxStyle.Confirm, OkButtonText = Localization.Strings.T("Dialog.Confirm"), CancelButtonText = Localization.Strings.T("Dialog.Cancel"), Width = 430
             },
-            topLevel: this);
+            topLevel: owner ?? this);
         return result is DialogCode.Accepted;
     }
     private void InspectorClick(object? s,RoutedEventArgs e) => C<Border>("Inspector").IsVisible = !C<Border>("Inspector").IsVisible;
@@ -1479,6 +1518,15 @@ public sealed partial class MainWindow : Window
         }
         _backdropSignature = "";
         ApplySurfaceAppearance();
+    }
+
+    private void RebuildTray()
+    {
+        if (OperatingSystem.IsWindows()) _windowsTray?.Dispose();
+        _windowsTray = null;
+        _tray?.Dispose();
+        _tray = null;
+        SetupTray();
     }
 
     private void SetupTray()
@@ -1677,7 +1725,16 @@ public sealed partial class MainWindow : Window
         Log.Information("Backdrop material={Material} path={Path} actual={Actual} alpha={Alpha} tint={Tint}", material, path, ActualTransparencyLevel, SurfaceAlpha, tint);
     }
 
-    private void RefreshShortcuts() => _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);
+    private void RefreshShortcuts()
+    {
+        _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);
+        if (this.FindControl<TextBlock>("CommandPaletteShortcutText") is { } pillShortcut)
+        {
+            pillShortcut.Text = _shortcuts.TryGetValue("palette.open", out var g)
+                ? ShortcutMap.Format(g.Key, g.Modifiers)
+                : "Ctrl+Shift+P";
+        }
+    }
     internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {

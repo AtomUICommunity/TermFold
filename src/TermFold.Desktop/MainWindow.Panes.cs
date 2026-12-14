@@ -92,9 +92,22 @@ public sealed partial class MainWindow
 
     internal async Task ApplyLayoutTemplateDialogAsync()
     {
+        if (Project is null) { Notice(Localization.Strings.T("Notice.SelectProjectFirst")); return; }
         if (_settings.LayoutTemplates.Count == 0) { Notice(Localization.Strings.T("Layout.NoneNotice")); return; }
         var d = new FormDialog(Localization.Strings.T("Layout.ApplyTitle"), 480);
         var picker = d.Select(Localization.Strings.T("Layout.SelectLabel"), _settings.LayoutTemplates.Select(t => Localization.Strings.F("Layout.ItemFmt", t.Name, t.PaneCount, t.Preset)), 0);
+        var delete = new Button { Content = Localization.Strings.T("Layout.DeleteBtn"), IsDanger = true, HorizontalAlignment = HorizontalAlignment.Left };
+        delete.Click += (_, _) =>
+        {
+            if (_settings.LayoutTemplates.Count == 0) return;
+            var idx = Math.Clamp(picker.SelectedIndex, 0, _settings.LayoutTemplates.Count - 1);
+            var removed = _settings.LayoutTemplates[idx];
+            _settings.LayoutTemplates.RemoveAt(idx);
+            _store.SaveSettings(_settings);
+            Notice(Localization.Strings.F("Layout.DeletedNotice", removed.Name));
+            d.Close(false);
+        };
+        d.Add(delete);
         d.Actions(async () =>
         {
             var tpl = _settings.LayoutTemplates[Math.Clamp(picker.SelectedIndex, 0, _settings.LayoutTemplates.Count - 1)];
@@ -329,6 +342,9 @@ public sealed partial class MainWindow
                     BeginTitleEdit: () => BeginPaneTitleEdit(id),
                     RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
                     SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
+                    CopyAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.CopyAsync(); }),
+                    PasteAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.PasteAsync(); }),
+                    DuplicateAsync: () => Guard(DuplicateSessionAsync),
                     Find: OpenTerminalFind,
                     ToggleZoom: TogglePaneZoom,
                     ExportOutputAsync: () => Guard(() => ExportTerminalOutputAsync(id)),

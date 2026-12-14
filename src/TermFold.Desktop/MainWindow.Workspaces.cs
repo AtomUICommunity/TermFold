@@ -129,13 +129,36 @@ public sealed partial class MainWindow
         var open = new MenuItem { Header = Localization.Strings.T("Project.Menu.Open"), Icon = ThemeTokens.Icon(AntDesignIconKind.FolderOpenOutlined) };
         open.Click += (_, _) => OpenProjectDirectory(project.Directory);
         var create = new MenuItem { Header = Localization.Strings.T("Project.Menu.NewWorkspace"), Icon = ThemeTokens.Icon(AntDesignIconKind.PlusOutlined) };
-        create.Click += async (_, _) => await Guard(async () => { SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); await CreateShellAsync(); });
+        create.Click += async (_, _) => await Guard(async () => { SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); await CreateShellAsync(newWorkspace: true); });
+        var newWithTool = new MenuItem { Header = Localization.Strings.T("Project.Menu.NewWithTool"), Icon = ThemeTokens.Icon(AntDesignIconKind.CodeOutlined) };
+        foreach (var (_, label, preset) in BuildDefaultShellChoices())
+        {
+            var captured = preset;
+            var item = new MenuItem { Header = label };
+            item.Click += async (_, _) => await Guard(async () =>
+            {
+                SaveWorkspaceSnapshot();
+                RestoreWorkspaceSnapshot(project.Id);
+                await CreateShellAsync(newWorkspace: true, explicitTool: captured);
+            });
+            newWithTool.Items.Add(item);
+        }
+        var settings = new MenuItem { Header = Localization.Strings.T("Project.Menu.Settings"), Icon = ThemeTokens.Icon(AntDesignIconKind.SettingOutlined) };
+        settings.Click += (_, _) =>
+        {
+            if (_layout.SelectedProjectId != project.Id)
+            {
+                SaveWorkspaceSnapshot();
+                RestoreWorkspaceSnapshot(project.Id);
+                SaveLayout(); RenderNavigation(); _ = RenderWorkspaceAsync();
+            }
+            ProjectSettingsClick(this, new Avalonia.Interactivity.RoutedEventArgs());
+        };
         var relocate = new MenuItem { Header = Localization.Strings.T("Project.Menu.Relocate"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
         relocate.Click += async (_, _) => await Guard(() => RelocateProjectDirectoryAsync(project));
         var remove = new MenuItem { Header = Localization.Strings.T("Project.Menu.Remove"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.DeleteOutlined) };
         remove.Click += async (_, _) => await Guard(() => RemoveProjectFromListAsync(project));
-        return new ContextMenu { ItemsSource = new object[] { open, create, relocate, new Separator(), remove } };
-
+        return new ContextMenu { ItemsSource = new object[] { open, create, newWithTool, settings, relocate, new Separator(), remove } };
     }
 
     private async Task RelocateProjectDirectoryAsync(ProjectProfile project)

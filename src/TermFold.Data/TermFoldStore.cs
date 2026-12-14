@@ -280,7 +280,8 @@ public sealed class TermFoldStore
     private static void Validate(AppSettings value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (value.DefaultShell is not ("powershell" or "cmd" or "bash" or "sh")) throw new ArgumentException("DefaultShell must be powershell, cmd, bash or sh.");
+        if (string.IsNullOrWhiteSpace(value.DefaultShell) || value.DefaultShell.Length > 128 || value.DefaultShell.Contains('\0'))
+            throw new ArgumentException("DefaultShell must be non-empty and at most 128 characters.");
         if (value.CloseOnExit is not ("graceful" or "always" or "never")) throw new ArgumentException("CloseOnExit must be graceful, always or never.");
         if (value.RestoreOnHostRestart is not ("ask" or "auto" or "never")) throw new ArgumentException("RestoreOnHostRestart must be ask, auto or never.");
         if (value.Theme is not ("dark" or "light")) throw new ArgumentException("Theme must be dark or light.");
@@ -288,10 +289,13 @@ public sealed class TermFoldStore
         if (value.Language is not ("system" or "zh-CN" or "zh-TW" or "en-US")) throw new ArgumentException("Language must be system, zh-CN, zh-TW or en-US.");
         if (!double.IsFinite(value.FontSize) || value.FontSize <= 0) throw new ArgumentException("FontSize must be positive and finite.");
         if (!double.IsFinite(value.TerminalBackgroundOpacity) || value.TerminalBackgroundOpacity is < 0 or > 100) throw new ArgumentException("TerminalBackgroundOpacity must be between 0 and 100.");
+        if (!double.IsFinite(value.TerminalBackgroundImageOpacity) || value.TerminalBackgroundImageOpacity is < 0 or > 100) throw new ArgumentException("TerminalBackgroundImageOpacity must be between 0 and 100.");
         if (!double.IsFinite(value.SidebarWidth) || value.SidebarWidth is < 160 or > 480) throw new ArgumentException("SidebarWidth must be between 160 and 480.");
         if (value.BackdropMaterial is not ("acrylic" or "mica" or "blur" or "transparent" or "off")) throw new ArgumentException("BackdropMaterial must be acrylic, mica, blur, transparent or off.");
         if (value.TerminalBackground is null || (value.TerminalBackground != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(value.TerminalBackground, @"^#[0-9A-Fa-f]{6}$"))) throw new ArgumentException("TerminalBackground must be theme or #RRGGBB.");
         ArgumentException.ThrowIfNullOrWhiteSpace(value.FontFamily); ArgumentNullException.ThrowIfNull(value.GlobalProxy);
+        value.CommandTemplates ??= new();
+        value.LayoutTemplates ??= new();
         ValidateEnvironment(value.GlobalEnvironment);
         ValidateShortcuts(value.Shortcuts);
     }

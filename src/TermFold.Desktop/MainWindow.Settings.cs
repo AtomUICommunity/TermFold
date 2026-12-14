@@ -96,10 +96,9 @@ public sealed partial class MainWindow
         }
 
         // Terminal
-        var shellChoices = OperatingSystem.IsWindows() ? new[] { "PowerShell", "cmd" } : new[] { "bash", "sh" };
-        var storedShell = _settings.DefaultShell switch { "cmd" => "cmd", "bash" => "bash", "sh" => "sh", _ => OperatingSystem.IsWindows() ? "PowerShell" : "bash" };
-        var shellIndex = Array.IndexOf(shellChoices, storedShell);
-        var shell = terminalTab.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices, shellIndex < 0 ? 0 : shellIndex);
+        var shellChoices = BuildDefaultShellChoices();
+        var shellIndex = shellChoices.FindIndex(c => string.Equals(c.Id, _settings.DefaultShell, StringComparison.OrdinalIgnoreCase));
+        var shell = terminalTab.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices.Select(c => c.Label), shellIndex < 0 ? 0 : shellIndex);
         var (fontChoices, fontIndex) = BuildTerminalFontChoices(_settings.FontFamily);
         var font = terminalTab.Select(Localization.Strings.T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
         var (cjkChoices, cjkIndex) = BuildCjkFontChoices(_settings.CjkFontFamily);
@@ -245,7 +244,7 @@ public sealed partial class MainWindow
             updated.Language = Localization.Strings.Codes[Math.Clamp(language.SelectedIndex, 0, Localization.Strings.Codes.Count - 1)];
             updated.Theme = theme.SelectedIndex == 1 ? "light" : "dark";
             updated.ColorTheme = ColorThemes.Ids[Math.Clamp(colorTheme.SelectedIndex, 0, ColorThemes.Ids.Count - 1)];
-            updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant();
+            updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Count - 1)].Id;
             updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
@@ -279,6 +278,7 @@ public sealed partial class MainWindow
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
                 || _settings.CursorBlink != updated.CursorBlink;
             _store.SaveSettings(updated); _settings = updated;
+            _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled);
             if (fontChanged)
             {
                 var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
@@ -295,6 +295,7 @@ public sealed partial class MainWindow
                 this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.RefreshLocalization();
                 UpdateUpdateChip();
                 ApplySidebarState();
+                RebuildTray();
                 _workspaceKey = "";
                 _ = RenderWorkspaceAsync();
             }
@@ -314,7 +315,8 @@ public sealed partial class MainWindow
             language.SelectedIndex = Localization.Strings.IndexOf(Localization.Strings.DefaultLanguage);
             colorTheme.SelectedIndex = ColorThemes.IndexOf(ColorThemes.DefaultId);
             theme.SelectedIndex = 0;
-            shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
+            var defaultShellId = OperatingSystem.IsWindows() ? "powershell" : "bash";
+            shell.SelectedIndex = Math.Max(0, shellChoices.FindIndex(c => string.Equals(c.Id, defaultShellId, StringComparison.OrdinalIgnoreCase)));
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
@@ -382,7 +384,7 @@ public sealed partial class MainWindow
         var remove = new Button { Content = Localization.Strings.T("Project.Remove"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         remove.Click += async (_,_) => await Guard(async () =>
         {
-            if(await ConfirmAsync(Localization.Strings.T("Project.Remove"), Localization.Strings.T("Project.RemoveConfirmShort")))
+            if(await ConfirmAsync(Localization.Strings.T("Project.Remove"), Localization.Strings.T("Project.RemoveConfirmShort"), d))
             {
                 d.Close(true);
                 await RemoveProjectFromListAsync(project);
@@ -411,39 +413,67 @@ public sealed partial class MainWindow
         var name = d.Text(Localization.Strings.T("Tools.Name")); var exe = d.Path(Localization.Strings.T("Tools.Exe"), "", Localization.Strings.T("Tools.ExeHint"), d, folder: false);
         var args = d.Text(Localization.Strings.T("Tools.Args"),"[]","[\"--flag\"]");
         var resume = d.Text(Localization.Strings.T("Tools.ResumeArgs"), "[]", Localization.Strings.T("Tools.ResumeHint"));
+        var color = d.Text(Localization.Strings.T("Tools.ColorLabel"), "#7C8CFF", "#7C8CFF");
         var env = d.Text(Localization.Strings.T("Tools.Env"),"",Localization.Strings.T("Settings.EnvHint"),true);
         picker.SelectionChanged += (_,_) =>
         {
             var t = picker.SelectedIndex > 0 ? _tools[picker.SelectedIndex-1] : null;
             name.Text = t?.Name ?? ""; exe.Text = t?.Executable ?? "";
+            color.Text = t?.Color ?? "#7C8CFF";
             resume.Text = JsonSerializer.Serialize(t?.ResumeArguments ?? [], DesktopJsonContext.Instance.ListString);
             args.Text = JsonSerializer.Serialize(t?.Arguments ?? [], DesktopJsonContext.Instance.ListString); env.Text = t is null ? "" : FormDialog.FormatEnvironment(t.Environment);
         };
+        var importDiscovered = new Button { Content = Localization.Strings.T("Tools.ImportDiscovered"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        importDiscovered.Click += async (_, _) => await Guard(async () =>
+        {
+            var profiles = ShellDiscovery.Discover();
+            if (profiles.Count == 0) return;
+            var pickDlg = new FormDialog(Localization.Strings.T("Profile.PickTitle"), 520);
+            var pickSelect = pickDlg.Select(Localization.Strings.T("Profile.SelectLabel"), profiles.Select(p => $"{p.Name}  ({p.Executable})"), 0);
+            pickDlg.Actions(() =>
+            {
+                var chosen = profiles[Math.Clamp(pickSelect.SelectedIndex, 0, profiles.Count - 1)];
+                picker.SelectedIndex = 0;
+                name.Text = chosen.Name;
+                exe.Text = chosen.Executable;
+                args.Text = JsonSerializer.Serialize(chosen.Arguments, DesktopJsonContext.Instance.ListString);
+                color.Text = "#56B6C2";
+                return Task.CompletedTask;
+            }, Localization.Strings.T("Dialog.Save"));
+            await pickDlg.ShowDialog<bool>(d);
+        });
         var delete = new Button { Content = Localization.Strings.T("Tools.Delete"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        delete.Click += async (_,_) => await Guard(() =>
+        delete.Click += async (_,_) => await Guard(async () =>
         {
             if(picker.SelectedIndex > 0)
             {
                 var tool = _tools[picker.SelectedIndex-1];
-                _store.DeleteTool(tool.Id); _tools.Remove(tool); d.Close(true);
+                if (!await ConfirmAsync(Localization.Strings.T("Tools.Delete"), Localization.Strings.F("Tools.DeleteConfirm", tool.Name), d)) return;
+                _store.DeleteTool(tool.Id); _tools.Remove(tool); RenderNavigation(); d.Close(true);
             }
-            return Task.CompletedTask;
         });
-        d.Add(delete);
+        var btnRow = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+        btnRow.Children.Add(importDiscovered);
+        btnRow.Children.Add(delete);
+        d.Add(btnRow);
         d.Note(Localization.Strings.T("Tools.Note"));
         d.Actions(() =>
         {
             if(string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(exe.Text)) { throw new ArgumentException(Localization.Strings.T("Tools.ValidationErr")); }
             var existing = picker.SelectedIndex > 0 ? _tools[picker.SelectedIndex-1] : null;
+            var parsedColor = (color.Text ?? "").Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(parsedColor, @"^#[0-9A-Fa-f]{6}$"))
+                parsedColor = existing?.Color ?? "#7C8CFF";
             var updated = new ToolProfile
             {
                 Id = existing?.Id ?? Guid.NewGuid().ToString("N"), Name = name.Text.Trim(), Executable = exe.Text.Trim(),
                 Arguments = FormDialog.ParseArguments(args.Text), ResumeArguments = FormDialog.ParseArguments(resume.Text), Environment = FormDialog.ParseEnvironment(env.Text),
-                Color = existing?.Color ?? "#7C8CFF"
+                Color = parsedColor
             };
             _store.SaveTool(updated);
             if(existing is null) { _tools.Add(updated); }
             else { _tools[_tools.FindIndex(t => t.Id == existing.Id)] = updated; }
+            RenderNavigation();
             return Task.CompletedTask;
         });
         await d.ShowDialog<bool>(this);
@@ -579,6 +609,11 @@ public sealed partial class MainWindow
         };
         foreach (var command in ShortcutMap.ExtraPaletteCommands)
             actions.Add((command.Label, () => ExecuteShortcutAsync(command.Id)));
+        foreach (var (_, label, preset) in BuildDefaultShellChoices())
+        {
+            var capturedTool = preset;
+            actions.Add((Localization.Strings.F("Palette.NewWithPreset", label), () => CreateShellAsync(explicitTool: capturedTool)));
+        }
         foreach (var tpl in _settings.CommandTemplates
             .Where(t => t.Scope == "global"
                 || (t.Scope == "project" && t.ScopeId == Project?.Id)
@@ -749,9 +784,13 @@ public sealed partial class MainWindow
         {
             if (string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(cmd.Text))
                 throw new ArgumentException(Localization.Strings.T("Templates.ValidationErr"));
-            var sc = scope.SelectedIndex switch { 1 => "project", 2 => "session", _ => "global" };
-            var scopeId = sc == "project" ? Project?.Id : sc == "session" ? Session?.Id : null;
             var existing = picker.SelectedIndex > 0 ? templates[picker.SelectedIndex - 1] : null;
+            var sc = scope.SelectedIndex switch { 1 => "project", 2 => "session", _ => "global" };
+            var scopeId = sc == "global" ? null
+                : existing is not null && existing.Scope == sc && !string.IsNullOrWhiteSpace(existing.ScopeId) ? existing.ScopeId
+                : sc == "project" ? Project?.Id : Session?.Id;
+            if (sc != "global" && string.IsNullOrWhiteSpace(scopeId))
+                throw new ArgumentException(Localization.Strings.T(sc == "project" ? "Notice.SelectProjectFirst" : "Notice.NoActiveSession"));
             var item = new CommandTemplate
             {
                 Id = existing?.Id ?? Guid.NewGuid().ToString("N"),

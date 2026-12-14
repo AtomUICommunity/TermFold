@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Avalonia.Layout;
 
 namespace TermFold.Desktop;
@@ -102,8 +103,20 @@ public sealed partial class MainWindow
 
     private void FilterKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key is not (Key.Escape or Key.Enter)) return;
-        e.Handled = true;
-        ShowProjectFilter(false);
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ShowProjectFilter(false);
+        }
+        else if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            RenderNavigation();
+            if (TryFind<StackPanel>("ProjectList") is { } list)
+            {
+                var first = list.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsVisible);
+                first?.Focus();
+            }
+        }
     }
 }

@@ -105,6 +105,8 @@ public static class ShellDiscovery
                 var line = raw.Trim();
                 if (line.Length == 0 || line.StartsWith('#')) continue;
                 if (!line.StartsWith("Host ", StringComparison.OrdinalIgnoreCase) && !line.StartsWith("Host\t", StringComparison.OrdinalIgnoreCase)) continue;
+                var hash = line.IndexOf('#');
+                if (hash >= 0) line = line[..hash].Trim();
                 var parts = line[4..].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
                 foreach (var p in parts)
                 {
@@ -125,7 +127,9 @@ public static class ShellDiscovery
         {
             try
             {
-                var candidate = Path.Combine(dir.Trim(), executable);
+                var cleaned = dir.Trim().Trim('"');
+                if (cleaned.Length == 0) continue;
+                var candidate = Path.Combine(cleaned, executable);
                 if (File.Exists(candidate)) return candidate;
             }
             catch { /* invalid PATH segment */ }

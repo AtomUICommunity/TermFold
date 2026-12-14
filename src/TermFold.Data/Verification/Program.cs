@@ -199,4 +199,17 @@ Check(noTrackingStatus.Succeeded && noTrackingStatus.Ahead == 0 && noTrackingSta
 await File.WriteAllTextAsync(Path.Combine(root, "results.json"), JsonSerializer.Serialize(new { Passed = checks.Count, Checks = checks, DotnetVersion = dotnet.Version.Version }, new JsonSerializerOptions { WriteIndented = true }));
 await LifecycleVerification.RunAsync(root, Check);
 await UpdateInstallerVerification.RunAsync(root, Check);
+
+var shellStore = new TermFoldStore(Path.Combine(root, "shell-validation-db"));
+var shellSettings = shellStore.LoadSettings();
+shellSettings.DefaultShell = "discovered:Git Bash";
+shellStore.SaveSettings(shellSettings);
+Check(shellStore.LoadSettings().DefaultShell == "discovered:Git Bash", "DefaultShell accepts custom and discovered tool IDs");
+var emptyShellRejected = false;
+try { shellStore.SaveSettings(new AppSettings { DefaultShell = "   " }); } catch (ArgumentException) { emptyShellRejected = true; }
+Check(emptyShellRejected, "DefaultShell rejects empty or whitespace values");
+var badImgOpacityRejected = false;
+try { shellStore.SaveSettings(new AppSettings { TerminalBackgroundImageOpacity = 150 }); } catch (ArgumentException) { badImgOpacityRejected = true; }
+Check(badImgOpacityRejected, "TerminalBackgroundImageOpacity rejects out-of-range values");
+
 Console.WriteLine($"VERIFIED {checks.Count} checks; evidence: {root}");

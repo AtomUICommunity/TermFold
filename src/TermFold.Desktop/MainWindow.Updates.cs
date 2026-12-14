@@ -188,6 +188,7 @@ public sealed partial class MainWindow
 
     private async Task OfferInstallAsync()
     {
+        if (_updates.State.Version is null) { Notice(Localization.Strings.T("Updates.NoUpdateAvailable")); return; }
         if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
         var version = _updates.State.Version!;
         var running = _sessions.Count(session => session.State == "running");

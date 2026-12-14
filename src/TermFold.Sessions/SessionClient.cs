@@ -11,8 +11,8 @@ public sealed record SessionClientOptions
     public string? HostExecutablePath { get; init; }
     public string LogPath { get; init; } = Wire.DefaultLogPath;
     public string? StatePath { get; init; }
-    public bool ReplayEnabled { get; init; } = true;
-    public bool LogEnabled { get; init; } = true;
+    public bool ReplayEnabled { get; set; } = true;
+    public bool LogEnabled { get; set; } = true;
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(20);
 }
@@ -33,6 +33,12 @@ public sealed class SessionClient : IDisposable
         _options = options ?? new();
         // Both the connect calls and the host launch have to agree on the same, platform-safe name.
         _pipeName = Wire.FitPipeName(_options.PipeName);
+    }
+
+    public void UpdateHostFlags(bool replayEnabled, bool logEnabled)
+    {
+        _options.ReplayEnabled = replayEnabled;
+        _options.LogEnabled = logEnabled;
     }
 
     public async Task EnsureHostAsync(CancellationToken cancellationToken = default)

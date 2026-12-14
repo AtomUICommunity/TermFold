@@ -23,6 +23,9 @@ internal sealed record TerminalPaneActions(
     Action BeginTitleEdit,
     Func<Task> RestoreTitleAsync,
     Func<string, Task> SplitAsync,
+    Func<Task> CopyAsync,
+    Func<Task> PasteAsync,
+    Func<Task> DuplicateAsync,
     Action Find,
     Action ToggleZoom,
     Func<Task> ExportOutputAsync,
@@ -220,12 +223,20 @@ internal sealed class TerminalPaneView : Border
         }
 
         var menu = new ContextMenu();
+        var copyItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Copy"), Icon = ThemeTokens.Icon(AntDesignIconKind.CopyOutlined) };
+        copyItem.Click += async (_, _) => { actions.Activate(); await actions.CopyAsync(); };
+        var pasteItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Paste"), Icon = ThemeTokens.Icon(AntDesignIconKind.SnippetsOutlined) };
+        pasteItem.Click += async (_, _) => { actions.Activate(); await actions.PasteAsync(); };
+        var findItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Find"), Icon = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined) };
+        findItem.Click += (_, _) => { actions.Activate(); actions.Find(); };
         var renameItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
         renameItem.Click += (_, _) => actions.BeginTitleEdit();
         var splitRight = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitRight"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderHorizontalOutlined) };
         splitRight.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("vertical"); };
         var splitDown = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitDown"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined) };
         splitDown.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("horizontal"); };
+        var duplicateItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Duplicate"), Icon = ThemeTokens.Icon(AntDesignIconKind.SwitcherOutlined) };
+        duplicateItem.Click += async (_, _) => { actions.Activate(); await actions.DuplicateAsync(); };
         var zoomItem = new MenuItem
         {
             Header = Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"),
@@ -242,8 +253,8 @@ internal sealed class TerminalPaneView : Border
         var markerMenu = new MenuItem { Header = Localization.Strings.T("Pane.Menu.MarkerColor"), Icon = ThemeTokens.Icon(AntDesignIconKind.BgColorsOutlined) };
         var markerChoices = new (string Hex, string ColorHex)[]
         {
-            ("", "#888888"), ("#3B82F6", "#3B82F6"), ("#10B981", "#10B981"),
-            ("#F59E0B", "#F59E0B"), ("#A855F7", "#A855F7"), ("#EF4444", "#EF4444")
+            ("", "#888888"), ("#7C8CFF", "#7C8CFF"), ("#45C97A", "#45C97A"), ("#E5C07B", "#E5C07B"),
+            ("#E06C75", "#E06C75"), ("#C678DD", "#C678DD"), ("#56B6C2", "#56B6C2"), ("#4FB3D9", "#4FB3D9")
         };
         var dotGeometry = Geometry.Parse("M 5,0 A 5,5 0 1 1 4.99,0 Z");
         foreach (var (hex, preview) in markerChoices)
@@ -257,14 +268,21 @@ internal sealed class TerminalPaneView : Border
             markerMenu.Items.Add(item);
         }
 
-        var menuItems = new List<object> { renameItem };
+        var menuItems = new List<object> { copyItem, pasteItem, findItem, new Separator(), renameItem };
         if (session.TitleSource == "manual")
         {
             var restoreTitle = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RestoreTitle"), Icon = ThemeTokens.Icon(AntDesignIconKind.UndoOutlined) };
             restoreTitle.Click += async (_, _) => await actions.RestoreTitleAsync();
             menuItems.Add(restoreTitle);
         }
-        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, zoomItem, exportItem, new Separator(), restartItem, closeItem });
+        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, zoomItem, exportItem, new Separator(), restartItem });
+        if (session.Launch.ResumeArguments.Count > 0)
+        {
+            var resumeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Resume"), Icon = ThemeTokens.Icon(AntDesignIconKind.HistoryOutlined) };
+            resumeItem.Click += async (_, _) => await actions.RestartAsync(true);
+            menuItems.Add(resumeItem);
+        }
+        menuItems.Add(closeItem);
         menu.ItemsSource = menuItems;
         ContextMenu = menu;
         menuButton.Click += (_, _) => { actions.Activate(); menu.Open(this); };
