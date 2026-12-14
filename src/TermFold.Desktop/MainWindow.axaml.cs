@@ -747,8 +747,35 @@ public sealed partial class MainWindow : Window
         await d.ShowDialog<bool>(this);
     }
 
-    private XTerm.Options.ThemeOptions BuildTerminalTheme() =>
-        TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase));
+    private Color ResolveTerminalBackgroundColor()
+    {
+        var value = _settings.TerminalBackground;
+        // "theme" used to return the opaque Canvas brush, so the opacity slider did nothing in the default mode.
+        if (!string.IsNullOrWhiteSpace(value)
+            && !value.Equals("theme", StringComparison.OrdinalIgnoreCase)
+            && System.Text.RegularExpressions.Regex.IsMatch(value, @"^#[0-9A-Fa-f]{6}$"))
+        {
+            return Color.Parse(value);
+        }
+        if (!string.IsNullOrWhiteSpace(_settings.TerminalColorScheme)
+            && !string.Equals(_settings.TerminalColorScheme, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var palette = TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase));
+            if (Color.TryParse(palette.Background, out var schemeBg))
+                return schemeBg;
+        }
+        return Token(SharedTokenKind.ColorBgLayout, Colors.Black);
+    }
+
+    private XTerm.Options.ThemeOptions BuildTerminalTheme()
+    {
+        var theme = TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase));
+        // Keep XTerm's own background colour identical to the outer Padding border so Light <-> Dark
+        // switches never produce a two-tone seam around the terminal canvas.
+        var bg = ResolveTerminalBackgroundColor();
+        theme.Background = $"#{bg.R:X2}{bg.G:X2}{bg.B:X2}";
+        return theme;
+    }
 
     private XTerm.Options.TerminalOptions BuildTerminalOptions() => new()
     {
@@ -758,12 +785,7 @@ public sealed partial class MainWindow : Window
 
     private IBrush TerminalBackgroundBrush()
     {
-        var value = _settings.TerminalBackground;
-        // "theme" used to return the opaque Canvas brush, so the opacity slider did nothing in the default mode.
-        var color = string.IsNullOrWhiteSpace(value) || value.Equals("theme", StringComparison.OrdinalIgnoreCase)
-            || !System.Text.RegularExpressions.Regex.IsMatch(value, @"^#[0-9A-Fa-f]{6}$")
-                ? Token(SharedTokenKind.ColorBgLayout, Colors.Black)
-                : Color.Parse(value);
+        var color = ResolveTerminalBackgroundColor();
         return new SolidColorBrush(Color.FromArgb((byte)Math.Round(SurfaceAlpha * 255), color.R, color.G, color.B));
     }
     private void SaveWorkspaceSnapshot() => WorkspaceLayout.Capture(_layout);
