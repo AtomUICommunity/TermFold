@@ -6,8 +6,7 @@ artifacts/
 .vs/
 .idea/
 *.user
-# Local reference checkouts; production uses NuGet packages.
-third_party/
+# Local reference checkouts.
 .research-git/
 .radar/
 .research-readme/

@@ -23,6 +23,8 @@ public sealed class PipePtyConnection : IPtyConnection
     private readonly TaskCompletionSource<ExitFrame> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TimeSpan _requestTimeout;
     private long _expectedOffset;
+    private long _deliveredBytes;
+    private long _replayFinishedAt;
     private readonly Func<CancellationToken, Task<AttachmentTransport>> _reconnect;
     private readonly DateTimeOffset _createdAt;
     private int _reconnectCount;
@@ -52,7 +54,7 @@ public sealed class PipePtyConnection : IPtyConnection
         _reconnect = reconnect; _createdAt = attach.Session.CreatedAt;
         SessionId = attach.Session.Id; Pid = attach.Session.Pid;
         ReplayStart = attach.ReplayStart; ReplayEnd = attach.ReplayEnd; _expectedOffset = ReplayStart;
-        ReaderStream = new ChannelReadStream(_output.Reader);
+        ReaderStream = new ChannelReadStream(_output.Reader, this);
         WriterStream = new InputStream(this);
         _receive = Task.Run(ReceiveAsync);
     }
@@ -262,6 +264,8 @@ public sealed class PipePtyConnection : IPtyConnection
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            if (connection.IsReplaying && IsTerminalQueryReply(buffer.Span))
+                return;
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -279,8 +283,58 @@ public sealed class PipePtyConnection : IPtyConnection
         public override void SetLength(long value) => throw new NotSupportedException();
     }
 
+    private bool IsReplaying
+    {
+        get
+        {
+            var replayLength = ReplayEnd - ReplayStart;
+            if (replayLength <= 0) return false;
+            if (Volatile.Read(ref _deliveredBytes) < replayLength) return true;
+            var finishedAt = Volatile.Read(ref _replayFinishedAt);
+            return finishedAt != 0 && Environment.TickCount64 - finishedAt < 250;
+        }
+    }
+
+    private void NoteDelivered(int count)
+    {
+        var replayLength = ReplayEnd - ReplayStart;
+        if (replayLength <= 0) return;
+        var total = Interlocked.Add(ref _deliveredBytes, count);
+        if (total >= replayLength)
+            Interlocked.CompareExchange(ref _replayFinishedAt, Environment.TickCount64, 0);
+    }
+
+    private static bool IsTerminalQueryReply(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 4 || bytes[0] != 0x1B) return false;
+        // CSI replies: DA1/DA2/DA3 (ESC[?...c / ESC[>...c), CPR (ESC[row;colR), DSR (ESC[0n), DECRPM (ESC[?...$y)
+        if (bytes[1] == (byte)'[')
+        {
+            var last = bytes[^1];
+            if (last == (byte)'c' && bytes[2] is (byte)'?' or (byte)'>' or (byte)'=') return true;
+            if (last is (byte)'R' or (byte)'n')
+            {
+                for (var i = 2; i < bytes.Length - 1; i++)
+                {
+                    if (bytes[i] is not ((>= (byte)'0' and <= (byte)'9') or (byte)';' or (byte)'?'))
+                        return false;
+                }
+                return true;
+            }
+            if (last == (byte)'y' && bytes[^2] == (byte)'$') return true;
+            return false;
+        }
+        // OSC color query replies: ESC]10; / ESC]11; / ESC]12;
+        if (bytes[1] == (byte)']' && bytes.Length >= 5 && bytes[2] == (byte)'1' && bytes[3] is (byte)'0' or (byte)'1' or (byte)'2' && bytes[4] == (byte)';')
+            return true;
+        // DCS XTVERSION reply: ESC P > |
+        if (bytes[1] == (byte)'P' && bytes[2] == (byte)'>' && bytes[3] == (byte)'|')
+            return true;
+        return false;
+    }
+
     /// <summary>Cancellation while awaiting bytes does not consume them; serializes readers during UI handover.</summary>
-    private sealed class ChannelReadStream(ChannelReader<byte[]> channel) : Stream
+    private sealed class ChannelReadStream(ChannelReader<byte[]> channel, PipePtyConnection connection) : Stream
     {
         private readonly SemaphoreSlim _gate = new(1);
         private byte[]? _current;
@@ -309,6 +363,7 @@ public sealed class PipePtyConnection : IPtyConnection
                 var count = Math.Min(buffer.Length, _current.Length - _position);
                 _current.AsMemory(_position, count).CopyTo(buffer);
                 _position += count;
+                connection.NoteDelivered(count);
                 return count;
             }
             finally { _gate.Release(); }

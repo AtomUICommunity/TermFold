@@ -7,4 +7,7 @@
     <Project Path="src/TermFold.SessionHost/TermFold.SessionHost.csproj" />
     <Project Path="src/TermFold.Sessions/TermFold.Sessions.csproj" />
   </Folder>
+  <Folder Name="/third_party/">
+    <Project Path="third_party/Iciclecreek.Avalonia.Terminal/Iciclecreek.Avalonia.Terminal.csproj" />
+  </Folder>
 </Solution>

@@ -1,0 +1,14 @@
+<!-- For hosts that want the terminal's theme in their own resources: StyleInclude this file. It is optional;
+     TerminalControl finds its theme without it (see TerminalControlTheme.axaml).
+
+     Kept as Styles at this address because hosts already include it that way. -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="/TerminalControlTheme.axaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+</Styles>
