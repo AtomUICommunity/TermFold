@@ -133,13 +133,20 @@ public sealed partial class MainWindow
             SaveWorkspaceSnapshot(); WorkspaceLayout.Select(_layout, owner, projectId);
         }
         _layout.SelectedSessionId = session.Id;
+        _unreadSessions.Remove(session.Id);
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         await RefreshGitStatusAsync(force: true);
     }
 
     private void ActivatePane(string id)
     {
-        if (_layout.SelectedSessionId == id) { RememberPane(id); return; }
+        var cleared = _unreadSessions.Remove(id);
+        if (_layout.SelectedSessionId == id)
+        {
+            RememberPane(id);
+            if (cleared) RenderNavigation();
+            return;
+        }
         _layout.SelectedSessionId = id;
         RememberPane(id);
         SaveLayout(); RenderNavigation(); UpdatePaneHighlights();

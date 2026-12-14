@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
     private Interop.WindowsGlobalHotkey? _globalHotkey;
     private Avalonia.Media.Imaging.Bitmap? _bgImageBitmap;
     private string _loadedBgImagePath = "";
+    private readonly Dictionary<string, string> _unreadSessions = new(StringComparer.Ordinal);
     private bool HasTray => _windowsTray is not null || _tray?.Icon is not null;
     private ProjectProfile? Project => _projects.FirstOrDefault(p => p.Id == _layout.SelectedProjectId);
     private SessionInfo? Session => _sessions.FirstOrDefault(s => s.Id == _layout.SelectedSessionId);
@@ -141,7 +142,12 @@ public sealed partial class MainWindow : Window
             }
             if (Project is null) { _layout.SelectedProjectId = _projects[0].Id; }
             Closed += (_, _) => _windowClosedCts.Cancel();
-            Activated += (_, _) => UpdateCursorBlink();
+            Activated += (_, _) =>
+            {
+                UpdateCursorBlink();
+                if (_layout.SelectedSessionId is { } activeId && _unreadSessions.Remove(activeId))
+                    RenderNavigation();
+            };
             Deactivated += (_, _) => UpdateCursorBlink();
             SetupTray();
             _timer.Start();
@@ -311,10 +317,22 @@ public sealed partial class MainWindow : Window
                 case "upsert" when ev.Session is { } session:
                     if (previous.TryGetValue(session.Id, out var prev))
                     {
-                        if (prev.AgentState != session.AgentState && session.AgentState is "waiting" or "done")
-                            NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.AgentReadyBody", DisplayPaneTitle(session)));
+                        var isBackground = session.Id != _layout.SelectedSessionId || !IsActive;
+                        if (prev.AgentState != session.AgentState && session.AgentState is "blocked" or "waiting" or "done")
+                        {
+                            if (isBackground) _unreadSessions[session.Id] = session.AgentState is "blocked" or "waiting" ? "blocked" : "done";
+                            if (session.AgentState is "waiting" or "done" or "blocked")
+                                NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.AgentReadyBody", DisplayPaneTitle(session)));
+                        }
+                        else if (prev.AgentState == "working" && session.AgentState == "idle")
+                        {
+                            if (isBackground) _unreadSessions[session.Id] = "done";
+                        }
                         else if (prev.State == "running" && session.State == "exited")
+                        {
+                            if (isBackground) _unreadSessions[session.Id] = "done";
                             NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.SessionExitedBody", DisplayPaneTitle(session), session.ExitCode?.ToString() ?? "?"));
+                        }
                     }
                     var index = _sessions.FindIndex(s => s.Id == session.Id);
                     if (index >= 0) { _sessions[index] = session; }
@@ -322,6 +340,7 @@ public sealed partial class MainWindow : Window
                     break;
                 case "removed" when ev.SessionId is { } id:
                     _sessions.RemoveAll(s => s.Id == id);
+                    _unreadSessions.Remove(id);
                     break;
                 default:
                     return;
@@ -369,7 +388,7 @@ public sealed partial class MainWindow : Window
             if (!projectMatches && matchingSessions.Count == 0) continue;
             visibleProjectCount++;
 
-            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*"), Margin = new Thickness(0, 0, 0, 2) };
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*,Auto"), Margin = new Thickness(0, 0, 0, 2) };
             var collapsed = _collapsedProjectIds.Contains(p.Id);
             var toggle = NavButton(null);
             toggle.Icon = ThemeTokens.Icon(collapsed ? AntDesignIconKind.RightOutlined : AntDesignIconKind.DownOutlined);
@@ -396,7 +415,26 @@ public sealed partial class MainWindow : Window
                 await RefreshGitStatusAsync();
             };
             row.ContextMenu = CreateProjectContextMenu(p);
-            header.Children.Add(toggle); header.Children.Add(row); list.Children.Add(header);
+            header.Children.Add(toggle); header.Children.Add(row);
+            if (_projectGitBadges.TryGetValue(p.Id, out var badge) && !string.IsNullOrWhiteSpace(badge.Branch))
+            {
+                var badgeText = new TextBlock
+                {
+                    Text = badge.Dirty > 0 ? $"{badge.Branch}*" : badge.Branch,
+                    Classes = { "secondary", "status" },
+                    Opacity = 0.72,
+                    MaxWidth = 82,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 6, 0)
+                };
+                var tipParts = badge.Dirty > 0 ? $"{badge.Branch} · {badge.Dirty}*" : badge.Branch;
+                if (badge.Ahead > 0 || badge.Behind > 0) tipParts += $" ↑{badge.Ahead} ↓{badge.Behind}";
+                ToolTip.SetTip(badgeText, tipParts);
+                Grid.SetColumn(badgeText, 2);
+                header.Children.Add(badgeText);
+            }
+            list.Children.Add(header);
 
             IEnumerable<SessionInfo> visibleChildren = string.IsNullOrEmpty(filter) && collapsed
                 ? Enumerable.Empty<SessionInfo>()
@@ -423,8 +461,24 @@ public sealed partial class MainWindow : Window
                         Text = paneIds.Count == 1 ? Localization.Strings.T("Sidebar.PaneSingle") : Localization.Strings.F("Sidebar.PaneCount", paneIds.Count), Classes = { "secondary", "status" },
                         VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0)
                     };
-                    var workspaceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-                    workspaceRow.Children.Add(workspaceLabel); Grid.SetColumn(paneCount, 1); workspaceRow.Children.Add(paneCount);
+                    var unreadKind = paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k == "blocked")
+                        ?? paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k is not null);
+                    var workspaceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+                    workspaceRow.Children.Add(workspaceLabel);
+                    if (unreadKind is not null)
+                    {
+                        var unreadDot = new Border
+                        {
+                            Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(6, 0, 0, 0),
+                            Background = new SolidColorBrush(Color.Parse(unreadKind == "blocked" ? "#F59E0B" : "#3B82F6"))
+                        };
+                        ToolTip.SetTip(unreadDot, Localization.Strings.T(unreadKind == "blocked" ? "Sidebar.UnreadBlockedTip" : "Sidebar.UnreadDoneTip"));
+                        Grid.SetColumn(unreadDot, 1);
+                        workspaceRow.Children.Add(unreadDot);
+                    }
+                    Grid.SetColumn(paneCount, 2); workspaceRow.Children.Add(paneCount);
                     var workspaceButton = NavButton(workspaceRow);
                     workspaceButton.Icon = ThemeTokens.Icon(AntDesignIconKind.AppstoreOutlined);
                     workspaceButton.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -538,10 +592,18 @@ public sealed partial class MainWindow : Window
             {
                 var body = !string.IsNullOrWhiteSpace(n.Notification.Body) ? n.Notification.Body : n.Notification.Text;
                 if (!string.IsNullOrWhiteSpace(body))
+                {
+                    if (session.Id != _layout.SelectedSessionId || !IsActive)
+                    {
+                        _unreadSessions[session.Id] = "done";
+                        RenderNavigation();
+                    }
                     NotifyBackground(string.IsNullOrWhiteSpace(n.Notification.Title) ? Localization.Strings.T("Notify.AgentReadyTitle") : n.Notification.Title, body);
+                }
             }
         });
         AttachFileDrop(term, session.Id);
+        AttachCopyOnSelect(term);
         AttachImeShiftSymbolWorkaround(term, session.Id);
         _terminals[session.Id] = term;
         try
@@ -569,6 +631,23 @@ public sealed partial class MainWindow : Window
     /// Handled without writing anything to the PTY. Forward that swallowed text once when no
     /// non-modifier keydown preceded it and InputSent did not fire.
     /// </summary>
+    private void AttachCopyOnSelect(TerminalControl term)
+    {
+        term.AddHandler(PointerReleasedEvent, async (_, e) =>
+        {
+            if (!_settings.CopyOnSelect || e.InitialPressMouseButton != MouseButton.Left) return;
+            try
+            {
+                if (term.Terminal?.Selection?.HasSelection == true)
+                    await term.CopyAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "copy-on-select failed");
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
     private void AttachImeShiftSymbolWorkaround(TerminalControl term, string sessionId)
     {
         var lastKeyDownWasModifierOnly = false;

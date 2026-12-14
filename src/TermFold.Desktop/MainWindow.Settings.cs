@@ -108,6 +108,7 @@ public sealed partial class MainWindow
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var showPaneHeaderActions = terminalTab.Check(Localization.Strings.T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
         var hideSinglePaneHeader = terminalTab.Check(Localization.Strings.T("Settings.HideSinglePaneHeader"), _settings.HideSinglePaneHeader);
+        var copyOnSelect = terminalTab.Check(Localization.Strings.T("Settings.CopyOnSelect"), _settings.CopyOnSelect);
         var terminalColorScheme = terminalTab.Select(
             Localization.Strings.T("Settings.TerminalColorScheme"),
             TerminalPalettes.Ids.Select(TerminalPalettes.DisplayLabel),
@@ -250,6 +251,7 @@ public sealed partial class MainWindow
             updated.CursorBlink = cursorBlink.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
             updated.HideSinglePaneHeader = hideSinglePaneHeader.IsChecked == true;
+            updated.CopyOnSelect = copyOnSelect.IsChecked == true;
             updated.TerminalColorScheme = TerminalPalettes.Ids[Math.Clamp(terminalColorScheme.SelectedIndex, 0, TerminalPalettes.Ids.Length - 1)];
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
             updated.TerminalBackgroundImage = (bgImage.Text ?? "").Trim();
@@ -315,7 +317,7 @@ public sealed partial class MainWindow
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
-            size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false;
+            size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;
@@ -577,6 +579,34 @@ public sealed partial class MainWindow
         };
         foreach (var command in ShortcutMap.ExtraPaletteCommands)
             actions.Add((command.Label, () => ExecuteShortcutAsync(command.Id)));
+        foreach (var tpl in _settings.CommandTemplates
+            .Where(t => t.Scope == "global"
+                || (t.Scope == "project" && t.ScopeId == Project?.Id)
+                || (t.Scope == "session" && t.ScopeId == Session?.Id)))
+        {
+            var captured = tpl;
+            var expanded = ExpandCommandTemplate(captured.Command, Session, Project).Replace("\r", " ").Replace("\n", " ").Trim();
+            var preview = expanded.Length > 42 ? expanded[..42] + "…" : expanded;
+            actions.Add((Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview), async () =>
+            {
+                var payload = ExpandCommandTemplate(captured.Command, Session, Project).TrimEnd('\r', '\n') + (captured.AutoExecute ? "\r" : "");
+                await SendTextToActivePaneAsync(payload);
+            }));
+        }
+        foreach (var schemeId in TerminalPalettes.Ids)
+        {
+            var capturedScheme = schemeId;
+            var label = TerminalPalettes.DisplayLabel(capturedScheme);
+            var activeMark = string.Equals(_settings.TerminalColorScheme, capturedScheme, StringComparison.OrdinalIgnoreCase) ? " ✓" : "";
+            actions.Add((Localization.Strings.F("Palette.SwitchColorScheme", label + activeMark), () =>
+            {
+                _settings.TerminalColorScheme = capturedScheme;
+                _store.SaveSettings(_settings);
+                ApplySurfaceAppearance();
+                Notice(Localization.Strings.F("Palette.ColorSchemeApplied", label));
+                return Task.CompletedTask;
+            }));
+        }
         // Only static commands are aliases. Two identically named terminals are distinct destinations.
         var unique = actions.GroupBy(action => action.Title, StringComparer.Ordinal).Select(group => group.First()).ToList();
         var projectNames = _projects.ToDictionary(p => p.Id, p => p.Name);

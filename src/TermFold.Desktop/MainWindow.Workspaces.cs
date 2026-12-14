@@ -96,6 +96,7 @@ public sealed partial class MainWindow
         this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
         SaveWorkspaceSnapshot();
         WorkspaceLayout.Select(_layout, workspace, workspace.ProjectId);
+        foreach (var id in PaneLayout.SessionIds(workspace.Panes)) _unreadSessions.Remove(id);
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         await RefreshGitStatusAsync(force: true);
     }

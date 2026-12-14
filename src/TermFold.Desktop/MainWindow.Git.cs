@@ -14,6 +14,9 @@ public sealed partial class MainWindow
     private DateTimeOffset _gitLastRefresh;
     private GitStatusResult? _gitStatus;
     private string? _gitStatusError;
+    private readonly Dictionary<string, (string Branch, int Dirty, int Ahead, int Behind, DateTimeOffset At)> _projectGitBadges = new(StringComparer.Ordinal);
+    private Task _sidebarGitTask = Task.CompletedTask;
+    private DateTimeOffset _sidebarGitLastScan;
 
     private Task RefreshGitStatusAsync(bool force = false)
     {
@@ -56,6 +59,15 @@ public sealed partial class MainWindow
             _gitStatus = result;
             _gitStatusError = result.Error;
             RenderGitStatus();
+            if (result.Succeeded)
+            {
+                var b = result.IsDetached ? "HEAD" : (result.Branch ?? "");
+                var changed = !_projectGitBadges.TryGetValue(projectId, out var prevBadge)
+                    || prevBadge.Branch != b || prevBadge.Dirty != result.Entries.Count;
+                _projectGitBadges[projectId] = (b, result.Entries.Count, result.Ahead, result.Behind, DateTimeOffset.UtcNow);
+                if (changed) RenderNavigation();
+            }
+            if (!Program.VerifyMode) _ = RefreshSidebarGitBadgesAsync();
         }
         catch (Exception ex)
         {
@@ -130,6 +142,47 @@ public sealed partial class MainWindow
             (status.Truncated ? Localization.Strings.T("Git.Truncated") : "");
         ToolTip.SetTip(button, detail + Localization.Strings.T("Git.ClickTip"));
         C<TextBlock>("GitText").Text = detail;
+    }
+
+    private async Task RefreshSidebarGitBadgesAsync()
+    {
+        if (_quitting || Program.VerifyMode || !_sidebarGitTask.IsCompleted) return;
+        var now = DateTimeOffset.UtcNow;
+        if (now - _sidebarGitLastScan < TimeSpan.FromSeconds(30)) return;
+        _sidebarGitLastScan = now;
+        var snapshot = _projects
+            .Where(p => Directory.Exists(p.Directory) && (!_projectGitBadges.TryGetValue(p.Id, out var b) || now - b.At > TimeSpan.FromSeconds(60)))
+            .Take(12)
+            .Select(p => (p.Id, p.Directory))
+            .ToList();
+        if (snapshot.Count == 0) return;
+
+        _sidebarGitTask = Task.Run(async () =>
+        {
+            var anyChanged = false;
+            foreach (var (pid, dir) in snapshot)
+            {
+                if (_quitting) return;
+                try
+                {
+                    var res = await _git.GetStatusAsync(dir, _windowClosedCts.Token);
+                    if (res.Succeeded)
+                    {
+                        var branch = res.IsDetached ? "HEAD" : (res.Branch ?? "");
+                        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                        {
+                            if (!_projectGitBadges.TryGetValue(pid, out var old) || old.Branch != branch || old.Dirty != res.Entries.Count)
+                                anyChanged = true;
+                            _projectGitBadges[pid] = (branch, res.Entries.Count, res.Ahead, res.Behind, DateTimeOffset.UtcNow);
+                        });
+                    }
+                }
+                catch { }
+            }
+            if (anyChanged && !_quitting)
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(RenderNavigation);
+        });
+        await _sidebarGitTask;
     }
 
     private async void GitStatusClick(object? sender, RoutedEventArgs e)
