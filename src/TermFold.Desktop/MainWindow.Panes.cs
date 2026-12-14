@@ -289,7 +289,7 @@ public sealed partial class MainWindow
                 new TerminalPaneActions(
                     Activate: () => ActivatePane(id),
                     CycleMarker: () => CyclePaneMarker(id),
-                    CommitTitleAsync: _ => Guard(() => CommitPaneTitleAsync(id, _paneTitles[id])),
+                    CommitTitleAsync: _ => Guard(() => _paneTitles.TryGetValue(id, out var ed) ? CommitPaneTitleAsync(id, ed) : Task.CompletedTask),
                     CancelTitleEdit: () => CancelPaneTitleEdit(id),
                     BeginTitleEdit: () => BeginPaneTitleEdit(id),
                     RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
