@@ -41,6 +41,8 @@ public sealed class AppSettings
     /// </summary>
     public bool CursorBlink { get; set; } = true;
     public string TerminalBackground { get; set; } = "theme";
+    /// <summary>ANSI 16-color terminal palette id ("auto" follows Light/Dark theme).</summary>
+    public string TerminalColorScheme { get; set; } = "auto";
     /// <summary>
     /// Background opacity (0-100) shared by every surface: title bar, sidebar, status bar, splitters and the
     /// terminals. The property name predates the whole-window effect and is kept for existing settings files.

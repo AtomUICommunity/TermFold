@@ -112,6 +112,26 @@ internal sealed class WindowsTrayIcon : IDisposable
         _added = Shell_NotifyIconW(NIM_ADD, ref data);
     }
 
+    /// <summary>Shows a native Windows tray balloon / toast notification.</summary>
+    public void ShowBalloon(string title, string message)
+    {
+        if (!_added || _hwnd == IntPtr.Zero) return;
+        const uint NIM_MODIFY = 1;
+        const uint NIF_INFO = 0x10;
+        const uint NIIF_INFO = 0x1;
+        var data = new NOTIFYICONDATAW
+        {
+            cbSize = Marshal.SizeOf<NOTIFYICONDATAW>(),
+            hWnd = _hwnd,
+            uID = 1,
+            uFlags = NIF_INFO,
+            szInfoTitle = title.Length > 63 ? title[..63] : title,
+            szInfo = message.Length > 255 ? message[..255] : message,
+            dwInfoFlags = NIIF_INFO
+        };
+        Shell_NotifyIconW(NIM_MODIFY, ref data);
+    }
+
     private IntPtr WndProcHook(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == WM_MENU_CALLBACK)

@@ -104,6 +104,10 @@ public sealed partial class MainWindow
         var cjkFont = terminalTab.Select(Localization.Strings.T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
         var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
+        var terminalColorScheme = terminalTab.Select(
+            Localization.Strings.T("Settings.TerminalColorScheme"),
+            TerminalPalettes.Ids.Select(TerminalPalettes.DisplayLabel),
+            TerminalPalettes.IndexOf(_settings.TerminalColorScheme));
         var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
         if (terminalBackground is AtomUI.Desktop.Controls.LineEdit bgEdit)
         {
@@ -240,6 +244,7 @@ public sealed partial class MainWindow
             updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
+            updated.TerminalColorScheme = TerminalPalettes.Ids[Math.Clamp(terminalColorScheme.SelectedIndex, 0, TerminalPalettes.Ids.Length - 1)];
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
             updated.CloseToTray = tray.IsChecked == true; updated.ReplayEnabled = replay.IsChecked == true;
             updated.CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)];
@@ -297,6 +302,7 @@ public sealed partial class MainWindow
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; cursorBlink.IsChecked = true;
+            terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             backdrop.SelectedIndex = Math.Max(0, Array.IndexOf(backdropModes, "transparent"));
             if (globalHotkey is not null) globalHotkey.SelectedIndex = 0;
@@ -518,6 +524,9 @@ public sealed partial class MainWindow
             (Localization.Strings.T("Palette.SplitVertical"),() => ExecuteShortcutAsync("pane.split-vertical")),
             (Localization.Strings.T("Palette.SplitHorizontal"),() => ExecuteShortcutAsync("pane.split-horizontal")),
             (Localization.Strings.T("Palette.SinglePane"),SinglePaneAsync),
+            (Localization.Strings.T("Palette.ToggleZoom"),() => { TogglePaneZoom(); return Task.CompletedTask; }),
+            (Localization.Strings.T("Palette.NewProfile"),LaunchDiscoveredProfileAsync),
+            (Localization.Strings.T("Palette.ExportOutput"),() => ExportTerminalOutputAsync()),
             (Localization.Strings.T("Palette.RestartSession"),() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
             (Localization.Strings.T("Palette.ResumeSession"),() => Session is {} resumeTarget ? RestartSessionAsync(resumeTarget.Id, resume: true) : Task.CompletedTask),
             (Localization.Strings.T("Palette.RestartWorkspace"),() => WorkspaceLayout.Current(_layout) is {} restartWorkspace ? RestartWorkspaceAsync(restartWorkspace) : Task.CompletedTask),

@@ -305,6 +305,13 @@ public sealed partial class MainWindow : Window
                     _sessions = ev.Sessions.ToList();
                     break;
                 case "upsert" when ev.Session is { } session:
+                    if (previous.TryGetValue(session.Id, out var prev))
+                    {
+                        if (prev.AgentState != session.AgentState && session.AgentState is "waiting" or "done")
+                            NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.AgentReadyBody", DisplayPaneTitle(session)));
+                        else if (prev.State == "running" && session.State == "exited")
+                            NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.SessionExitedBody", DisplayPaneTitle(session), session.ExitCode?.ToString() ?? "?"));
+                    }
                     var index = _sessions.FindIndex(s => s.Id == session.Id);
                     if (index >= 0) { _sessions[index] = session; }
                     else { _sessions.Add(session); }
@@ -520,7 +527,17 @@ public sealed partial class MainWindow : Window
 
             Dispatcher.UIThread.Post(async () => await RefreshAsync());
         };
-        term.UrlClicked += (_, e) => { /* Links stay explicit through terminal context interactions. */ };
+        term.UrlClicked += (_, e) => OpenExternalUrl(e.Url);
+        term.AddHandler(Iciclecreek.Terminal.TerminalView.NotificationRequestedEvent, (_, e) =>
+        {
+            if (e is Iciclecreek.Terminal.TerminalNotificationEventArgs n)
+            {
+                var body = !string.IsNullOrWhiteSpace(n.Notification.Body) ? n.Notification.Body : n.Notification.Text;
+                if (!string.IsNullOrWhiteSpace(body))
+                    NotifyBackground(string.IsNullOrWhiteSpace(n.Notification.Title) ? Localization.Strings.T("Notify.AgentReadyTitle") : n.Notification.Title, body);
+            }
+        });
+        AttachFileDrop(term, session.Id);
         AttachImeShiftSymbolWorkaround(term, session.Id);
         _terminals[session.Id] = term;
         try
@@ -605,59 +622,133 @@ public sealed partial class MainWindow : Window
     private bool Translucent => MaterialActive && SurfaceAlpha < 0.995;
     private static SolidColorBrush Tinted(Color color, double alpha) =>
         new(Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), color.R, color.G, color.B));
-    private XTerm.Options.ThemeOptions BuildTerminalTheme()
+    private void NotifyBackground(string title, string body)
     {
-        if (string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase))
-        {
-            // One Half Light ANSI 16-color palette so bright yellow (e.g. pwsh commands), cyan, and green
-            // stay high-contrast and readable on light backgrounds.
-            return new XTerm.Options.ThemeOptions
-            {
-                Foreground = "#383A42",
-                Background = "#FAFAFA",
-                Cursor = "#383A42",
-                Black = "#383A42",
-                Red = "#E45649",
-                Green = "#50A14F",
-                Yellow = "#C18401",
-                Blue = "#0184BC",
-                Magenta = "#A626A4",
-                Cyan = "#0997B3",
-                White = "#FAFAFA",
-                BrightBlack = "#4F525E",
-                BrightRed = "#D13F33",
-                BrightGreen = "#3A873A",
-                BrightYellow = "#986801",
-                BrightBlue = "#006494",
-                BrightMagenta = "#8E1E8C",
-                BrightCyan = "#00758F",
-                BrightWhite = "#383A42"
-            };
-        }
-
-        return new XTerm.Options.ThemeOptions
-        {
-            Foreground = "#E4E6EB",
-            Background = "#1E1E1E",
-            Cursor = "#E4E6EB",
-            Black = "#282C34",
-            Red = "#E06C75",
-            Green = "#98C379",
-            Yellow = "#E5C07B",
-            Blue = "#61AFEF",
-            Magenta = "#C678DD",
-            Cyan = "#56B6C2",
-            White = "#DCDFE4",
-            BrightBlack = "#5A6374",
-            BrightRed = "#E06C75",
-            BrightGreen = "#98C379",
-            BrightYellow = "#E5C07B",
-            BrightBlue = "#61AFEF",
-            BrightMagenta = "#C678DD",
-            BrightCyan = "#56B6C2",
-            BrightWhite = "#FFFFFF"
-        };
+        if (Program.VerifyMode || (IsVisible && IsActive)) return;
+        if (OperatingSystem.IsWindows()) _windowsTray?.ShowBalloon(title, body);
     }
+
+    internal static bool IsSafeExternalUrl(string? url, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
+            return false;
+        if (parsed.Scheme is not ("http" or "https"))
+            return false;
+        uri = parsed;
+        return true;
+    }
+
+    private void OpenExternalUrl(string? url)
+    {
+        if (!IsSafeExternalUrl(url, out var uri) || uri is null) return;
+        try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Exception ex) { Log.Warning(ex, "Failed to open external URL {Url}", uri.AbsoluteUri); }
+    }
+
+    internal static string FormatDroppedPaths(IEnumerable<string> paths) =>
+        string.Join(' ', paths.Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Any(char.IsWhiteSpace) ? $"\"{p}\"" : p));
+
+    private void AttachFileDrop(TerminalControl term, string sessionId)
+    {
+        DragDrop.SetAllowDrop(term, true);
+        term.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+        {
+            e.DragEffects = e.DataTransfer.TryGetFiles() is { Length: > 0 } ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        });
+        term.AddHandler(DragDrop.DropEvent, async (_, e) =>
+        {
+            var files = e.DataTransfer.TryGetFiles();
+            if (files is null || files.Length == 0) return;
+            var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+            if (paths.Count == 0 || !_connections.TryGetValue(sessionId, out var conn)) return;
+            var text = FormatDroppedPaths(paths);
+            if (string.IsNullOrEmpty(text)) return;
+            e.Handled = true;
+            try
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+                await conn.WriterStream.WriteAsync(bytes);
+                await conn.WriterStream.FlushAsync();
+            }
+            catch (Exception ex) { Log.Debug(ex, "Failed to write dropped paths to session {SessionId}", sessionId); }
+        });
+    }
+
+    internal string ReadTerminalBufferText(string sessionId)
+    {
+        if (!_terminals.TryGetValue(sessionId, out var term) || term.Terminal is not { } xt) return "";
+        var lines = xt.Buffer.Lines;
+        var result = new List<string>(lines.Length);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line is not null) result.Add(line.TranslateToString(trimRight: true));
+        }
+        while (result.Count > 0 && string.IsNullOrWhiteSpace(result[^1])) result.RemoveAt(result.Count - 1);
+        return string.Join(Environment.NewLine, result);
+    }
+
+    private async Task ExportTerminalOutputAsync(string? sessionId = null)
+    {
+        var id = sessionId ?? Session?.Id;
+        if (id is null) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
+        var text = ReadTerminalBufferText(id);
+        if (string.IsNullOrWhiteSpace(text)) { Notice(Localization.Strings.T("Export.EmptyNotice")); return; }
+        var sessionName = _sessions.FirstOrDefault(s => s.Id == id)?.Name ?? "terminal";
+        var safeName = string.Concat(sessionName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = Localization.Strings.T("Export.Title"),
+            SuggestedFileName = $"{safeName}-{DateTime.Now:yyyyMMdd-HHmmss}.log",
+            DefaultExtension = "log",
+            FileTypeChoices = [new FilePickerFileType(Localization.Strings.T("Export.FilterText")) { Patterns = ["*.log", "*.txt"] }]
+        });
+        if (file is null) return;
+        var path = file.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+        await File.WriteAllTextAsync(path, text, System.Text.Encoding.UTF8);
+        Notice(Localization.Strings.F("Export.SavedNotice", Path.GetFileName(path)));
+    }
+
+    private async Task LaunchDiscoveredProfileAsync()
+    {
+        var project = Project;
+        if (project is null) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
+        var profiles = ShellDiscovery.Discover();
+        if (profiles.Count == 0) return;
+        var d = new FormDialog(Localization.Strings.T("Profile.PickTitle"), 520);
+        var labels = profiles.Select(p => $"{p.Name}  ({p.Executable})").ToArray();
+        var picker = d.Select(Localization.Strings.T("Profile.SelectLabel"), labels, 0);
+        d.Actions(async () =>
+        {
+            var chosen = profiles[Math.Clamp(picker.SelectedIndex, 0, profiles.Count - 1)];
+            var cwd = Session?.Launch.WorkingDirectory is { Length: > 0 } live && Directory.Exists(live) ? live : project.Directory;
+            var overrides = EnvironmentResolver.Resolve(_settings, null, project, includeProcessEnvironment: false);
+            var created = await _client.CreateAsync(new LaunchSpec
+            {
+                Name = chosen.Name,
+                ProjectId = project.Id,
+                Executable = chosen.Executable,
+                Arguments = chosen.Arguments.ToList(),
+                WorkingDirectory = cwd,
+                Environment = overrides
+            });
+            _sessions.Add(created);
+            if (_layout.Panes is null || _layout.SelectedSessionId is null)
+                BeginWorkspace(project.Id, created.Id, chosen.Name);
+            else
+                _layout.Panes = PaneLayout.Split(_layout.Panes, _layout.SelectedSessionId, created.Id, "vertical");
+            _layout.SelectedSessionId = created.Id;
+            SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
+        }, Localization.Strings.T("Profile.LaunchBtn"));
+        await d.ShowDialog<bool>(this);
+    }
+
+    private XTerm.Options.ThemeOptions BuildTerminalTheme() =>
+        TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase));
 
     private XTerm.Options.TerminalOptions BuildTerminalOptions() => new()
     {
@@ -1663,6 +1754,7 @@ public sealed partial class MainWindow : Window
             case "pane.duplicate": await DuplicateSessionAsync(); break;
             case "session.reopen": await ReopenLastClosedAsync(); break;
             case "pane.broadcast": ToggleBroadcastInput(); break;
+            case "pane.zoom": TogglePaneZoom(); break;
             case "pane.focus-previous": FocusPreviousPane(); break;
             case "window.fullscreen": ToggleFullScreen(); break;
             case "window.settings": SettingsClick(this, new RoutedEventArgs()); break;

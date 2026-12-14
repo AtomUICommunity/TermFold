@@ -244,22 +244,44 @@ public sealed partial class MainWindow
         finally { _renderLock.Release(); }
     }
 
+    private string? _zoomedSessionId;
+
+    internal void TogglePaneZoom()
+    {
+        if (_zoomedSessionId is not null)
+        {
+            _zoomedSessionId = null;
+        }
+        else if (_layout.SelectedSessionId is { } id && PaneLayout.SessionIds(_layout.Panes).Count() > 1)
+        {
+            _zoomedSessionId = id;
+        }
+        else
+        {
+            return;
+        }
+        _ = RenderWorkspaceAsync();
+    }
+
     private async Task RenderWorkspaceCoreAsync()
     {
         NormalizePanes();
         C<StackPanel>("Welcome").IsVisible = _layout.Panes is null;
-        var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + "|" + string.Join('|', PaneLayout.SessionIds(_layout.Panes)
+        var visibleIds = PaneLayout.SessionIds(_layout.Panes).ToHashSet();
+        if (_zoomedSessionId is { } z && (!visibleIds.Contains(z) || visibleIds.Count <= 1))
+            _zoomedSessionId = null;
+        var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + $"|z:{_zoomedSessionId}|" + string.Join('|', visibleIds
             .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid}:{s.Name}:{s.OscTitle}:{s.TitleSource}:{s.AgentState}:{s.LastCommandExitCode}:{s.State}:{s.ExitCode}:{s.RestoredFromState}"; }));
         if (_workspaceKey == key) { UpdatePaneHighlights(); return; }
         _workspaceKey = key;
         var area = C<Grid>("TerminalArea");
-        var visibleIds = PaneLayout.SessionIds(_layout.Panes).ToHashSet();
         foreach (var id in _terminals.Keys.Where(id => !visibleIds.Contains(id)).ToList()) ReleaseTerminal(id);
         _paneBorders.Clear();
         _paneTitles.Clear();
         area.Children.Clear(); area.ColumnDefinitions = new ColumnDefinitions("*"); area.RowDefinitions = new RowDefinitions("*");
         if (_layout.Panes is null) return;
-        area.Children.Add(await BuildPaneAsync(_layout.Panes));
+        var rootNode = _zoomedSessionId is { } zoomed ? new PaneNode { SessionId = zoomed } : _layout.Panes;
+        area.Children.Add(await BuildPaneAsync(rootNode));
         UpdatePaneHighlights();
         Dispatcher.UIThread.Post(FocusActiveTerminal, DispatcherPriority.Loaded);
     }
@@ -284,6 +306,7 @@ public sealed partial class MainWindow
                 PaneMarkerColor(id),
                 statusTip,
                 id == _layout.SelectedSessionId,
+                id == _zoomedSessionId,
                 content,
                 new TerminalPaneActions(
                     Activate: () => ActivatePane(id),
@@ -294,6 +317,8 @@ public sealed partial class MainWindow
                     BeginTitleEdit: () => BeginPaneTitleEdit(id),
                     RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
                     SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
+                    ToggleZoom: TogglePaneZoom,
+                    ExportOutputAsync: () => Guard(() => ExportTerminalOutputAsync(id)),
                     RestartAsync: resume => Guard(() => RestartSessionAsync(id, resume)),
                     CloseAsync: () => Guard(() => CloseSessionAsync(id))));
 

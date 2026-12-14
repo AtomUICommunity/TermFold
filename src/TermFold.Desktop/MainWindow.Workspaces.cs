@@ -92,6 +92,7 @@ public sealed partial class MainWindow
 
     private async Task SelectWorkspaceAsync(WorkspacePaneState workspace)
     {
+        _zoomedSessionId = null;
         this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
         SaveWorkspaceSnapshot();
         WorkspaceLayout.Select(_layout, workspace, workspace.ProjectId);

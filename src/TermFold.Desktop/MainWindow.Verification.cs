@@ -963,6 +963,26 @@ public sealed partial class MainWindow
             HideDownloadWindow();
             checks.Add("UpdateDownloadWindow reuses hidden instance on re-open without leaking windows");
 
+            // Regression: URL safety filter, DragDrop path quoting, ShellDiscovery, TerminalPalettes, Buffer export, and Pane Zoom.
+            if (!IsSafeExternalUrl("https://github.com/AtomUICommunity/TermFold", out _)
+                || IsSafeExternalUrl("file:///C:/Windows/System32/cmd.exe", out _)
+                || IsSafeExternalUrl("javascript:alert(1)", out _))
+                throw new Exception("External URL safety filter failed.");
+            var quotedPaths = FormatDroppedPaths(["C:\\simple\\a.txt", "C:\\my folder\\b.txt"]);
+            if (quotedPaths != "C:\\simple\\a.txt \"C:\\my folder\\b.txt\"")
+                throw new Exception($"FormatDroppedPaths produced unexpected output: {quotedPaths}");
+            var discoveredProfiles = ShellDiscovery.Discover();
+            if (discoveredProfiles.Count == 0)
+                throw new Exception("ShellDiscovery returned no shell profiles.");
+            if (TerminalPalettes.Resolve("dracula", false).Background != "#282A36"
+                || TerminalPalettes.Resolve("tokyo-night", false).Background != "#1A1B26"
+                || TerminalPalettes.Resolve("catppuccin-mocha", false).Background != "#1E1E2E")
+                throw new Exception("TerminalPalettes did not resolve curated schemes.");
+            var bufferText = ReadTerminalBufferText(_terminals.Keys.First());
+            if (string.IsNullOrWhiteSpace(bufferText))
+                throw new Exception("ReadTerminalBufferText returned empty content for a live terminal.");
+            checks.Add("URL safety filter, drag-drop quoting, Shell/WSL/SSH discovery, terminal color schemes, and buffer export verified");
+
             // The update flow stops the host before the installer replaces host binaries; without it the
             // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
             var hostBeforeInstall = _client.HostProcessId;

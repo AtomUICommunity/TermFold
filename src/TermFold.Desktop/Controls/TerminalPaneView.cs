@@ -23,6 +23,8 @@ internal sealed record TerminalPaneActions(
     Action BeginTitleEdit,
     Func<Task> RestoreTitleAsync,
     Func<string, Task> SplitAsync,
+    Action ToggleZoom,
+    Func<Task> ExportOutputAsync,
     Func<bool, Task> RestartAsync,
     Func<Task> CloseAsync);
 
@@ -41,6 +43,7 @@ internal sealed class TerminalPaneView : Border
         Color markerColor,
         string statusTip,
         bool isActive,
+        bool isZoomed,
         Control content,
         TerminalPaneActions actions)
     {
@@ -136,6 +139,14 @@ internal sealed class TerminalPaneView : Border
         splitRight.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("vertical"); };
         var splitDown = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitDown"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined) };
         splitDown.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("horizontal"); };
+        var zoomItem = new MenuItem
+        {
+            Header = Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"),
+            Icon = ThemeTokens.Icon(isZoomed ? AntDesignIconKind.FullscreenExitOutlined : AntDesignIconKind.FullscreenOutlined)
+        };
+        zoomItem.Click += (_, _) => { actions.Activate(); actions.ToggleZoom(); };
+        var exportItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.ExportOutput"), Icon = ThemeTokens.Icon(AntDesignIconKind.SaveOutlined) };
+        exportItem.Click += async (_, _) => { actions.Activate(); await actions.ExportOutputAsync(); };
         var restartItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Restart"), Icon = ThemeTokens.Icon(AntDesignIconKind.ReloadOutlined) };
         restartItem.Click += async (_, _) => await actions.RestartAsync(false);
         var closeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Close"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined) };
@@ -166,7 +177,7 @@ internal sealed class TerminalPaneView : Border
             restoreTitle.Click += async (_, _) => await actions.RestoreTitleAsync();
             menuItems.Add(restoreTitle);
         }
-        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, new Separator(), restartItem, closeItem });
+        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, zoomItem, exportItem, new Separator(), restartItem, closeItem });
         menu.ItemsSource = menuItems;
         ContextMenu = menu;
         menuButton.Click += (_, _) => { actions.Activate(); menu.Open(this); };
