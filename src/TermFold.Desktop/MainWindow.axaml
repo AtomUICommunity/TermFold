@@ -15,12 +15,12 @@
        atom:Window. The breadcrumb and the global actions sit in its add-on slots, which stay interactive. -->
   <atom:Window.LeftAddOn>
     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
-      <atom:TextBlock Text="TermFold" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      <atom:TextBlock Text="TermFold" FontWeight="SemiBold" Foreground="{atom:SharedTokenResource ColorText}" VerticalAlignment="Center"/>
       <atom:TextBlock Text="·" Classes="secondary" VerticalAlignment="Center"/>
       <atom:TextBlock Name="ProjectTitle" Text="{l10n:Tr App.Subtitle}" Classes="secondary" VerticalAlignment="Center"/>
       <atom:TextBlock Text="/" Classes="secondary" VerticalAlignment="Center"/>
       <atom:LineEdit Name="WorkspaceTitleEdit" StyleVariant="Borderless" SizeType="Small" MinWidth="80" MaxWidth="320"
-                     VerticalAlignment="Center"
+                     Padding="2,0" VerticalAlignment="Center"
                      KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"
                      atom:ToolTip.Tip="{l10n:Tr Title.WorkspaceRenameTip}"/>
     </StackPanel>
