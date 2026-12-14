@@ -17,6 +17,7 @@ namespace TermFold.Desktop.Controls;
 internal sealed record TerminalPaneActions(
     Action Activate,
     Func<Color> CycleMarker,
+    Func<string, Color> SetMarker,
     Func<string, Task> CommitTitleAsync,
     Action CancelTitleEdit,
     Action BeginTitleEdit,
@@ -140,6 +141,24 @@ internal sealed class TerminalPaneView : Border
         var closeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Close"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined) };
         closeItem.Click += async (_, _) => await actions.CloseAsync();
 
+        var markerMenu = new MenuItem { Header = Localization.Strings.T("Pane.Menu.MarkerColor"), Icon = ThemeTokens.Icon(AntDesignIconKind.BgColorsOutlined) };
+        var markerChoices = new (string Hex, string ColorHex)[]
+        {
+            ("", "#888888"), ("#3B82F6", "#3B82F6"), ("#10B981", "#10B981"),
+            ("#F59E0B", "#F59E0B"), ("#A855F7", "#A855F7"), ("#EF4444", "#EF4444")
+        };
+        var dotGeometry = Geometry.Parse("M 5,0 A 5,5 0 1 1 4.99,0 Z");
+        foreach (var (hex, preview) in markerChoices)
+        {
+            var item = new MenuItem
+            {
+                Header = string.IsNullOrEmpty(hex) ? Localization.Strings.T("Settings.CjkFontDefault") : hex,
+                Icon = new PathIcon { Data = dotGeometry, Width = 10, Height = 10, Foreground = new SolidColorBrush(Color.Parse(preview)) }
+            };
+            item.Click += (_, _) => marker.Background = new SolidColorBrush(actions.SetMarker(hex));
+            markerMenu.Items.Add(item);
+        }
+
         var menuItems = new List<object> { renameItem };
         if (session.TitleSource == "manual")
         {
@@ -147,7 +166,7 @@ internal sealed class TerminalPaneView : Border
             restoreTitle.Click += async (_, _) => await actions.RestoreTitleAsync();
             menuItems.Add(restoreTitle);
         }
-        menuItems.AddRange(new object[] { splitRight, splitDown, new Separator(), restartItem, closeItem });
+        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, new Separator(), restartItem, closeItem });
         menu.ItemsSource = menuItems;
         ContextMenu = menu;
         menuButton.Click += (_, _) => { actions.Activate(); menu.Open(this); };

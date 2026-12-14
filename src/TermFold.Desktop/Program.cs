@@ -22,6 +22,8 @@ internal static class Program
     public static bool VerifyMode { get; private set; }
     /// <summary>Set when this process runs as the updater (started from a copy in the update directory).</summary>
     internal static UpdateInstallPlan? UpdatePlan { get; private set; }
+    /// <summary>Optional directory path passed on the command line (e.g. from Explorer context menu).</summary>
+    internal static string? InitialDirectory { get; private set; }
     [STAThread]
     public static void Main(string[] args)
     {
@@ -51,6 +53,11 @@ internal static class Program
             try { using var client = new SessionClient(CreateSessionClientOptions()); client.ShutdownAsync().GetAwaiter().GetResult(); }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
+        }
+        if (UpdatePlan is null)
+        {
+            var folderArg = args.FirstOrDefault(a => !a.StartsWith('-') && Directory.Exists(a));
+            if (folderArg is not null) InitialDirectory = Path.GetFullPath(folderArg);
         }
         Directory.CreateDirectory(DataDirectory);
         var logPath = UpdatePlan is { LogPath.Length: > 0 } updatePlan ? updatePlan.LogPath : Path.Combine(DataDirectory, "logs", "desktop-.log");

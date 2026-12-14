@@ -84,6 +84,14 @@ public sealed partial class MainWindow
             new[] { Localization.Strings.T("Settings.Backdrop.Acrylic"), Localization.Strings.T("Settings.Backdrop.Mica"), Localization.Strings.T("Settings.Backdrop.Blur"), Localization.Strings.T("Settings.Backdrop.Transparent"), Localization.Strings.T("Settings.Backdrop.Off") },
             Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
         appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
+        ChoiceField? globalHotkey = null;
+        if (Interop.WindowsGlobalHotkey.Presets.Length > 0 && OperatingSystem.IsWindows())
+        {
+            var hotkeyIds = Interop.WindowsGlobalHotkey.Presets.Select(p => p.Id).ToArray();
+            var hotkeyLabels = hotkeyIds.Select(Interop.WindowsGlobalHotkey.DisplayLabel).ToArray();
+            var hotkeyIndex = Math.Max(0, Array.IndexOf(hotkeyIds, _settings.GlobalHotkey));
+            globalHotkey = appearanceTab.Select(Localization.Strings.T("Settings.GlobalHotkey"), hotkeyLabels, hotkeyIndex);
+        }
 
         // Terminal
         var shellChoices = OperatingSystem.IsWindows() ? new[] { "PowerShell", "cmd" } : new[] { "bash", "sh" };
@@ -183,6 +191,31 @@ public sealed partial class MainWindow
         };
         toolsTab.Add(cliPathButton);
         if (!cliAvailable) toolsTab.Note(Localization.Strings.T("Settings.CliPathMissing"));
+        if (Interop.WindowsExplorerContextMenu.IsSupported())
+        {
+            var installed = Interop.WindowsExplorerContextMenu.IsInstalled();
+            var explorerButton = new Button
+            {
+                Content = installed ? Localization.Strings.T("Settings.ExplorerMenuRemove") : Localization.Strings.T("Settings.ExplorerMenuAdd"),
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
+            };
+            explorerButton.Click += (_, _) =>
+            {
+                if (Interop.WindowsExplorerContextMenu.IsInstalled())
+                {
+                    Interop.WindowsExplorerContextMenu.Uninstall();
+                    explorerButton.Content = Localization.Strings.T("Settings.ExplorerMenuAdd");
+                    Notice(Localization.Strings.T("Settings.ExplorerMenuRemoved"));
+                }
+                else if (Environment.ProcessPath is { Length: > 0 } exePath)
+                {
+                    Interop.WindowsExplorerContextMenu.Install(exePath, "Open in TermFold");
+                    explorerButton.Content = Localization.Strings.T("Settings.ExplorerMenuRemove");
+                    Notice(Localization.Strings.T("Settings.ExplorerMenuAdded"));
+                }
+            };
+            toolsTab.Add(explorerButton);
+        }
         var updatesButton = new Button { Content = Localization.Strings.T("Settings.UpdatesButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
         toolsTab.Add(updatesButton);
@@ -214,6 +247,11 @@ public sealed partial class MainWindow
             updated.ConfirmCloseRunningSessions = confirmClose.IsChecked == true;
             updated.ShowSidebarTerminals = sidebarTerminals.IsChecked == true;
             updated.BackdropMaterial = backdropModes[Math.Clamp(backdrop.SelectedIndex, 0, backdropModes.Length - 1)];
+            if (globalHotkey is not null)
+            {
+                var hotkeyIds = Interop.WindowsGlobalHotkey.Presets.Select(p => p.Id).ToArray();
+                updated.GlobalHotkey = hotkeyIds[Math.Clamp(globalHotkey.SelectedIndex, 0, hotkeyIds.Length - 1)];
+            }
             updated.LogEnabled = logging.IsChecked == true; updated.GlobalProxy = proxy.Text?.Trim() ?? "";
             updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
             var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
@@ -241,6 +279,8 @@ public sealed partial class MainWindow
                 _ = RenderWorkspaceAsync();
             }
             RefreshShortcuts();
+            if (OperatingSystem.IsWindows() && _globalHotkey is not null && !_globalHotkey.Apply(updated.GlobalHotkey))
+                Notice(Localization.Strings.T("Settings.GlobalHotkeyFailed"), error: true);
             if (themeChanged) _ = ApplyThemeAsync();
             else { _backdropSignature = ""; ApplySurfaceAppearance(); }
             RenderNavigation(); _ = RefreshGitStatusAsync(force: true);

@@ -49,6 +49,7 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     public string CloseOnExit { get; set; } = "graceful";
     public string RestoreOnHostRestart { get; set; } = "auto";
+    public string GlobalHotkey { get; set; } = "";
     public bool ConfirmCloseRunningSessions { get; set; } = true;
     /// <summary>Sidebar shows terminal nodes under each workspace. Off by default to keep the tree short.</summary>
     public bool ShowSidebarTerminals { get; set; }

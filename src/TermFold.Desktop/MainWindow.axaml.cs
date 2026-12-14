@@ -57,6 +57,7 @@ public sealed partial class MainWindow : Window
     private TrayIcon? _tray;
     /// <summary>Windows uses a native Shell_NotifyIcon tray; see <see cref="WindowsTrayIcon"/>.</summary>
     private WindowsTrayIcon? _windowsTray;
+    private Interop.WindowsGlobalHotkey? _globalHotkey;
     private bool HasTray => _windowsTray is not null || _tray?.Icon is not null;
     private ProjectProfile? Project => _projects.FirstOrDefault(p => p.Id == _layout.SelectedProjectId);
     private SessionInfo? Session => _sessions.FirstOrDefault(s => s.Id == _layout.SelectedSessionId);
@@ -84,6 +85,11 @@ public sealed partial class MainWindow : Window
         Opened += async (_, _) =>
         {
             Log.Information("Boot: window shown at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
+            if (OperatingSystem.IsWindows())
+            {
+                _globalHotkey = new Interop.WindowsGlobalHotkey(this, ToggleSummonFromHotkey);
+                _globalHotkey.Apply(_settings.GlobalHotkey);
+            }
             await InitializeAsync();
         };
         Closing += OnClosing;
@@ -143,7 +149,10 @@ public sealed partial class MainWindow : Window
                 _sessions = (await _client.ListAsync()).ToList();
                 RestoreRunningWorkspaces();
                 RestoreWorkspaceSnapshot(_layout.SelectedProjectId!);
-                if (WorkspaceLayout.Current(_layout) is null) await CreateShellAsync();
+                if (Program.InitialDirectory is { } initialDir && Directory.Exists(initialDir))
+                    await OpenOrAddProjectDirectoryAsync(initialDir);
+                else if (WorkspaceLayout.Current(_layout) is null)
+                    await CreateShellAsync();
             }
             await RefreshAsync(skipGit: true);
             if (!Program.VerifyMode) { _ = RunEventSubscriptionAsync(_windowClosedCts.Token); }
@@ -712,13 +721,20 @@ public sealed partial class MainWindow : Window
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = Localization.Strings.T("Project.PickFolderTitle"), AllowMultiple = false });
         if (folders.Count == 0) { return; }
         var path = folders[0].TryGetLocalPath() ?? throw new InvalidOperationException(Localization.Strings.T("Project.PickLocalErr"));
-        var existing = _projects.FirstOrDefault(p => string.Equals(p.Directory,path,StringComparison.OrdinalIgnoreCase));
-        var project = existing ?? new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), Directory = path };
-        if(existing is null) { _store.SaveProject(project); _projects.Add(project); }
+        await OpenOrAddProjectDirectoryAsync(path);
+    });
+
+    private async Task OpenOrAddProjectDirectoryAsync(string path)
+    {
+        var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var existing = _projects.FirstOrDefault(p => string.Equals(p.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), full, StringComparison.OrdinalIgnoreCase));
+        var project = existing ?? new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(full), Directory = full };
+        if (existing is null) { _store.SaveProject(project); _projects.Add(project); }
         SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); SaveLayout();
+        if (WorkspaceLayout.Current(_layout) is null) await CreateShellAsync();
         RenderNavigation(); await RenderWorkspaceAsync();
         await RefreshGitStatusAsync();
-    });
+    }
 
     private async Task NewSessionAsync() => await CreateShellAsync();
     private async Task NewWorkspaceAsync() => await CreateShellAsync(newWorkspace: true);
@@ -1216,6 +1232,7 @@ public sealed partial class MainWindow : Window
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
         _client.Dispose();
         SingleInstance.ShowRequested = null;
+        _globalHotkey?.Dispose();
         if (OperatingSystem.IsWindows()) _windowsTray?.Dispose();
         _tray?.Dispose();
     }
@@ -1464,6 +1481,21 @@ public sealed partial class MainWindow : Window
         return Color.TryParse(text, out var color) ? color : Colors.Gray;
     }
 
+    private void ToggleSummonFromHotkey()
+    {
+        if (IsVisible && WindowState != WindowState.Minimized && IsActive)
+        {
+            Hide();
+            SetPolling(false);
+            return;
+        }
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        SetPolling(true);
+        FocusActiveTerminal();
+    }
+
     /// <summary>Advances the marker colour of one terminal and persists it with the layout.</summary>
     internal Color CyclePaneMarker(string sessionId)
     {
@@ -1472,6 +1504,14 @@ public sealed partial class MainWindow : Window
         var next = index < 0 ? PaneMarkers[1] : PaneMarkers[(index + 1) % PaneMarkers.Length];
         if (next.Length == 0) _layout.SessionColors.Remove(sessionId);
         else _layout.SessionColors[sessionId] = next;
+        SaveLayout();
+        return PaneMarkerColor(sessionId);
+    }
+
+    internal Color SetPaneMarker(string sessionId, string hex)
+    {
+        if (string.IsNullOrEmpty(hex)) _layout.SessionColors.Remove(sessionId);
+        else _layout.SessionColors[sessionId] = hex;
         SaveLayout();
         return PaneMarkerColor(sessionId);
     }
