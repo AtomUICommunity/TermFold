@@ -43,6 +43,12 @@ public sealed class AppSettings
     public string TerminalBackground { get; set; } = "theme";
     /// <summary>ANSI 16-color terminal palette id ("auto" follows Light/Dark theme).</summary>
     public string TerminalColorScheme { get; set; } = "auto";
+    /// <summary>Optional local image path rendered behind the terminal canvas.</summary>
+    public string TerminalBackgroundImage { get; set; } = "";
+    /// <summary>Opacity (0-100) of the terminal background image so text stays readable.</summary>
+    public double TerminalBackgroundImageOpacity { get; set; } = 20;
+    /// <summary>When false, hides the pane header quick-action icon buttons (geek/keyboard-only mode).</summary>
+    public bool ShowPaneHeaderActions { get; set; } = true;
     /// <summary>
     /// Background opacity (0-100) shared by every surface: title bar, sidebar, status bar, splitters and the
     /// terminals. The property name predates the whole-window effect and is kept for existing settings files.

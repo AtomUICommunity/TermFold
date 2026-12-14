@@ -54,8 +54,9 @@
         <Border Width="1" Background="{DynamicResource SurfaceLine}" HorizontalAlignment="Center"/>
       </Grid>
       <Grid Grid.Column="2" RowDefinitions="*,Auto">
-        <Grid>
-          <Grid Name="TerminalArea" Background="{DynamicResource SurfaceTerminal}"/>
+        <Grid Background="{DynamicResource SurfaceTerminal}">
+          <Image Name="TerminalBgImage" Stretch="UniformToFill" IsHitTestVisible="False" IsVisible="False"/>
+          <Grid Name="TerminalArea" Background="Transparent"/>
           <StackPanel Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Spacing="20" Margin="36">
             <Image Source="avares://TermFold/Assets/app.png" Width="88" Height="88" HorizontalAlignment="Left"/>
             <atom:TextBlock Text="{l10n:Tr Welcome.Title}" FontSize="{atom:SharedTokenResource FontSizeHeading2}" FontWeight="SemiBold"/>

@@ -84,6 +84,8 @@ public sealed partial class MainWindow
             new[] { Localization.Strings.T("Settings.Backdrop.Acrylic"), Localization.Strings.T("Settings.Backdrop.Mica"), Localization.Strings.T("Settings.Backdrop.Blur"), Localization.Strings.T("Settings.Backdrop.Transparent"), Localization.Strings.T("Settings.Backdrop.Off") },
             Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
         appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
+        var bgImage = appearanceTab.Path(Localization.Strings.T("Settings.BackgroundImage"), _settings.TerminalBackgroundImage, Localization.Strings.T("Settings.BackgroundImageHint"), d, folder: false);
+        var bgImageOpacity = appearanceTab.Number(Localization.Strings.T("Settings.BackgroundImageOpacity"), _settings.TerminalBackgroundImageOpacity, 0, 100, 5);
         ChoiceField? globalHotkey = null;
         if (Interop.WindowsGlobalHotkey.Presets.Length > 0 && OperatingSystem.IsWindows())
         {
@@ -104,6 +106,7 @@ public sealed partial class MainWindow
         var cjkFont = terminalTab.Select(Localization.Strings.T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
         var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
+        var showPaneHeaderActions = terminalTab.Check(Localization.Strings.T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
         var terminalColorScheme = terminalTab.Select(
             Localization.Strings.T("Settings.TerminalColorScheme"),
             TerminalPalettes.Ids.Select(TerminalPalettes.DisplayLabel),
@@ -244,8 +247,11 @@ public sealed partial class MainWindow
             updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
+            updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
             updated.TerminalColorScheme = TerminalPalettes.Ids[Math.Clamp(terminalColorScheme.SelectedIndex, 0, TerminalPalettes.Ids.Length - 1)];
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
+            updated.TerminalBackgroundImage = (bgImage.Text ?? "").Trim();
+            updated.TerminalBackgroundImageOpacity = bgImageOpacity.Value is { } rawImgOp ? (double)rawImgOp : 20;
             updated.CloseToTray = tray.IsChecked == true; updated.ReplayEnabled = replay.IsChecked == true;
             updated.CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)];
             updated.RestoreOnHostRestart = restoreModes[Math.Clamp(restore.SelectedIndex, 0, 2)];
@@ -262,6 +268,7 @@ public sealed partial class MainWindow
             var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase);
             var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
+            var headerActionsChanged = _settings.ShowPaneHeaderActions != updated.ShowPaneHeaderActions;
             var fontChanged = !string.Equals(_settings.FontFamily, updated.FontFamily, StringComparison.Ordinal)
                 || !string.Equals(_settings.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
@@ -286,6 +293,10 @@ public sealed partial class MainWindow
                 _workspaceKey = "";
                 _ = RenderWorkspaceAsync();
             }
+            else if (headerActionsChanged)
+            {
+                _ = RenderWorkspaceAsync();
+            }
             RefreshShortcuts();
             if (OperatingSystem.IsWindows() && _globalHotkey is not null && !_globalHotkey.Apply(updated.GlobalHotkey))
                 Notice(Localization.Strings.T("Settings.GlobalHotkeyFailed"), error: true);
@@ -301,9 +312,10 @@ public sealed partial class MainWindow
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
-            size.Value = 14m; cursorBlink.IsChecked = true;
+            size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true;
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
+            bgImage.Text = ""; bgImageOpacity.Value = 20m;
             backdrop.SelectedIndex = Math.Max(0, Array.IndexOf(backdropModes, "transparent"));
             if (globalHotkey is not null) globalHotkey.SelectedIndex = 0;
             tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 1;

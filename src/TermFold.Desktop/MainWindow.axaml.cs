@@ -58,6 +58,8 @@ public sealed partial class MainWindow : Window
     /// <summary>Windows uses a native Shell_NotifyIcon tray; see <see cref="WindowsTrayIcon"/>.</summary>
     private WindowsTrayIcon? _windowsTray;
     private Interop.WindowsGlobalHotkey? _globalHotkey;
+    private Avalonia.Media.Imaging.Bitmap? _bgImageBitmap;
+    private string _loadedBgImagePath = "";
     private bool HasTray => _windowsTray is not null || _tray?.Icon is not null;
     private ProjectProfile? Project => _projects.FirstOrDefault(p => p.Id == _layout.SelectedProjectId);
     private SessionInfo? Session => _sessions.FirstOrDefault(s => s.Id == _layout.SelectedSessionId);
@@ -516,7 +518,7 @@ public sealed partial class MainWindow : Window
     {
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
         var term = new TerminalControl { FontFamily = new FontFamily(EffectiveTerminalFontFamily()), FontSize = _settings.FontSize,
-            Background = TerminalBackgroundBrush(), Foreground = TextBrush,
+            Background = (Translucent || _bgImageBitmap is not null) ? Brushes.Transparent : TerminalBackgroundBrush(), Foreground = TextBrush,
             Options = BuildTerminalOptions(),
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
@@ -1255,6 +1257,28 @@ public sealed partial class MainWindow : Window
     /// see-through rectangle in an opaque window. Text, accent and every control keep their token colours; only
     /// these backgrounds carry the alpha. The live opacity shortcuts call this directly and never rebuild the theme.
     /// </summary>
+    private void ApplyBackgroundImage()
+    {
+        var path = (_settings.TerminalBackgroundImage ?? "").Trim();
+        if (!string.Equals(_loadedBgImagePath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            _bgImageBitmap?.Dispose();
+            _bgImageBitmap = null;
+            _loadedBgImagePath = path;
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                try { _bgImageBitmap = new Avalonia.Media.Imaging.Bitmap(path); }
+                catch (Exception ex) { Log.Warning(ex, "Failed to load terminal background image {Path}", path); }
+            }
+        }
+        if (this.FindControl<Image>("TerminalBgImage") is { } img)
+        {
+            img.Source = _bgImageBitmap;
+            img.Opacity = Math.Clamp(double.IsFinite(_settings.TerminalBackgroundImageOpacity) ? _settings.TerminalBackgroundImageOpacity : 20, 0, 100) / 100.0;
+            img.IsVisible = _bgImageBitmap is not null;
+        }
+    }
+
     private void ApplySurfaceAppearance()
     {
         var alpha = SurfaceAlpha;
@@ -1288,12 +1312,14 @@ public sealed partial class MainWindow : Window
 
         var text = TextBrush;
         var terminalTheme = BuildTerminalTheme();
+        ApplyBackgroundImage();
+        var clearTerminalBg = translucent || _bgImageBitmap is not null;
         foreach (var terminal in _terminals.Values)
         {
             // Only what depends on the opacity: re-assigning the font made every wheel notch relayout the
-            // whole terminal buffer. While translucent the pane frame under the terminal already carries the
-            // tint, so the terminal itself stays clear instead of stacking a second layer.
-            terminal.Background = translucent ? Brushes.Transparent : TerminalBackgroundBrush();
+            // whole terminal buffer. While translucent or showing a background image, the layer under the
+            // terminal carries the tint/wallpaper so the terminal itself stays transparent.
+            terminal.Background = clearTerminalBg ? Brushes.Transparent : TerminalBackgroundBrush();
             terminal.Foreground = text;
             try
             {
@@ -1433,6 +1459,8 @@ public sealed partial class MainWindow : Window
         SingleInstance.ShowRequested = null;
         SingleInstance.OpenDirectoryRequested = null;
         _globalHotkey?.Dispose();
+        _bgImageBitmap?.Dispose();
+        _bgImageBitmap = null;
         if (OperatingSystem.IsWindows()) _windowsTray?.Dispose();
         _tray?.Dispose();
     }

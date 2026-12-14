@@ -46,6 +46,8 @@ internal sealed class TerminalPaneView : Border
         bool isActive,
         bool isZoomed,
         bool canZoom,
+        bool showHeaderActions,
+        Func<string, string> shortcutHint,
         Control content,
         TerminalPaneActions actions)
     {
@@ -58,6 +60,13 @@ internal sealed class TerminalPaneView : Border
         Child = pane;
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
+        var headerChrome = new Border
+        {
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = header
+        };
+        headerChrome[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceContainer");
+        headerChrome[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceLine");
         var marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
         var markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker, Cursor = new Cursor(StandardCursorType.Hand) };
         ToolTip.SetTip(markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
@@ -93,6 +102,8 @@ internal sealed class TerminalPaneView : Border
         Grid.SetColumn(TitleEditor, 1);
         header.Children.Add(TitleEditor);
 
+        static string WithShortcut(string label, string gesture) => string.IsNullOrWhiteSpace(gesture) ? label : $"{label} · {gesture}";
+
         var findButton = new Button
         {
             ButtonType = ButtonType.Text,
@@ -100,7 +111,7 @@ internal sealed class TerminalPaneView : Border
             Icon = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined),
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(findButton, Localization.Strings.T("TerminalFind.Placeholder"));
+        ToolTip.SetTip(findButton, WithShortcut(Localization.Strings.T("TerminalFind.Placeholder"), shortcutHint("terminal.search")));
         findButton.Click += (_, _) => { actions.Activate(); actions.Find(); };
 
         var splitRightButton = new Button
@@ -110,7 +121,7 @@ internal sealed class TerminalPaneView : Border
             Icon = ThemeTokens.Icon(AntDesignIconKind.BorderHorizontalOutlined),
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(splitRightButton, Localization.Strings.T("Pane.Menu.SplitRight"));
+        ToolTip.SetTip(splitRightButton, WithShortcut(Localization.Strings.T("Pane.Menu.SplitRight"), shortcutHint("pane.split-vertical")));
         splitRightButton.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("vertical"); };
 
         var splitDownButton = new Button
@@ -120,7 +131,7 @@ internal sealed class TerminalPaneView : Border
             Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined),
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(splitDownButton, Localization.Strings.T("Pane.Menu.SplitDown"));
+        ToolTip.SetTip(splitDownButton, WithShortcut(Localization.Strings.T("Pane.Menu.SplitDown"), shortcutHint("pane.split-horizontal")));
         splitDownButton.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("horizontal"); };
 
         var zoomButton = new Button
@@ -131,7 +142,7 @@ internal sealed class TerminalPaneView : Border
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = canZoom || isZoomed
         };
-        ToolTip.SetTip(zoomButton, Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"));
+        ToolTip.SetTip(zoomButton, WithShortcut(Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"), shortcutHint("pane.zoom")));
         zoomButton.Click += (_, _) => { actions.Activate(); actions.ToggleZoom(); };
 
         var menuButton = new Button
@@ -150,19 +161,32 @@ internal sealed class TerminalPaneView : Border
             Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined),
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(closeButton, Localization.Strings.T("Pane.Menu.Close"));
+        ToolTip.SetTip(closeButton, WithShortcut(Localization.Strings.T("Pane.Menu.Close"), shortcutHint("session.close")));
         closeButton.Click += async (_, _) => await actions.CloseAsync();
+
+        var quickButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = showHeaderActions,
+            Opacity = 0.25,
+            Children = { findButton, splitRightButton, splitDownButton, zoomButton, closeButton }
+        };
 
         var headerActions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 1,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { findButton, splitRightButton, splitDownButton, zoomButton, menuButton, closeButton }
+            Children = { quickButtons, menuButton }
         };
+        headerChrome.PointerEntered += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 1.0; };
+        headerChrome.PointerExited += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 0.25; };
+
         Grid.SetColumn(headerActions, 2);
         header.Children.Add(headerActions);
-        pane.Children.Add(header);
+        pane.Children.Add(headerChrome);
 
         Grid.SetRow(content, 1);
         pane.Children.Add(content);
