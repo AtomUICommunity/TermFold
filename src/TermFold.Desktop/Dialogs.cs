@@ -1,5 +1,7 @@
+using AtomUI;
 using AtomUI.Controls;
 using AtomUI.Desktop.Controls;
+using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -7,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 
 namespace TermFold.Desktop;
 
@@ -50,6 +53,33 @@ internal sealed class FormSection
         TextBox input = multiline
             ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
             : new LineEdit { Text = value ?? "", PlaceholderText = hint };
+        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        return input;
+    }
+
+    public LineEdit Path(string label, string? value, string? hint, Window owner, bool folder)
+    {
+        var input = new LineEdit { Text = value ?? "", PlaceholderText = hint };
+        var browse = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.FolderOpenOutlined)
+        };
+        browse.Click += async (_, _) =>
+        {
+            if (folder)
+            {
+                var picked = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = label, AllowMultiple = false });
+                if (picked.Count > 0) input.Text = picked[0].Path.LocalPath;
+            }
+            else
+            {
+                var picked = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = label, AllowMultiple = false });
+                if (picked.Count > 0) input.Text = picked[0].Path.LocalPath;
+            }
+        };
+        input.InnerRightContent = browse;
         Fields.Items.Add(new FormItem { LabelText = label, Content = input });
         return input;
     }
@@ -158,6 +188,8 @@ internal sealed class FormDialog : Window
 
     /// <summary>A labelled text field; <paramref name="multiline" /> gives a growing <see cref="TextArea" />.</summary>
     public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false) => _rootSection.Text(label, value, hint, multiline);
+
+    public LineEdit Path(string label, string? value, string? hint, Window owner, bool folder) => _rootSection.Path(label, value, hint, owner, folder);
 
     public ChoiceField Select(string label, IEnumerable<string> items, int index = 0) => _rootSection.Select(label, items, index);
 

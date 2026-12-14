@@ -830,9 +830,9 @@ public sealed partial class MainWindow : Window
         var dialog = new FormDialog(Localization.Strings.T("ToolSession.Title"));
         var tool = dialog.Select(Localization.Strings.T("ToolSession.Tool"), _tools.Select(t => t.Name));
         var name = dialog.Text(Localization.Strings.T("ToolSession.Name"), Localization.Strings.T("ToolSession.DefaultName"));
-        var executable = dialog.Text(Localization.Strings.T("ToolSession.Exe"), _tools.FirstOrDefault()?.Executable);
+        var executable = dialog.Path(Localization.Strings.T("ToolSession.Exe"), _tools.FirstOrDefault()?.Executable, null, dialog, folder: false);
         var arguments = dialog.Text(Localization.Strings.T("ToolSession.Args"), "[]", Localization.Strings.T("ToolSession.ArgsHint"));
-        var cwd = dialog.Text(Localization.Strings.T("ToolSession.Cwd"), project.Directory);
+        var cwd = dialog.Path(Localization.Strings.T("ToolSession.Cwd"), project.Directory, null, dialog, folder: true);
         var env = dialog.Text(Localization.Strings.T("ToolSession.Env"), "", Localization.Strings.T("Settings.EnvHint"), true);
 
         void SetTool() { if(tool.SelectedIndex < 0) { return; } var preset = _tools[tool.SelectedIndex]; name.Text = preset.Name; executable.Text = preset.Executable; arguments.Text = System.Text.Json.JsonSerializer.Serialize(preset.Arguments, DesktopJsonContext.Instance.ListString); }
@@ -1005,7 +1005,11 @@ public sealed partial class MainWindow : Window
     {
         if(_terminalHosts.Remove(id, out var host) && _terminals.TryGetValue(id, out var attached)) host.Children.Remove(attached);
         _attachedTerminals.Remove(id);
-        if(_terminals.Remove(id,out var terminal)) terminal.DetachConnection();
+        if(_terminals.Remove(id,out var terminal))
+        {
+            this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.CloseIfTarget(terminal);
+            terminal.DetachConnection();
+        }
         _reportedConnectionErrors.Remove(id);
         if(_connections.Remove(id,out var connection)) connection.Dispose();
     }

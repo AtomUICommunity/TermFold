@@ -92,6 +92,7 @@ public sealed partial class MainWindow
 
     private async Task SelectWorkspaceAsync(WorkspacePaneState workspace)
     {
+        this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
         SaveWorkspaceSnapshot();
         WorkspaceLayout.Select(_layout, workspace, workspace.ProjectId);
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();

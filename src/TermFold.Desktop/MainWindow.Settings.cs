@@ -97,6 +97,28 @@ public sealed partial class MainWindow
         var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
+        if (terminalBackground is AtomUI.Desktop.Controls.LineEdit bgEdit)
+        {
+            var swatches = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            foreach (var hex in new[] { "#1E1E1E", "#0C0C0C", "#181825", "#282C34", "#FAFAFA" })
+            {
+                var swatch = new AButton
+                {
+                    Width = 18, Height = 18, Padding = new Thickness(0),
+                    Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse(hex)),
+                    BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(90, 128, 128, 128)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4)
+                };
+                ToolTip.SetTip(swatch, hex);
+                swatch.Click += (_, _) => bgEdit.Text = hex;
+                swatches.Children.Add(swatch);
+            }
+            var resetThemeBg = new AButton { Content = "theme", ButtonType = AtomUI.Desktop.Controls.ButtonType.Text, SizeType = AtomUI.CustomizableSizeType.Small };
+            resetThemeBg.Click += (_, _) => bgEdit.Text = "theme";
+            swatches.Children.Add(resetThemeBg);
+            bgEdit.InnerRightContent = swatches;
+        }
         var shortcutsButton = new Button { Content = Localization.Strings.T("Settings.ShortcutsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         shortcutsButton.Click += (_, _) => { d.Close(true); ShortcutsClick(this, new RoutedEventArgs()); };
         terminalTab.Add(shortcutsButton);
@@ -275,7 +297,7 @@ public sealed partial class MainWindow
     {
         if(Project is not {} project) { return; }
         var d = new FormDialog(Localization.Strings.T("Project.Title"));
-        var name = d.Text(Localization.Strings.T("Project.Name"),project.Name); var directory = d.Text(Localization.Strings.T("Project.Dir"),project.Directory);
+        var name = d.Text(Localization.Strings.T("Project.Name"),project.Name); var directory = d.Path(Localization.Strings.T("Project.Dir"), project.Directory, null, d, folder: true);
         var favorite = d.Check(Localization.Strings.T("Project.Favorite"),project.IsFavorite);
         var env = d.Text(Localization.Strings.T("Project.Env"),FormDialog.FormatEnvironment(project.Environment),Localization.Strings.T("Settings.EnvHint"),true);
         var remove = new Button { Content = Localization.Strings.T("Project.Remove"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
@@ -307,7 +329,7 @@ public sealed partial class MainWindow
     {
         var d = new FormDialog(Localization.Strings.T("Tools.Title"),620);
         var picker = d.Select(Localization.Strings.T("Tools.Select"),new[]{Localization.Strings.T("Tools.New")}.Concat(_tools.Select(t => t.Name)));
-        var name = d.Text(Localization.Strings.T("Tools.Name")); var exe = d.Text(Localization.Strings.T("Tools.Exe"), "", Localization.Strings.T("Tools.ExeHint"));
+        var name = d.Text(Localization.Strings.T("Tools.Name")); var exe = d.Path(Localization.Strings.T("Tools.Exe"), "", Localization.Strings.T("Tools.ExeHint"), d, folder: false);
         var args = d.Text(Localization.Strings.T("Tools.Args"),"[]","[\"--flag\"]");
         var resume = d.Text(Localization.Strings.T("Tools.ResumeArgs"), "[]", Localization.Strings.T("Tools.ResumeHint"));
         var env = d.Text(Localization.Strings.T("Tools.Env"),"",Localization.Strings.T("Settings.EnvHint"),true);

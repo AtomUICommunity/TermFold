@@ -136,7 +136,7 @@ internal sealed class TerminalFindBar : Border
         _queryBox.SelectAll();
     }
 
-    public void Close()
+    public void Close(bool restoreFocus = true)
     {
         _target?.ClearSearch();
         _target = null;
@@ -144,7 +144,13 @@ internal sealed class TerminalFindBar : Border
         _countLabel.Text = "0 / 0";
         var callback = _onClosed;
         _onClosed = null;
-        callback?.Invoke();
+        if (restoreFocus) callback?.Invoke();
+    }
+
+    public void CloseIfTarget(TerminalControl target)
+    {
+        if (ReferenceEquals(_target, target))
+            Close(restoreFocus: false);
     }
 
     private void RunSearch()
