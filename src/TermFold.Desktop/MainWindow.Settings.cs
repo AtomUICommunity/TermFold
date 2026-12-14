@@ -11,6 +11,41 @@ using AButton = AtomUI.Desktop.Controls.Button;
 namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
+    private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildTerminalFontChoices(string? currentFont)
+    {
+        var preferred = new[]
+        {
+            "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "JetBrainsMono Nerd Font",
+            "Fira Code", "Consolas", "SF Mono", "Menlo", "Ubuntu Mono", "Sarasa Mono SC", "Noto Sans Mono"
+        };
+        var installed = Avalonia.Media.FontManager.Current.SystemFonts
+            .Select(f => f.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var installedSet = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(currentFont) && seen.Add(currentFont))
+            ordered.Add(currentFont);
+        if (seen.Add("Cascadia Mono") && installedSet.Contains("Cascadia Mono")) ordered.Add("Cascadia Mono");
+        foreach (var p in preferred)
+        {
+            if (installedSet.Contains(p) && seen.Add(p)) ordered.Add(p);
+        }
+        foreach (var name in installed)
+        {
+            if (seen.Add(name)) ordered.Add(name);
+        }
+        if (seen.Add("Cascadia Mono")) ordered.Add("Cascadia Mono");
+        var index = string.IsNullOrWhiteSpace(currentFont)
+            ? 0
+            : Math.Max(0, ordered.FindIndex(x => string.Equals(x, currentFont, StringComparison.OrdinalIgnoreCase)));
+        return (ordered, index);
+    }
+
     private async void SettingsClick(object? s,RoutedEventArgs e) => await Guard(async () => await CreateSettingsDialog().ShowDialog<bool>(this));
     private FormDialog CreateSettingsDialog()
     {
@@ -37,7 +72,8 @@ public sealed partial class MainWindow
         var storedShell = _settings.DefaultShell switch { "cmd" => "cmd", "bash" => "bash", "sh" => "sh", _ => OperatingSystem.IsWindows() ? "PowerShell" : "bash" };
         var shellIndex = Array.IndexOf(shellChoices, storedShell);
         var shell = terminalTab.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices, shellIndex < 0 ? 0 : shellIndex);
-        var font = terminalTab.Text(Localization.Strings.T("Settings.FontFamily"), _settings.FontFamily);
+        var (fontChoices, fontIndex) = BuildTerminalFontChoices(_settings.FontFamily);
+        var font = terminalTab.Select(Localization.Strings.T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
         var size = terminalTab.Text(Localization.Strings.T("Settings.FontSize"), _settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
@@ -114,7 +150,7 @@ public sealed partial class MainWindow
             updated.Theme = theme.SelectedIndex == 1 ? "light" : "dark";
             updated.ColorTheme = ColorThemes.Ids[Math.Clamp(colorTheme.SelectedIndex, 0, ColorThemes.Ids.Count - 1)];
             updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant();
-            updated.FontFamily = font.Text ?? "Cascadia Mono"; updated.FontSize = value;
+            updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
             updated.CursorBlink = cursorBlink.IsChecked == true;
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
             updated.CloseToTray = tray.IsChecked == true; updated.ReplayEnabled = replay.IsChecked == true;
@@ -141,7 +177,7 @@ public sealed partial class MainWindow
             colorTheme.SelectedIndex = ColorThemes.IndexOf(ColorThemes.DefaultId);
             theme.SelectedIndex = 0;
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
-            font.Text = "Cascadia Mono"; size.Text = "14"; cursorBlink.IsChecked = true;
+            font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase))); size.Text = "14"; cursorBlink.IsChecked = true;
             terminalBackground.Text = "theme"; terminalOpacity.Text = "100";
             backdrop.SelectedIndex = Math.Max(0, Array.IndexOf(backdropModes, "transparent"));
             tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 0;

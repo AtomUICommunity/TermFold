@@ -54,9 +54,9 @@ internal sealed class FormSection
         return input;
     }
 
-    public ChoiceField Select(string label, IEnumerable<string> items, int index = 0)
+    public ChoiceField Select(string label, IEnumerable<string> items, int index = 0, bool searchable = false)
     {
-        var field = new ChoiceField(items, index);
+        var field = new ChoiceField(items, index, searchable);
         Fields.Items.Add(new FormItem { LabelText = label, Content = field.Control });
         return field;
     }
@@ -234,15 +234,21 @@ internal sealed class ChoiceField
 {
     private readonly SelectOption[] _options;
 
-    public ChoiceField(IEnumerable<string> labels, int index)
+    public ChoiceField(IEnumerable<string> labels, int index, bool searchable = false)
     {
         _options = labels.Select(label => new SelectOption { Header = label }).ToArray();
-        Control = new AtomUI.Desktop.Controls.Select { OptionsSource = _options, HorizontalAlignment = HorizontalAlignment.Stretch };
+        Control = new AtomUI.Desktop.Controls.Select
+        {
+            OptionsSource = _options,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsFilterEnabled = searchable
+        };
         SelectedIndex = index;
         Control.SelectionChanged += (_, _) => SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public AtomUI.Desktop.Controls.Select Control { get; }
+    public string? SelectedText => Control.SelectedOption is SelectOption option ? option.Header?.ToString() : null;
 
     public int SelectedIndex
     {
