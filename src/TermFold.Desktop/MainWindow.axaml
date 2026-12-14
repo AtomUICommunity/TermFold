@@ -58,6 +58,7 @@
             <atom:TextBlock Text="{l10n:Tr Welcome.ShortcutsHint}"
                        Classes="secondary" FontSize="{atom:SharedTokenResource FontSizeSM}" TextWrapping="Wrap"/>
           </StackPanel>
+          <controls:TerminalFindBar x:Name="TerminalFindBarControl"/>
         </Grid>
         <atom:Alert Grid.Row="1" Name="NoticeAlert" IsVisible="False" IsClosable="True" IsShowIcon="True" Type="Info"
                     CloseRequest="NoticeCloseRequest" AutomationProperties.LiveSetting="Polite">

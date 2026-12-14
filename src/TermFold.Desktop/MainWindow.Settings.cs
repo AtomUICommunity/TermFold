@@ -11,13 +11,17 @@ using AButton = AtomUI.Desktop.Controls.Button;
 namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
-    private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildTerminalFontChoices(string? currentFont)
+    private string EffectiveTerminalFontFamily() =>
+        string.IsNullOrWhiteSpace(_settings.CjkFontFamily)
+            ? _settings.FontFamily
+            : $"{_settings.FontFamily}, {_settings.CjkFontFamily}";
+
+    private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildFontChoices(
+        string? currentFont,
+        IReadOnlyList<string> preferred,
+        string? defaultLabel = null,
+        string? fallbackItem = null)
     {
-        var preferred = new[]
-        {
-            "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "JetBrainsMono Nerd Font",
-            "Fira Code", "Consolas", "SF Mono", "Menlo", "Ubuntu Mono", "Sarasa Mono SC", "Noto Sans Mono"
-        };
         var installed = Avalonia.Media.FontManager.Current.SystemFonts
             .Select(f => f.Name)
             .Where(n => !string.IsNullOrWhiteSpace(n))
@@ -28,9 +32,9 @@ public sealed partial class MainWindow
         var ordered = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        if (defaultLabel is not null) ordered.Add(defaultLabel);
         if (!string.IsNullOrWhiteSpace(currentFont) && seen.Add(currentFont))
             ordered.Add(currentFont);
-        if (seen.Add("Cascadia Mono") && installedSet.Contains("Cascadia Mono")) ordered.Add("Cascadia Mono");
         foreach (var p in preferred)
         {
             if (installedSet.Contains(p) && seen.Add(p)) ordered.Add(p);
@@ -39,12 +43,26 @@ public sealed partial class MainWindow
         {
             if (seen.Add(name)) ordered.Add(name);
         }
-        if (seen.Add("Cascadia Mono")) ordered.Add("Cascadia Mono");
+        if (fallbackItem is not null && seen.Add(fallbackItem)) ordered.Add(fallbackItem);
         var index = string.IsNullOrWhiteSpace(currentFont)
             ? 0
             : Math.Max(0, ordered.FindIndex(x => string.Equals(x, currentFont, StringComparison.OrdinalIgnoreCase)));
         return (ordered, index);
     }
+
+    private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildTerminalFontChoices(string? currentFont) =>
+        BuildFontChoices(currentFont,
+        [
+            "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "JetBrainsMono Nerd Font",
+            "Fira Code", "Consolas", "SF Mono", "Menlo", "Ubuntu Mono", "Sarasa Mono SC", "Noto Sans Mono"
+        ], fallbackItem: "Cascadia Mono");
+
+    private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildCjkFontChoices(string? currentCjkFont) =>
+        BuildFontChoices(currentCjkFont,
+        [
+            "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC",
+            "Sarasa Mono SC", "Source Han Sans SC", "SimSun"
+        ], defaultLabel: Localization.Strings.T("Settings.CjkFontDefault"));
 
     private async void SettingsClick(object? s,RoutedEventArgs e) => await Guard(async () => await CreateSettingsDialog().ShowDialog<bool>(this));
     private FormDialog CreateSettingsDialog()
@@ -74,6 +92,8 @@ public sealed partial class MainWindow
         var shell = terminalTab.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices, shellIndex < 0 ? 0 : shellIndex);
         var (fontChoices, fontIndex) = BuildTerminalFontChoices(_settings.FontFamily);
         var font = terminalTab.Select(Localization.Strings.T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
+        var (cjkChoices, cjkIndex) = BuildCjkFontChoices(_settings.CjkFontFamily);
+        var cjkFont = terminalTab.Select(Localization.Strings.T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
         var size = terminalTab.Text(Localization.Strings.T("Settings.FontSize"), _settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
@@ -151,6 +171,7 @@ public sealed partial class MainWindow
             updated.ColorTheme = ColorThemes.Ids[Math.Clamp(colorTheme.SelectedIndex, 0, ColorThemes.Ids.Count - 1)];
             updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant();
             updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
+            updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
             updated.CloseToTray = tray.IsChecked == true; updated.ReplayEnabled = replay.IsChecked == true;
@@ -165,12 +186,13 @@ public sealed partial class MainWindow
                 || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase);
             var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
             var fontChanged = !string.Equals(_settings.FontFamily, updated.FontFamily, StringComparison.Ordinal)
+                || !string.Equals(_settings.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
                 || _settings.CursorBlink != updated.CursorBlink;
             _store.SaveSettings(updated); _settings = updated;
             if (fontChanged)
             {
-                var family = new Avalonia.Media.FontFamily(updated.FontFamily);
+                var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
                 foreach (var (sessionId, term) in _terminals)
                 {
                     term.FontFamily = family;

@@ -33,6 +33,8 @@ public sealed class AppSettings
     public string DefaultShell { get; set; } = OperatingSystem.IsWindows() ? "powershell" : "bash";
     public double FontSize { get; set; } = 14;
     public string FontFamily { get; set; } = "Cascadia Mono";
+    /// <summary>Optional CJK fallback font family appended to the terminal font fallback chain.</summary>
+    public string CjkFontFamily { get; set; } = "";
     /// <summary>
     /// Terminal cursor blink. Off drops the terminal to a single repaint per output, which measured about
     /// 1% of one core lower idle CPU on a 1440x900 window.

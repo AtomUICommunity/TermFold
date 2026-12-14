@@ -497,7 +497,7 @@ public sealed partial class MainWindow : Window
     private async Task<TerminalControl> GetTerminalAsync(SessionInfo session)
     {
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
-        var term = new TerminalControl { FontFamily = new FontFamily(_settings.FontFamily), FontSize = _settings.FontSize,
+        var term = new TerminalControl { FontFamily = new FontFamily(EffectiveTerminalFontFamily()), FontSize = _settings.FontSize,
             Background = TerminalBackgroundBrush(), Foreground = TextBrush,
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
@@ -957,8 +957,13 @@ public sealed partial class MainWindow : Window
             if (!_connections.TryGetValue(active.Id, out conn)) return;
         }
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-        await conn.WriterStream.WriteAsync(bytes);
-        await conn.WriterStream.FlushAsync();
+        const int chunkSize = 4096;
+        for (var offset = 0; offset < bytes.Length; offset += chunkSize)
+        {
+            var count = Math.Min(chunkSize, bytes.Length - offset);
+            await conn.WriterStream.WriteAsync(bytes.AsMemory(offset, count));
+            await conn.WriterStream.FlushAsync();
+        }
     }
 
     internal string ExpandCommandTemplate(string raw, SessionInfo? session, ProjectProfile? project)
@@ -1551,7 +1556,7 @@ public sealed partial class MainWindow : Window
             case "workspace.rename": BeginWorkspaceTitleEdit(); break;
             case "session.close": if (Session is {} closing) await CloseSessionAsync(closing.Id); break;
             case "palette.open": CommandClick(this, new RoutedEventArgs()); break;
-            case "terminal.search": SearchClick(this, new RoutedEventArgs()); break;
+            case "terminal.search": OpenTerminalFind(); break;
             case "folder.open": await OpenWorkspaceFolderAsync(); break;
             case "project.add": AddProjectClick(this, new RoutedEventArgs()); break;
             case "project.filter": ShowProjectFilter(true); break;
@@ -1567,6 +1572,16 @@ public sealed partial class MainWindow : Window
             case "window.opacity-reset": await ChangeSurfaceOpacity(0, reset: true); break;
         }
     }
+    private void OpenTerminalFind()
+    {
+        if (Session is not { } session || !_terminals.TryGetValue(session.Id, out var term))
+        {
+            Notice(Localization.Strings.T("Notice.NoActiveSession"));
+            return;
+        }
+        C<Controls.TerminalFindBar>("TerminalFindBarControl").Open(term, FocusActiveTerminal);
+    }
+
     private async Task CycleSessionAsync(bool forward)
     {
         var workspaces = _layout.WorkspaceTabs.Where(w => w.ProjectId == _layout.SelectedProjectId).ToArray();
