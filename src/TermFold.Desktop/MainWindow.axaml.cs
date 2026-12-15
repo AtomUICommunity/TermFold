@@ -686,7 +686,7 @@ public sealed partial class MainWindow : Window
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
         var term = new TerminalControl { FontFamily = new FontFamily(EffectiveTerminalFontFamily()), FontSize = _settings.FontSize,
             Background = (Translucent || _bgImageBitmap is not null) ? Brushes.Transparent : TerminalBackgroundBrush(), Foreground = TextBrush,
-            Options = BuildTerminalOptions(),
+            Options = BuildTerminalOptions(session.Columns, session.Rows),
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
             Padding = new Thickness(12, 6, 8, 8), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
@@ -1130,11 +1130,17 @@ public sealed partial class MainWindow : Window
         return theme;
     }
 
-    private XTerm.Options.TerminalOptions BuildTerminalOptions() => new()
+    private XTerm.Options.TerminalOptions BuildTerminalOptions(int? cols = null, int? rows = null)
     {
-        Theme = BuildTerminalTheme(),
-        MinimumContrastRatio = 4.5
-    };
+        var options = new XTerm.Options.TerminalOptions
+        {
+            Theme = BuildTerminalTheme(),
+            MinimumContrastRatio = 4.5
+        };
+        if (cols is > 1) options.Cols = cols.Value;
+        if (rows is > 0) options.Rows = rows.Value;
+        return options;
+    }
 
     private IBrush TerminalBackgroundBrush()
     {
@@ -1828,7 +1834,7 @@ public sealed partial class MainWindow : Window
             ShowFromTray();
             _ = Guard(() => OpenOrAddProjectDirectoryAsync(dir));
         };
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", OperatingSystem.IsWindows() ? "app.ico" : "app.png");
         var hasIcon = File.Exists(iconPath);
         if (hasIcon) Icon = new WindowIcon(iconPath);
         if (OperatingSystem.IsWindows())

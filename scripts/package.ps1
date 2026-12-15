@@ -66,7 +66,7 @@ if ($Runtime.StartsWith('win-')) {
   # Stage on the Linux filesystem; Windows-mounted workspaces may expose fixed 0777 modes.
   $stage = Join-Path ([IO.Path]::GetTempPath()) ("termfold-linux-" + [guid]::NewGuid().ToString('N'))
   $app = Join-Path $stage 'opt/termfold'
-  New-Item -ItemType Directory -Force $app, "$stage/DEBIAN", "$stage/usr/share/applications", "$stage/usr/bin", "$stage/usr/share/icons/hicolor/1024x1024/apps" | Out-Null
+  New-Item -ItemType Directory -Force $app, "$stage/DEBIAN", "$stage/usr/share/applications", "$stage/usr/bin", "$stage/usr/share/icons/hicolor/512x512/apps", "$stage/usr/share/pixmaps" | Out-Null
   Copy-Item "$publish/*" $app -Recurse
   @"
 Package: termfold
@@ -86,13 +86,16 @@ Exec=/opt/termfold/TermFold
 Icon=termfold
 Terminal=false
 Categories=Development;Utility;
-StartupWMClass=TermFold
+StartupWMClass=termfold
 '@ | Set-Content "$stage/usr/share/applications/termfold.desktop" -Encoding utf8NoBOM
   @'
 #!/bin/sh
 exec /opt/termfold/TermFold "$@"
 '@ | Set-Content "$stage/usr/bin/termfold" -Encoding utf8NoBOM
-  if (Test-Path $icon) { Copy-Item $icon "$stage/usr/share/icons/hicolor/1024x1024/apps/termfold.png" }
+  if (Test-Path $icon) {
+    Copy-Item $icon "$stage/usr/share/icons/hicolor/512x512/apps/termfold.png"
+    Copy-Item $icon "$stage/usr/share/pixmaps/termfold.png"
+  }
   $directories = @($stage) + @(Get-ChildItem $stage -Directory -Recurse | ForEach-Object FullName)
   $files = @(Get-ChildItem $stage -File -Recurse | ForEach-Object FullName)
   & chmod 755 @directories
@@ -112,7 +115,8 @@ exec /opt/termfold/TermFold "$@"
   $rpmTop = Join-Path ([IO.Path]::GetTempPath()) ("termfold-rpm-" + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force "$rpmTop/SPECS", "$rpmTop/SOURCES", "$rpmTop/BUILD", "$rpmTop/BUILDROOT", "$rpmTop/RPMS", "$rpmTop/SRPMS" | Out-Null
   $rpmFiles = @('/opt/termfold', '/usr/bin/termfold', '/usr/share/applications/termfold.desktop')
-  if (Test-Path "$stage/usr/share/icons/hicolor/1024x1024/apps/termfold.png") { $rpmFiles += '/usr/share/icons/hicolor/1024x1024/apps/termfold.png' }
+  if (Test-Path "$stage/usr/share/icons/hicolor/512x512/apps/termfold.png") { $rpmFiles += '/usr/share/icons/hicolor/512x512/apps/termfold.png' }
+  if (Test-Path "$stage/usr/share/pixmaps/termfold.png") { $rpmFiles += '/usr/share/pixmaps/termfold.png' }
   $rpmFileList = $rpmFiles -join [Environment]::NewLine
   @"
 Name: termfold
@@ -190,7 +194,7 @@ depend = zlib
   New-Item -ItemType Directory -Force $macos, $resources | Out-Null
   Copy-Item "$publish/*" $macos -Recurse
   if (Test-Path $icon) {
-    $iconset = Join-Path ([IO.Path]::GetTempPath()) ("termfold-iconset-" + [guid]::NewGuid().ToString('N'))
+    $iconset = Join-Path ([IO.Path]::GetTempPath()) ("termfold-" + [guid]::NewGuid().ToString('N') + '.iconset')
     try {
       New-Item -ItemType Directory -Force $iconset | Out-Null
       foreach ($size in 16, 32, 128, 256, 512) {

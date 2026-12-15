@@ -234,6 +234,8 @@ internal static class Program
 
         if (!OperatingSystem.IsWindows())
         {
+            if (OperatingSystem.IsLinux())
+                return builder.With(new X11PlatformOptions { WmClass = "termfold" });
             return builder;
         }
 
