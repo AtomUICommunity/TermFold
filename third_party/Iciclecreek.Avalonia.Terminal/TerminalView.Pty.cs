@@ -866,12 +866,14 @@ namespace Iciclecreek.Terminal
             {
                 Interlocked.Exchange(ref _imeNotifyQueued, 0);
 
-                _inputMethodClient?.NotifyCursorRectangleChanged();
+                // Never disturb an active IME composition: streaming TUI output (such as a CLI spinner
+                // while the user types a follow-up prompt) moves the cursor on every frame. Telling the
+                // IME that cursor/surrounding text mutated externally causes fcitx5/IBus/Wayland
+                // text-input-v3 and Windows IMEs to abort and clear the user's preedit buffer mid-stroke.
+                if (_inputMethodClient is null || !string.IsNullOrEmpty(_inputMethodClient.PreeditText))
+                    return;
 
-                // And the TEXT around it, which the client advertises support for and was
-                // never told about. An IME asks once, caches, and waits to be told -- so it
-                // was composing against whatever the line held the first time it looked.
-                _inputMethodClient?.NotifySurroundingTextChanged();
+                _inputMethodClient.NotifyCursorRectangleChanged();
             });
         }
 
