@@ -876,6 +876,171 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    /// <summary>
+    /// Smart terminal paste: pastes plain text via the terminal control when available;
+    /// otherwise falls back to pasting copied file paths or saving a clipboard screenshot to a temp PNG
+    /// and pasting its path (so Claude Code, agy, and other CLIs can read images/files on Ctrl+V / Ctrl+Shift+V).
+    /// </summary>
+    private async Task PasteIntoSessionAsync(string sessionId)
+    {
+        if (!_terminals.TryGetValue(sessionId, out var target)) return;
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+        {
+            await target.PasteAsync();
+            return;
+        }
+
+        string? text = null;
+        try { text = await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(clipboard); }
+        catch { /* fall through to files/image probes */ }
+
+        if (!string.IsNullOrEmpty(text))
+        {
+            await target.PasteAsync();
+            return;
+        }
+
+        // 1. Copied files -> paste formatted local paths (same format as drag-and-drop).
+        try
+        {
+            var files = await Avalonia.Input.Platform.ClipboardExtensions.TryGetFilesAsync(clipboard);
+            if (files is { Length: > 0 })
+            {
+                var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+                if (paths.Count > 0)
+                {
+                    await WriteTextToSessionAsync(sessionId, FormatDroppedPaths(paths));
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) { Log.Debug(ex, "Clipboard file paste probe failed"); }
+
+        // 2. Copied image/screenshot -> save as temporary PNG and paste its path.
+        var savedImagePath = await TrySaveClipboardImageAsync(clipboard);
+        if (!string.IsNullOrWhiteSpace(savedImagePath))
+        {
+            await WriteTextToSessionAsync(sessionId, FormatDroppedPaths([savedImagePath]));
+            return;
+        }
+
+        // 3. Fallback to default terminal paste (e.g. custom MIME formats).
+        await target.PasteAsync();
+    }
+
+    private async Task WriteTextToSessionAsync(string sessionId, string text)
+    {
+        if (string.IsNullOrEmpty(text) || !_connections.TryGetValue(sessionId, out var conn)) return;
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        await conn.WriterStream.WriteAsync(bytes);
+        await conn.WriterStream.FlushAsync();
+    }
+
+    private static async Task<string?> TrySaveClipboardImageAsync(Avalonia.Input.Platform.IClipboard clipboard)
+    {
+        byte[]? pngBytes = null;
+        try
+        {
+            using var bitmap = await Avalonia.Input.Platform.ClipboardExtensions.TryGetBitmapAsync(clipboard);
+            if (bitmap is not null)
+            {
+                using var ms = new MemoryStream();
+                bitmap.Save(ms, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                pngBytes = ms.ToArray();
+            }
+        }
+        catch { /* try raw PNG format or Linux CLI fallback */ }
+
+        if (pngBytes is null or { Length: 0 })
+        {
+            try
+            {
+                foreach (var format in await Avalonia.Input.Platform.ClipboardExtensions.GetDataFormatsAsync(clipboard))
+                {
+                    if (string.Equals(format.Identifier, "image/png", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(format.Identifier, "PNG", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var bytesFormat = DataFormat.CreateBytesPlatformFormat(format.Identifier);
+                        var raw = await Avalonia.Input.Platform.ClipboardExtensions.TryGetValueAsync(clipboard, bytesFormat);
+                        if (raw is { Length: > 8 }) { pngBytes = raw; break; }
+                    }
+                }
+            }
+            catch { /* ignore */ }
+        }
+
+        if ((pngBytes is null or { Length: 0 }) && OperatingSystem.IsLinux())
+        {
+            pngBytes = await TryReadLinuxClipboardPngAsync();
+        }
+
+        if (pngBytes is null or { Length: 0 }) return null;
+
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "termfold-clipboard");
+            Directory.CreateDirectory(dir);
+            // Best-effort cleanup of temp screenshots older than 24 hours.
+            try
+            {
+                var cutoff = DateTime.UtcNow.AddHours(-24);
+                foreach (var old in Directory.EnumerateFiles(dir, "paste-*.png"))
+                {
+                    if (File.GetLastWriteTimeUtc(old) < cutoff) File.Delete(old);
+                }
+            }
+            catch { /* non-fatal */ }
+
+            var path = Path.Combine(dir, $"paste-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.png");
+            await File.WriteAllBytesAsync(path, pngBytes);
+            return path;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to save clipboard image to temp file");
+            return null;
+        }
+    }
+
+    private static async Task<byte[]?> TryReadLinuxClipboardPngAsync()
+    {
+        var candidates = new List<(string Tool, string[] Args)>();
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+            candidates.Add(("wl-paste", ["--no-newline", "--type", "image/png"]));
+        candidates.Add(("xclip", ["-selection", "clipboard", "-t", "image/png", "-o"]));
+
+        foreach (var (tool, args) in candidates)
+        {
+            try
+            {
+                var start = new ProcessStartInfo(tool)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                foreach (var a in args) start.ArgumentList.Add(a);
+                using var proc = Process.Start(start);
+                if (proc is null) continue;
+                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                using var ms = new MemoryStream();
+                await proc.StandardOutput.BaseStream.CopyToAsync(ms, cts.Token);
+                await proc.WaitForExitAsync(cts.Token);
+                if (proc.ExitCode == 0 && ms.Length > 8)
+                {
+                    var bytes = ms.ToArray();
+                    // Verify PNG signature (89 50 4E 47)
+                    if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+                        return bytes;
+                }
+            }
+            catch { /* tool unavailable or no PNG in clipboard */ }
+        }
+        return null;
+    }
+
     internal string ReadTerminalBufferText(string sessionId)
     {
         if (!_terminals.TryGetValue(sessionId, out var term) || term.Terminal is not { } xt) return "";
@@ -2086,7 +2251,7 @@ public sealed partial class MainWindow : Window
                 if (Session is { } copy && _terminals.TryGetValue(copy.Id, out var source)) await source.CopyAsync();
                 break;
             case "terminal.paste":
-                if (Session is { } paste && _terminals.TryGetValue(paste.Id, out var target)) await target.PasteAsync();
+                if (Session is { } paste) await PasteIntoSessionAsync(paste.Id);
                 break;
             case "window.quit": Quit(); break;
             case "terminal.new": await NewSessionAsync(); break;

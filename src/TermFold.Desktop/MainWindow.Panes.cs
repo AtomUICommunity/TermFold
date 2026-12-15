@@ -343,7 +343,7 @@ public sealed partial class MainWindow
                     RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
                     SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
                     CopyAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.CopyAsync(); }),
-                    PasteAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.PasteAsync(); }),
+                    PasteAsync: () => Guard(() => PasteIntoSessionAsync(id)),
                     DuplicateAsync: () => Guard(DuplicateSessionAsync),
                     Find: OpenTerminalFind,
                     ToggleZoom: TogglePaneZoom,

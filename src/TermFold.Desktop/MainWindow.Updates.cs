@@ -212,10 +212,16 @@ public sealed partial class MainWindow
     /// <summary>Prepares the updater copy, then hands control to it and exits.</summary>
     private async Task InstallAsync()
     {
-        // Outside Windows the payload is a system package; hand it to the OS and let the user finish.
+        // Outside Windows the payload is a system package.
         if (!OperatingSystem.IsWindows() && _updates.State.Kind != "zip")
         {
-            if (_updates.State.Path is not { } package) throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
+            if (_updates.State.Path is not { } package || !File.Exists(package))
+                throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
+            if (OperatingSystem.IsLinux())
+            {
+                await InstallLinuxPackageAsync(package);
+                return;
+            }
             Process.Start(new ProcessStartInfo(package) { UseShellExecute = true });
             _quitting = true;
             await ShutdownHostForUpdateAsync();
@@ -234,6 +240,109 @@ public sealed partial class MainWindow
         Close();
         if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
             lifetime.Shutdown();
+    }
+
+    private async Task InstallLinuxPackageAsync(string package)
+    {
+        var (tool, args, manualCmd) = ResolveLinuxPackageInstallCommand(package);
+        var progressDialog = new FormDialog(Localization.Strings.T("Updates.LinuxInstallingTitle"), 480);
+        progressDialog.Note(Localization.Strings.F("Updates.LinuxInstallingNote", Path.GetFileName(package)));
+        var bar = new Avalonia.Controls.ProgressBar { IsIndeterminate = true, Minimum = 0, Maximum = 100, Height = 6 };
+        progressDialog.Add(bar);
+        progressDialog.Show(this);
+
+        string? errorDetail = null;
+        try
+        {
+            await ShutdownHostForUpdateAsync();
+            var pkexecPath = File.Exists("/usr/bin/pkexec") ? "/usr/bin/pkexec" : "pkexec";
+            var start = new ProcessStartInfo(pkexecPath)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            start.ArgumentList.Add(tool);
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+
+            using var process = Process.Start(start)
+                ?? throw new InvalidOperationException("Unable to start pkexec.");
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            var stderr = (await stderrTask).Trim();
+            var stdout = (await stdoutTask).Trim();
+            if (process.ExitCode == 0)
+            {
+                progressDialog.Close(true);
+                var relaunchPath = File.Exists("/opt/termfold/TermFold")
+                    ? "/opt/termfold/TermFold"
+                    : Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(relaunchPath) && File.Exists(relaunchPath))
+                {
+                    Process.Start(new ProcessStartInfo(relaunchPath) { UseShellExecute = false });
+                }
+                _quitting = true;
+                Close();
+                if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
+                    lifetime.Shutdown();
+                return;
+            }
+            errorDetail = !string.IsNullOrWhiteSpace(stderr)
+                ? stderr
+                : (!string.IsNullOrWhiteSpace(stdout) ? stdout : $"exit code {process.ExitCode}");
+        }
+        catch (Exception ex)
+        {
+            errorDetail = ex.Message;
+        }
+        finally
+        {
+            if (progressDialog.IsVisible) progressDialog.Close(false);
+        }
+
+        // Fallback: keep the window open and show the exact manual install command + open folder button.
+        var fallback = new FormDialog(Localization.Strings.T("Updates.LinuxInstallFailedTitle"), 540);
+        fallback.Note(Localization.Strings.F("Updates.LinuxInstallFailedNote", errorDetail ?? ""));
+        var cmdBox = fallback.Text(Localization.Strings.T("Updates.LinuxManualCmdLabel"), manualCmd);
+        cmdBox.IsReadOnly = true;
+        var copyBtn = new Button { Content = Localization.Strings.T("Updates.CopyCommand"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        copyBtn.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb)
+                await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(cb, manualCmd);
+            Notice(Localization.Strings.T("Updates.CommandCopied"));
+        };
+        var openDirBtn = new Button { Content = Localization.Strings.T("Updates.OpenDownloadDir"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        openDirBtn.Click += (_, _) =>
+        {
+            var dir = Path.GetDirectoryName(package);
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                Process.Start(new ProcessStartInfo("xdg-open") { ArgumentList = { dir } });
+        };
+        var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+        row.Children.Add(copyBtn);
+        row.Children.Add(openDirBtn);
+        fallback.Add(row);
+        fallback.Actions(() => Task.CompletedTask, Localization.Strings.T("Dialog.Close"));
+        await fallback.ShowDialog<bool>(this);
+    }
+
+    private static (string Tool, string[] Args, string ManualCommand) ResolveLinuxPackageInstallCommand(string package)
+    {
+        var quoted = $"\"{package.Replace("\"", "\\\"")}\"";
+        if (package.EndsWith(".pkg.tar.zst", StringComparison.OrdinalIgnoreCase))
+            return ("/usr/bin/pacman", ["-U", "--noconfirm", package], $"sudo pacman -U {quoted}");
+        if (package.EndsWith(".rpm", StringComparison.OrdinalIgnoreCase))
+        {
+            return File.Exists("/usr/bin/dnf")
+                ? ("/usr/bin/dnf", ["install", "-y", package], $"sudo dnf install -y {quoted}")
+                : ("/usr/bin/rpm", ["-Uvh", package], $"sudo rpm -Uvh {quoted}");
+        }
+        return File.Exists("/usr/bin/apt-get")
+            ? ("/usr/bin/apt-get", ["install", "-y", package], $"sudo apt install -y {quoted}")
+            : ("/usr/bin/dpkg", ["-i", package], $"sudo dpkg -i {quoted}");
     }
 
     internal sealed record PreparedUpdate(UpdateInstallPlan Plan, string PlanFile, string RunnerPath);

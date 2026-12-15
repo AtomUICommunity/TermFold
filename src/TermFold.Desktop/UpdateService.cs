@@ -109,6 +109,14 @@ internal sealed class UpdateService
     /// <summary>Runtime prefix the release channel publishes: win, linux or osx plus the process architecture.</summary>
     internal static string RuntimeName() => (OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "osx" : "unsupported")
         + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+
+    /// <summary>Selects the native Linux package format for the current distro (.pkg.tar.zst on Arch, .rpm on RPM distros, .deb otherwise).</summary>
+    internal static string PreferredLinuxInstallerExtension()
+    {
+        if (File.Exists("/usr/bin/pacman") || File.Exists("/etc/arch-release")) return ".pkg.tar.zst";
+        if (File.Exists("/usr/bin/rpm") && !File.Exists("/usr/bin/dpkg")) return ".rpm";
+        return ".deb";
+    }
     public async Task<AvailableUpdate?> CheckAsync(string channel, CancellationToken cancellationToken = default)
     {
         if (channel is not ("stable" or "preview"))
@@ -126,11 +134,18 @@ internal sealed class UpdateService
             throw new UpdateException(UpdateErrorCodes.ManifestMismatch, "Update manifest channel or version mismatch.");
         if (AppVersion.Compare(manifest.Version, AppVersion.Current) <= 0) return null;
         var runtime = RuntimeName();
-        // Prefer the self-update payload on Windows; elsewhere the system installer is the safe path.
-        var installerExtension = OperatingSystem.IsWindows() ? ".exe" : OperatingSystem.IsMacOS() ? ".dmg" : ".deb";
+        // Prefer the self-update payload on Windows; elsewhere pick the native system package for the OS/distro.
+        var installerExtension = OperatingSystem.IsWindows()
+            ? ".exe"
+            : OperatingSystem.IsMacOS()
+                ? ".dmg"
+                : PreferredLinuxInstallerExtension();
         var asset = manifest.Assets.FirstOrDefault(a => OperatingSystem.IsWindows() && a.Runtime == runtime
                 && a.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            ?? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(installerExtension, StringComparison.Ordinal));
+            ?? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(installerExtension, StringComparison.Ordinal))
+            ?? (OperatingSystem.IsLinux()
+                ? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(".deb", StringComparison.Ordinal))
+                : null);
         if (asset is null) return null;
         VerifyChannelSignature(manifest, ConfiguredManifestPublicKeyPem);
         ValidateAsset(asset, manifest.Version);
