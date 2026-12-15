@@ -48,6 +48,8 @@ internal static class ShortcutMap
         new("terminal.search", "搜索终端记录", Key.F, KeyModifiers.Control | KeyModifiers.Shift),
         new("folder.open", "在资源管理器中打开当前目录", Key.E, KeyModifiers.Control | KeyModifiers.Shift),
         new("project.add", "添加项目目录", Key.O, KeyModifiers.Control),
+        new("project.previous", "上一个项目目录", Key.OemOpenBrackets, KeyModifiers.Control | KeyModifiers.Shift),
+        new("project.next", "下一个项目目录", Key.OemCloseBrackets, KeyModifiers.Control | KeyModifiers.Shift),
         new("project.filter", "筛选项目或会话", Key.F, KeyModifiers.Control),
         new("sidebar.toggle", "收起 / 展开左侧面板", Key.B, KeyModifiers.Control),
         new("inspector.toggle", "切换详情面板", Key.I, KeyModifiers.Control | KeyModifiers.Shift),
@@ -76,6 +78,7 @@ internal static class ShortcutMap
                 or "sidebar.toggle" or "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset"
                 or "window.settings" or "workspace.last" => c with { Modifiers = cmd },
             "palette.open" or "inspector.toggle" or "folder.open" or "project.filter" or "session.reopen"
+                or "project.previous" or "project.next"
                 => c with { Modifiers = cmd | KeyModifiers.Shift },
             "pane.split-vertical" => c with { Key = Key.D, Modifiers = cmd },
             "pane.split-horizontal" => c with { Key = Key.D, Modifiers = cmd | KeyModifiers.Shift },
@@ -91,7 +94,7 @@ internal static class ShortcutMap
 
     public static IEnumerable<ShortcutCommand> ExtraPaletteCommands => Commands.Where(command => command.Id is
         "pane.duplicate" or "pane.focus-previous" or "workspace.next" or "workspace.previous" or "workspace.last"
-        or "workspace.rename" or "window.fullscreen" or "window.material-cycle"
+        or "workspace.rename" or "project.previous" or "project.next" or "window.fullscreen" or "window.material-cycle"
         || command.Id.StartsWith("pane.focus-", StringComparison.Ordinal)
         || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
         || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
@@ -231,6 +234,8 @@ internal static class ShortcutMap
         "+" or "plus" => nameof(Key.OemPlus),
         "-" or "minus" => nameof(Key.OemMinus),
         "," => nameof(Key.OemComma),
+        "[" => nameof(Key.OemOpenBrackets),
+        "]" => nameof(Key.OemCloseBrackets),
         " " or "space" => nameof(Key.Space),
         "esc" => nameof(Key.Escape),
         "enter" or "return" => nameof(Key.Enter),
@@ -242,6 +247,8 @@ internal static class ShortcutMap
     {
         Key.OemPlus => "+",
         Key.OemMinus => "-",
+        Key.OemOpenBrackets => "[",
+        Key.OemCloseBrackets => "]",
         Key.Space => "Space",
         Key.Escape => "Esc",
         _ => key.ToString()

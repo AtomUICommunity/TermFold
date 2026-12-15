@@ -2298,6 +2298,8 @@ public sealed partial class MainWindow : Window
             case "terminal.search": OpenTerminalFind(); break;
             case "folder.open": await OpenWorkspaceFolderAsync(); break;
             case "project.add": AddProjectClick(this, new RoutedEventArgs()); break;
+            case "project.previous": await CycleProjectAsync(-1); break;
+            case "project.next": await CycleProjectAsync(1); break;
             case "project.filter": ShowProjectFilter(true); break;
             case "sidebar.toggle": ToggleSidebar(); break;
             case "inspector.toggle": InspectorClick(this, new RoutedEventArgs()); break;
@@ -2319,6 +2321,22 @@ public sealed partial class MainWindow : Window
             return;
         }
         C<Controls.TerminalFindBar>("TerminalFindBarControl").Open(term, FocusActiveTerminal);
+    }
+
+    private async Task CycleProjectAsync(int delta)
+    {
+        var ordered = _projects.OrderByDescending(p => p.IsFavorite).ToList();
+        if (ordered.Count <= 1) return;
+        var currentIndex = ordered.FindIndex(p => p.Id == _layout.SelectedProjectId);
+        var nextIndex = currentIndex < 0 ? 0 : (currentIndex + delta + ordered.Count) % ordered.Count;
+        var target = ordered[nextIndex];
+        SaveWorkspaceSnapshot();
+        _layout.SelectedProjectId = target.Id;
+        _collapsedProjectIds.Remove(target.Id);
+        RestoreWorkspaceSnapshot(target.Id);
+        SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+        await RefreshGitStatusAsync();
+        FocusActiveTerminal();
     }
 
     private async Task CycleSessionAsync(bool forward)
