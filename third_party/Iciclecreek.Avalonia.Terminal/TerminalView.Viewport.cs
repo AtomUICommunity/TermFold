@@ -679,6 +679,8 @@ namespace Iciclecreek.Terminal
                 _windowInfoSource.PropertyChanged += OnWindowInfoSourcePropertyChanged;
 
             PublishWindowInfo();
+            _lastPictureLayer = null;
+            InvalidateVisual();
         }
 
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

@@ -303,7 +303,24 @@ public sealed partial class MainWindow
         var rootNode = _zoomedSessionId is { } zoomed ? new PaneNode { SessionId = zoomed } : _layout.Panes;
         area.Children.Add(await BuildPaneAsync(rootNode));
         UpdatePaneHighlights();
-        Dispatcher.UIThread.Post(FocusActiveTerminal, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(() =>
+        {
+            foreach (var id in visibleIds)
+            {
+                if (_terminals.TryGetValue(id, out var term))
+                {
+                    term.InvalidateVisual();
+                    if (term.Terminal is { Cols: > 1, Rows: > 0 } xt
+                        && _connections.TryGetValue(id, out var conn)
+                        && _sessions.FirstOrDefault(s => s.Id == id) is { } s
+                        && (s.Columns != xt.Cols || s.Rows != xt.Rows))
+                    {
+                        conn.Resize(xt.Cols, xt.Rows);
+                    }
+                }
+            }
+            FocusActiveTerminal();
+        }, DispatcherPriority.Loaded);
     }
 
     private async Task<Control> BuildPaneAsync(PaneNode node)
