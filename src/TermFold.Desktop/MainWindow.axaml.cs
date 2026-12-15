@@ -2027,6 +2027,22 @@ public sealed partial class MainWindow : Window
     internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {
+        if (Session is { } focusedSession && _terminals.TryGetValue(focusedSession.Id, out var focusedTerm) && focusedTerm.IsKeyboardFocusWithin)
+        {
+            var isPasteGesture = e.Key switch
+            {
+                Key.V when e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) => true,
+                Key.V when OperatingSystem.IsWindows() && e.KeyModifiers == KeyModifiers.Control => true,
+                Key.Insert when e.KeyModifiers == KeyModifiers.Shift => true,
+                _ => false
+            };
+            if (isPasteGesture)
+            {
+                e.Handled = true;
+                await Guard(() => PasteIntoSessionAsync(focusedSession.Id));
+                return;
+            }
+        }
         var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
         if (action is "terminal.copy" or "terminal.paste" &&
             (Session is not { } selected || !_terminals.TryGetValue(selected.Id, out var focused) || !focused.IsKeyboardFocusWithin)) return;

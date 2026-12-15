@@ -76,7 +76,7 @@
     <Style Selector="Border.nav-row">
       <Setter Property="CornerRadius" Value="6"/>
       <Setter Property="Background" Value="Transparent"/>
-      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="MinHeight" Value="28"/>
     </Style>
     <Style Selector="Border.nav-row:pointerover">
       <Setter Property="Background" Value="{atom:SharedTokenResource ColorBgTextHover}"/>
@@ -122,7 +122,9 @@
     </Style>
     <Style Selector="atom|Button.nav">
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="atom|Button.nav.active">
       <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorPrimary}"/>
