@@ -76,6 +76,52 @@ Console.WriteLine($"PASS R04 benchmark: disabled p95={disabledTimes[94]:F4}ms (0
 env.Remove("TERMFOLD_GUARD_MODE");
 await Check("incomplete", false);
 
+// RegionGuard tests: preset defaults, search, proxy resolution, allow/block/fallback/failure.
+var claudeTool = new TermFold.Data.ToolProfile { Name = "Claude Code", Executable = "claude" };
+var qoderTool = new TermFold.Data.ToolProfile { Name = "Qoder CLI", Executable = "qoder" };
+if (!TermFold.Data.RegionGuard.IsCheckEnabled(claudeTool)
+    || !TermFold.Data.RegionGuard.GetAllowedRegions(claudeTool).SequenceEqual(["TW"]))
+    throw new Exception("Claude preset default mismatch");
+if (TermFold.Data.RegionGuard.IsCheckEnabled(qoderTool)
+    || TermFold.Data.RegionGuard.GetAllowedRegions(qoderTool).Count != 0)
+    throw new Exception("Qoder preset default mismatch");
+
+var overrideOff = new TermFold.Data.ToolProfile { Name = "Claude Code", Executable = "claude", RegionCheckEnabled = false, AllowedRegions = ["US", "JP"] };
+if (TermFold.Data.RegionGuard.IsCheckEnabled(overrideOff)) throw new Exception("Override off failed");
+var jpMatches = TermFold.Data.RegionGuard.Search("日本");
+if (!jpMatches.Any(r => r.Code == "JP")) throw new Exception("Search by Chinese name failed");
+var sgMatches = TermFold.Data.RegionGuard.Search("Singapore");
+if (!sgMatches.Any(r => r.Code == "SG")) throw new Exception("Search by English name failed");
+
+var proxyUrl = TermFold.Data.RegionGuard.ResolveEffectiveProxyUrl(new Dictionary<string, string> { ["HTTPS_PROXY"] = "http://127.0.0.1:7890" });
+if (proxyUrl != "http://127.0.0.1:7890") throw new Exception($"Unexpected proxyUrl: {proxyUrl}");
+
+var regionHandler = new RegionProbeHandler();
+var disabledResult = await TermFold.Data.RegionGuard.VerifyLaunchAsync(qoderTool, null, default, regionHandler);
+if (disabledResult.Checked || regionHandler.Count != 0) throw new Exception("Disabled tool should not probe");
+
+regionHandler.Mode = "tw";
+var twResult = await TermFold.Data.RegionGuard.VerifyLaunchAsync(claudeTool, new Dictionary<string, string>(), default, regionHandler);
+if (!twResult.Checked || !twResult.Allowed || twResult.DetectedRegion != "TW") throw new Exception("TW allow failed");
+
+regionHandler.Mode = "hk";
+var blocked = false;
+try { await TermFold.Data.RegionGuard.VerifyLaunchAsync(claudeTool, new Dictionary<string, string>(), default, regionHandler); }
+catch (TermFold.Data.RegionCheckException ex) when (ex.DetectedRegion == "HK") { blocked = true; }
+if (!blocked) throw new Exception("HK should have been blocked");
+
+regionHandler.Mode = "fallback-tw";
+var fallbackResult = await TermFold.Data.RegionGuard.VerifyLaunchAsync(claudeTool, new Dictionary<string, string>(), default, regionHandler);
+if (fallbackResult.DetectedRegion != "TW") throw new Exception("Fallback probe failed");
+
+regionHandler.Mode = "fail";
+var failBlocked = false;
+try { await TermFold.Data.RegionGuard.VerifyLaunchAsync(claudeTool, new Dictionary<string, string>(), default, regionHandler); }
+catch (TermFold.Data.RegionCheckException) { failBlocked = true; }
+if (!failBlocked) throw new Exception("Probe failure should block launch");
+
+Console.WriteLine("PASS RegionGuard checks");
+
 sealed class LocalController : HttpMessageHandler
 {
     public string Mode = "";
@@ -104,5 +150,24 @@ sealed class LocalController : HttpMessageHandler
             _ => throw new Exception("unexpected endpoint")
         };
         return new HttpResponseMessage { Content = new StringContent(json) };
+    }
+}
+
+sealed class RegionProbeHandler : HttpMessageHandler
+{
+    public string Mode = "tw";
+    public int Count;
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Interlocked.Increment(ref Count);
+        var host = request.RequestUri!.Host;
+        if (Mode == "fail") throw new HttpRequestException("simulated network failure");
+        if (Mode == "fallback-tw")
+        {
+            if (host == "cloudflare.com") throw new HttpRequestException("primary down");
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent("TW\n") });
+        }
+        var code = Mode == "hk" ? "HK" : "TW";
+        return Task.FromResult(new HttpResponseMessage { Content = new StringContent($"fl=1\nloc={code}\n") });
     }
 }

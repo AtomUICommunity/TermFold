@@ -23,6 +23,10 @@ public sealed class ToolProfile
     public List<string> ResumeArguments { get; set; } = new();
     public Dictionary<string, string> Environment { get; set; } = new();
     public string Color { get; set; } = "#7C8CFF";
+    /// <summary>Null uses the built-in preset default for this tool; true/false overrides pre-launch region detection.</summary>
+    public bool? RegionCheckEnabled { get; set; }
+    /// <summary>Null uses the built-in preset default; non-null specifies allowed ISO 3166-1 alpha-2 country/region codes.</summary>
+    public List<string>? AllowedRegions { get; set; }
 }
 
 public sealed class AppSettings

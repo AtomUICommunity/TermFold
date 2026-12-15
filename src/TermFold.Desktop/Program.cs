@@ -24,6 +24,8 @@ internal static class Program
     internal static UpdateInstallPlan? UpdatePlan { get; private set; }
     /// <summary>Optional directory path passed on the command line (e.g. from Explorer context menu).</summary>
     internal static string? InitialDirectory { get; private set; }
+    /// <summary>Set when --toggle is passed so an already-running instance toggles visibility instead of just showing.</summary>
+    internal static bool ToggleRequested { get; private set; }
     [STAThread]
     public static void Main(string[] args)
     {
@@ -56,6 +58,7 @@ internal static class Program
         }
         if (UpdatePlan is null)
         {
+            ToggleRequested = args.Contains("--toggle");
             var folderArg = args.FirstOrDefault(a => !a.StartsWith('-') && Directory.Exists(a));
             if (folderArg is not null) InitialDirectory = Path.GetFullPath(folderArg);
         }

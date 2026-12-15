@@ -20,6 +20,8 @@ internal static class SingleInstance
 
     /// <summary>Set by the main window: brought to front when another launch asks for it.</summary>
     internal static Action? ShowRequested { get; set; }
+    /// <summary>Set by the main window: toggles show/hide when launched with --toggle.</summary>
+    internal static Action? ToggleRequested { get; set; }
 
     private static string PipeName => _identity + ".show";
 
@@ -107,7 +109,10 @@ internal static class SingleInstance
                 using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
                 client.Connect(700);
                 using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
-                writer.WriteLine(Program.InitialDirectory is { Length: > 0 } dir ? $"open:{dir}" : "show");
+                var command = Program.ToggleRequested
+                    ? "toggle"
+                    : Program.InitialDirectory is { Length: > 0 } dir ? $"open:{dir}" : "show";
+                writer.WriteLine(command);
                 return true;
             }
             catch (Exception)
@@ -130,7 +135,12 @@ internal static class SingleInstance
                 await server.WaitForConnectionAsync().ConfigureAwait(false);
                 using var reader = new StreamReader(server, Encoding.UTF8);
                 var line = await reader.ReadLineAsync().ConfigureAwait(false);
-                if (string.Equals(line, "show", StringComparison.Ordinal))
+                if (string.Equals(line, "toggle", StringComparison.Ordinal))
+                {
+                    var toggle = ToggleRequested ?? ShowRequested;
+                    if (toggle is not null) Avalonia.Threading.Dispatcher.UIThread.Post(toggle);
+                }
+                else if (string.Equals(line, "show", StringComparison.Ordinal))
                 {
                     var show = ShowRequested;
                     if (show is not null) Avalonia.Threading.Dispatcher.UIThread.Post(show);

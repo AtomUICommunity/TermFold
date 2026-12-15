@@ -94,6 +94,10 @@ public sealed partial class MainWindow
             var hotkeyIndex = Math.Max(0, Array.IndexOf(hotkeyIds, _settings.GlobalHotkey));
             globalHotkey = appearanceTab.Select(Localization.Strings.T("Settings.GlobalHotkey"), hotkeyLabels, hotkeyIndex);
         }
+        else if (OperatingSystem.IsLinux())
+        {
+            appearanceTab.Note(Localization.Strings.T("Settings.GlobalHotkeyLinuxNote"));
+        }
 
         // Terminal
         var shellChoices = BuildDefaultShellChoices();
@@ -162,6 +166,9 @@ public sealed partial class MainWindow
         var replay = sessionTab.Check(Localization.Strings.T("Settings.Replay"), _settings.ReplayEnabled);
         var logging = sessionTab.Check(Localization.Strings.T("Settings.Logging"), _settings.LogEnabled);
         var proxy = sessionTab.Text(Localization.Strings.T("Settings.Proxy"), _settings.GlobalProxy, "http://127.0.0.1:7890");
+        var regionGuardSessionButton = new Button { Content = Localization.Strings.T("Settings.RegionGuardButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        regionGuardSessionButton.Click += (_, _) => { d.Close(true); RegionGuardClick(this, new RoutedEventArgs()); };
+        sessionTab.Add(regionGuardSessionButton);
         var env = sessionTab.Text(Localization.Strings.T("Settings.Env"), FormDialog.FormatEnvironment(_settings.GlobalEnvironment), Localization.Strings.T("Settings.EnvHint"), true);
         sessionTab.Note(Localization.Strings.T("Settings.EnvNote"));
 
@@ -169,9 +176,11 @@ public sealed partial class MainWindow
         toolsTab.Note(Localization.Strings.T("Settings.ToolsSection"));
         var toolsButton = new Button { Content = Localization.Strings.T("Settings.ToolsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         toolsButton.Click += (_, _) => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); };
+        var regionGuardToolsButton = new Button { Content = Localization.Strings.T("Settings.RegionGuardButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        regionGuardToolsButton.Click += (_, _) => { d.Close(true); RegionGuardClick(this, new RoutedEventArgs()); };
         var transferButton = new Button { Content = Localization.Strings.T("Settings.TransferButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         transferButton.Click += (_, _) => { d.Close(true); TransferClick(this, new RoutedEventArgs()); };
-        toolsTab.Add(toolsButton); toolsTab.Add(transferButton);
+        toolsTab.Add(toolsButton); toolsTab.Add(regionGuardToolsButton); toolsTab.Add(transferButton);
         var dataButton = new Button { Content = Localization.Strings.T("Settings.DataDirButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         dataButton.Click += (_, _) =>
         {
@@ -468,7 +477,9 @@ public sealed partial class MainWindow
             {
                 Id = existing?.Id ?? Guid.NewGuid().ToString("N"), Name = name.Text.Trim(), Executable = exe.Text.Trim(),
                 Arguments = FormDialog.ParseArguments(args.Text), ResumeArguments = FormDialog.ParseArguments(resume.Text), Environment = FormDialog.ParseEnvironment(env.Text),
-                Color = parsedColor
+                Color = parsedColor,
+                RegionCheckEnabled = existing?.RegionCheckEnabled,
+                AllowedRegions = existing?.AllowedRegions?.ToList()
             };
             _store.SaveTool(updated);
             if(existing is null) { _tools.Add(updated); }

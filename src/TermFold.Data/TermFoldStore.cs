@@ -271,6 +271,14 @@ public sealed class TermFoldStore
         ArgumentNullException.ThrowIfNull(value); RequireId(value.Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(value.Name); ArgumentNullException.ThrowIfNull(value.Executable);
         ArgumentNullException.ThrowIfNull(value.Color); ValidateArguments(value.Arguments); ValidateArguments(value.ResumeArguments); ValidateEnvironment(value.Environment);
+        if (value.AllowedRegions is not null)
+        {
+            value.AllowedRegions = value.AllowedRegions
+                .Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(r => r.Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
     }
     private static void ValidateArguments(List<string>? arguments)
     {
