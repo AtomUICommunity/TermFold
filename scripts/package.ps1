@@ -59,10 +59,10 @@ if ($Runtime.StartsWith('win-')) {
   $arch = if ($Runtime.EndsWith('arm64')) { 'arm64' } else { 'amd64' }
   $rpmArch = if ($Runtime.EndsWith('arm64')) { 'aarch64' } else { 'x86_64' }
   # Debian sorts "~" before the empty string, so a preview installs below its release; rpm and
-  # pacman use the same idea with a leading "0." release and a ".preview.N" version segment.
+  # pacman use the same idea with a leading "0." release (pacman requires a <pkgver>-<pkgrel> pair).
   $debVersion = $Version.Replace('-preview.', '~preview.')
   $rpmRelease = if ($Version.Contains('-')) { '0.' + $Version.Split('-', 2)[1] } else { '1' }
-  $pkgVersion = $Version.Replace('-preview.', '.preview.')
+  $pkgVersion = "$numericVersion-$rpmRelease"
   # Stage on the Linux filesystem; Windows-mounted workspaces may expose fixed 0777 modes.
   $stage = Join-Path ([IO.Path]::GetTempPath()) ("termfold-linux-" + [guid]::NewGuid().ToString('N'))
   $app = Join-Path $stage 'opt/termfold'

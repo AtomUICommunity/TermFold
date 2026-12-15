@@ -23,7 +23,7 @@ Windows 安装器向导提供英语与简体中文（`en`、`zh-CN`），按系�
 
 Windows 安装/卸载会检测当前安装路径下的 SessionHost；有运行中后台时先确认结束会话，静默模式停止操作并要求用户先关闭。新版发布目录包含 `host/shutdown-supported`，安装器优先调用 `TermFold.exe --shutdown-host` 等待 PTY 和后台退出；旧预览版仅对匹配安装路径的后台 PID 使用进程树结束。自定义数据目录的后台也受进程路径检测保护；请先关闭其会话再升级。钩子已通过 Inno 编译，干净机器上的安装/升级/卸载仍需发布验收。
 
-Linux deb 内版本把 `-preview.N` 转为 `~preview.N`，符合 Debian 预览版早于正式版的排序；rpm 用 `Release: 0.preview.N`、pacman 用 `pkgver: X.Y.Z.preview.N` 表达同一顺序。Linux portable tar 使用与 deb 相同的已修复执行权限目录。Windows 使用每用户安装路径，不自动运行安装器。
+Linux deb 内版本把 `-preview.N` 转为 `~preview.N`，符合 Debian 预览版早于正式版的排序；rpm 用 `Release: 0.preview.N`、pacman 用 `pkgver: X.Y.Z-0.preview.N`（正式版为 `X.Y.Z-1`）表达同一顺序。Linux portable tar 使用与 deb 相同的已修复执行权限目录。Windows 使用每用户安装路径，不自动运行安装器。
 
 rpm 与 pacman 包由同一份 linux-x64 发布目录生成，安装到 `/opt/termfold` 并提供 `/usr/bin/termfold`、桌面入口与图标。rpm 关闭自动依赖扫描（自包含产物自带的 `.so` 只会被误判为依赖），改为显式声明 glibc、libX11、fontconfig 等运行库；`License` 与仓库根目录的 `LICENSE`/`COPYING`（LGPL-3.0-or-later）保持一致。macOS 产物为未签名 `.app`（`Contents/MacOS` 内是发布目录）、包含拖拽到 `/Applications` 快捷方式的 `.dmg` 以及便携 tar.gz；Gatekeeper 首次启动需要右键打开或 `xattr -dr com.apple.quarantine`。Windows 额外发布 `win-x64.zip` 供内置自更新替换安装目录，macOS 与 Linux 的更新走系统安装包（`.dmg`/`.deb`）。
 
