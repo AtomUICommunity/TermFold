@@ -150,11 +150,14 @@ jobs:
           $files = @(Get-ChildItem $packageDirectory -File | ForEach-Object FullName)
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -ne 0) {
-            if ($env:CHANNEL -eq 'preview') {
-              gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" --generate-notes --prerelease --latest=false
-            } else {
-              gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" --generate-notes --latest=false
-            }
+            # The changelog entry is the release notes (the app shows the same text on its About page);
+            # GitHub's generated notes are only the fallback for a version without one.
+            $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+            ./scripts/release-notes.ps1 -Version $env:RELEASE_VERSION -OutFile $notesFile
+            $notes = if ($LASTEXITCODE -eq 0) { @('--notes-file', $notesFile) } else { @('--generate-notes') }
+            $global:LASTEXITCODE = 0
+            $pre = if ($env:CHANNEL -eq 'preview') { @('--prerelease') } else { @() }
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" @notes @pre --latest=false
             if ($LASTEXITCODE -ne 0) { throw 'Version release creation failed.' }
           }
           gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber

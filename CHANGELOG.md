@@ -1,0 +1,36 @@
+# Changelog
+
+Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The app shows the latest
+entries on its About page and the release workflow uses the matching section as the GitHub release
+notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
+
+## 0.2.53 - 2026-12-17
+- New About page: version, system and data folder, recent release notes, and links to GitHub, the Gitee mirror and issues
+- After an update, a notice offers to show what changed
+- Release notes on GitHub now come from this changelog
+- Gitee mirror runs again after each release
+- The command palette search box is shown as a proper input field again
+
+## 0.2.52 - 2026-12-17
+- Settings apply as you edit them, with no Save button and no stutter
+- Interface animations (notices, new panes, exit banner, dialogs) with a setting to turn them off
+- 9 more interface themes and 19 terminal colour schemes: Windows Terminal, Ubuntu, GNOME, macOS, Nord, Solarized, Dracula, Catppuccin, Gruvbox and more
+- Command palette: search box at the top, frequently used commands first
+- Updates jump straight to the newest version, whichever mirror has it
+- Linux: typing `exit` closes the terminal again
+- Nerd Font icons are drawn at full size, as in Windows Terminal
+
+## 0.2.51 - 2026-12-16
+- Faster release pipeline; the Gitee mirror now carries only release packages and resumes interrupted uploads
+
+## 0.2.50 - 2026-12-16
+- Settings tabs stay in place while scrolling; removed an empty gap above forms
+
+## 0.2.49 - 2026-12-16
+- More reliable Gitee mirror uploads for large packages
+
+## 0.2.48 - 2026-12-16
+- Gitee mirror upload fixes and faster CI
+
+## 0.2.47 - 2026-12-16
+- Gitee mirror uploads no longer hang on a stalled connection

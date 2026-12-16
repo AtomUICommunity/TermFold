@@ -336,6 +336,9 @@ public sealed partial class MainWindow
         var updatesButton = new Button { Content = Localization.Strings.T("Settings.UpdatesButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
         toolsTab.Add(updatesButton);
+        var aboutButton = new Button { Content = Localization.Strings.T("Settings.AboutButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        aboutButton.Click += (_, _) => { d.Close(true); AboutClick(this, new RoutedEventArgs()); };
+        toolsTab.Add(aboutButton);
         // Settings apply as they are edited (see FormDialog.LiveActions): every apply below is cheap now
         // that surfaces recolour their brushes in place, and font changes are debounced with the rest.
         d.LiveActions(async () =>
@@ -706,7 +709,7 @@ public sealed partial class MainWindow
     {
         var d = new FormDialog(Localization.Strings.T("Palette.Title"),620);
         // The search box leads the dialog, with no form label in front of it: typing is the whole interaction.
-        var search = d.Add(new TextBox { PlaceholderText = Localization.Strings.T("Palette.SearchHint"), Classes = { "palette-search" } });
+        var search = d.Add(new AtomUI.Desktop.Controls.LineEdit { PlaceholderText = Localization.Strings.T("Palette.SearchHint"), IsAllowClear = true, Classes = { "palette-search" } });
         var list = new StackPanel { Spacing = 4 };
         d.Add(new ScrollViewer { Content = list, MaxHeight = 440, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         var usage = _paletteUsage ??= new PaletteUsage(Path.Combine(Program.DataDirectory, "palette-usage.tsv"));
@@ -733,6 +736,7 @@ public sealed partial class MainWindow
             P("Palette.NewTool",() => ExecuteShortcutAsync("terminal.pick-tool")),
             P("Palette.AddProject",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             P("Sidebar.AddProject",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.About",ShowAboutAsync),
             P("Palette.Settings",() => { SettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             P("Palette.Tools",() => { ToolsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             P("Palette.ProjectSettings",() => { ProjectSettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),

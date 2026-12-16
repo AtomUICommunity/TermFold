@@ -42,6 +42,7 @@
     <!-- Colour presets compiled into a theme package; registered from Program.BuildAvaloniaApp. -->
     <AtomUIThemeDefinition Include="Themes/*.theme.xml" />
     <InternalsVisibleTo Include="TermFold.Tests" />
+    <EmbeddedResource Include="../../CHANGELOG*.md" LogicalName="TermFold.%(Filename)%(Extension)" Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

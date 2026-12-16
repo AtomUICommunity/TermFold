@@ -179,6 +179,7 @@ public sealed partial class MainWindow : Window
 #else
             await CheckHostVersionAsync();
 #endif
+            if (!Program.VerifyMode) AnnounceUpdateIfNew();
             await CheckForUpdatesAsync();
         }
         catch(Exception ex)
@@ -2000,6 +2001,8 @@ public sealed partial class MainWindow : Window
         settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { ShowFromTray(); SettingsClick(this, new RoutedEventArgs()); });
         var checkUpdates = new NativeMenuItem(Localization.Strings.T("Tray.CheckUpdates"));
         checkUpdates.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await CheckForUpdatesAsync(false); });
+        var about = new NativeMenuItem(Localization.Strings.T("Tray.About"));
+        about.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await Guard(ShowAboutAsync); });
         var installUpdate = new NativeMenuItem(Localization.Strings.T("Tray.InstallUpdate"));
         installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await OfferInstallAsync(); });
         var quit = new NativeMenuItem(Localization.Strings.T("Tray.Quit"));
@@ -2008,7 +2011,7 @@ public sealed partial class MainWindow : Window
         quitAll.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => await QuitAllAsync());
         menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem);
         menu.Items.Add(new NativeMenuItemSeparator());
-        menu.Items.Add(checkUpdates); menu.Items.Add(installUpdate);
+        menu.Items.Add(checkUpdates); menu.Items.Add(installUpdate); menu.Items.Add(about);
         menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit); menu.Items.Add(quitAll);
         _tray = new TrayIcon { ToolTipText = Localization.Strings.T("Tray.Tooltip"), Menu = menu };
         if (hasIcon) { _tray.Icon = new WindowIcon(iconPath); }
