@@ -3,10 +3,10 @@ name: Mirror release to Gitee
 # runner in mainland China, or run scripts/mirror-gitee.ps1 from a machine there.
 # See docs/gitee-mirror-plan.md.
 #
-# Runs by itself after every successful "Release installers" run once the repository variable
-# GITEE_MIRROR_RUNNER names the runner label (e.g. gitee-mirror); without it the automatic run is
-# skipped, so a release never waits on a runner that does not exist. Clients compare the Gitee and
-# GitHub channels and take the newer, so a late mirror only slows downloads, never updates.
+# Runs by itself after every successful "Release installers" run. It uses the runner named by the
+# repository variable GITEE_MIRROR_RUNNER when one is set (e.g. a self-hosted runner in mainland
+# China) and GitHub's ubuntu-24.04 otherwise, which is slower but works. Clients compare the Gitee
+# and GitHub channels and take the newer, so a late mirror only slows downloads, never updates.
 on:
   workflow_run:
     workflows: ['Release installers']
@@ -17,9 +17,9 @@ on:
         description: 'Version to mirror, without the leading v (for example 0.2.51)'
         required: true
       runner:
-        description: 'Runner label: a self-hosted runner in mainland China, e.g. gitee-mirror'
-        required: true
-        default: gitee-mirror
+        description: 'Runner label; leave empty for GITEE_MIRROR_RUNNER, or ubuntu-24.04 when that is unset'
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -29,9 +29,9 @@ jobs:
   mirror:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && vars.GITEE_MIRROR_RUNNER != '' &&
+      (github.event.workflow_run.conclusion == 'success' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
-    runs-on: ${{ inputs.runner || vars.GITEE_MIRROR_RUNNER }}
+    runs-on: ${{ inputs.runner || vars.GITEE_MIRROR_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
