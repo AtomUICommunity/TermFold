@@ -919,6 +919,11 @@ public sealed partial class MainWindow
             SetPolling(true);
             for (var i = 0; i < 80 && _terminals.Count == 0; i++) await Task.Delay(100);
             if (_terminals.Count == 0) throw new Exception("Terminal views did not re-attach after tray restore.");
+            // Re-attached controls get their template (and with it the underlying Terminal) on a later
+            // layout pass; checks below read TerminalControl.Terminal, which throws until then.
+            for (var i = 0; i < 80 && _terminals.Values.Any(t => !t.GetVisualChildren().Any()); i++) await Task.Delay(100);
+            if (_terminals.Values.Any(t => !t.GetVisualChildren().Any()))
+                throw new Exception("Re-attached terminal views never applied their template after tray restore.");
             if (!ReferenceEquals(trayBeforeHide, _windowsTray))
                 throw new Exception("Restoring from tray created a duplicate WindowsTrayIcon.");
             checks.Add("Tray hide/restore re-attaches terminals without re-running initialization or duplicating tray icons");
