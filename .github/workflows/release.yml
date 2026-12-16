@@ -206,40 +206,59 @@ jobs:
           repo="${GITEE_REPO}"
           package_dir="artifacts/releases/${RELEASE_VERSION}/packages"
 
-          resp=$(curl -sS -X POST "https://gitee.com/api/v5/repos/${repo}/releases" \
-            -F "access_token=${GITEE_TOKEN}" \
-            -F "tag_name=${tag}" \
-            -F "target_commitish=main" \
-            -F "name=TermFold ${RELEASE_VERSION}" \
-            -F "body=Synced from GitHub Release ${tag} (${CHANNEL})." \
-            -F "prerelease=$([ "$CHANNEL" = "preview" ] && echo true || echo false)" || true)
-          release_id=$(printf '%s' "$resp" | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))" 2>/dev/null || true)
+          sync_gitee_release() {
+            local rel_tag="$1"
+            local rel_name="$2"
+            local rel_body="$3"
+            local rel_pre="$4"
+            shift 4
+            local files=("$@")
 
-          if [ -z "$release_id" ]; then
-            echo "Release ${tag} may already exist, querying existing Gitee release..."
-            release_id=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/tags/${tag}?access_token=${GITEE_TOKEN}" \
-              | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))" 2>/dev/null || true)
-          fi
-
-          if [ -z "$release_id" ]; then
-            echo "::warning::Could not create or find Gitee release for ${tag}"
-            exit 0
-          fi
-
-          existing_json=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files?access_token=${GITEE_TOKEN}" || echo "[]")
-
-          for file in "${package_dir}"/*; do
-            [ -f "$file" ] || continue
-            fname="$(basename "$file")"
-            existing_ids=$(printf '%s' "$existing_json" | python3 -c "import sys, json; data = json.load(sys.stdin); print('\n'.join(str(x['id']) for x in data if isinstance(x, dict) and x.get('name') == sys.argv[1]))" "$fname" 2>/dev/null || true)
-            for fid in $existing_ids; do
-              echo "Deleting duplicate Gitee attachment ${fid} (${fname})..."
-              curl -sS -X DELETE "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files/${fid}?access_token=${GITEE_TOKEN}" >/dev/null || true
-            done
-            echo "Uploading ${fname} to Gitee release ${release_id} (${repo})..."
-            curl -fsSL -X POST "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files" \
+            local resp release_id existing_json fname existing_ids fid
+            resp=$(curl -sS -X POST "https://gitee.com/api/v5/repos/${repo}/releases" \
               -F "access_token=${GITEE_TOKEN}" \
-              -F "file=@${file}" >/dev/null
-          done
+              -F "tag_name=${rel_tag}" \
+              -F "target_commitish=main" \
+              -F "name=${rel_name}" \
+              -F "body=${rel_body}" \
+              -F "prerelease=${rel_pre}" || true)
+            release_id=$(printf '%s' "$resp" | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))" 2>/dev/null || true)
 
-          echo "Successfully synced ${tag} packages to Gitee (${repo})."
+            if [ -z "$release_id" ]; then
+              echo "Release ${rel_tag} may already exist, querying existing Gitee release..."
+              release_id=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/tags/${rel_tag}?access_token=${GITEE_TOKEN}" \
+                | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))" 2>/dev/null || true)
+            fi
+
+            if [ -z "$release_id" ]; then
+              echo "::warning::Could not create or find Gitee release for ${rel_tag}"
+              return 0
+            fi
+
+            existing_json=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files?access_token=${GITEE_TOKEN}" || echo "[]")
+
+            for file in "${files[@]}"; do
+              [ -f "$file" ] || continue
+              fname="$(basename "$file")"
+              existing_ids=$(printf '%s' "$existing_json" | python3 -c "import sys, json; data = json.load(sys.stdin); print('\n'.join(str(x['id']) for x in data if isinstance(x, dict) and x.get('name') == sys.argv[1]))" "$fname" 2>/dev/null || true)
+              for fid in $existing_ids; do
+                echo "Deleting duplicate Gitee attachment ${fid} (${fname})..."
+                curl -sS -X DELETE "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files/${fid}?access_token=${GITEE_TOKEN}" >/dev/null || true
+              done
+              echo "Uploading ${fname} to Gitee release ${release_id} (${repo})..."
+              curl -fsSL -X POST "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files" \
+                -F "access_token=${GITEE_TOKEN}" \
+                -F "file=@${file}" >/dev/null
+            done
+          }
+
+          shopt -s nullglob
+          pkg_files=("${package_dir}"/*)
+          sync_gitee_release "${tag}" "TermFold ${RELEASE_VERSION}" "Synced from GitHub Release ${tag} (${CHANNEL})." "$([ "$CHANNEL" = "preview" ] && echo true || echo false)" "${pkg_files[@]}"
+
+          channel_manifest="${package_dir}/${CHANNEL}.json"
+          if [ -f "${channel_manifest}" ]; then
+            sync_gitee_release "channel-${CHANNEL}" "${CHANNEL} update channel" "Machine-readable update channel mirrored from GitHub." "true" "${channel_manifest}"
+          fi
+
+          echo "Successfully synced ${tag} and channel-${CHANNEL} to Gitee (${repo})."

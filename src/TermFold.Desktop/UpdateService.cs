@@ -90,6 +90,8 @@ internal sealed class UpdateService
 {
     /// <summary>Canonical owner/repository used to build channel and asset URLs.</summary>
     public const string Repository = "AtomUICommunity/TermFold";
+    /// <summary>Mirror repository on Gitee checked before GitHub for faster domestic downloads.</summary>
+    public const string GiteeRepository = "yuexiaobai/term-fold";
     /// <summary>
     /// Every owner/repository this app accepts in a manifest. GitHub is case-insensitive and the project
     /// moved from Barryyue/TermFold to AtomUICommunity/TermFold, so manifests published before the move
@@ -121,10 +123,34 @@ internal sealed class UpdateService
     {
         if (channel is not ("stable" or "preview"))
             throw new UpdateException(UpdateErrorCodes.UnknownChannel, "Unknown update channel.");
+
+        // Prefer Gitee mirror first (short 5s timeout), then fall back to GitHub.
+        var giteeUri = $"https://gitee.com/{GiteeRepository}/releases/download/channel-{channel}/{channel}.json";
+        try
+        {
+            using var giteeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            giteeTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var giteeUpdate = await FetchManifestAsync(giteeUri, channel, preferGiteeAsset: true, giteeTimeout.Token);
+            if (giteeUpdate is not null) return giteeUpdate;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Gitee unavailable, timed out, or manifest not yet synced; fall back to GitHub.
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
-        cancellationToken = timeout.Token;
-        var uri = $"https://github.com/{Repository}/releases/download/channel-{channel}/{channel}.json";
+        var githubUri = $"https://github.com/{Repository}/releases/download/channel-{channel}/{channel}.json";
+        return await FetchManifestAsync(githubUri, channel, preferGiteeAsset: false, timeout.Token);
+    }
+
+    private async Task<AvailableUpdate?> FetchManifestAsync(
+        string uri, string channel, bool preferGiteeAsset, CancellationToken cancellationToken)
+    {
         using var response = await Client.GetAsync(uri, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
@@ -148,6 +174,17 @@ internal sealed class UpdateService
                 : null);
         if (asset is null) return null;
         VerifyChannelSignature(manifest, ConfiguredManifestPublicKeyPem);
+        if (preferGiteeAsset)
+        {
+            asset = new UpdateAsset
+            {
+                Runtime = asset.Runtime,
+                FileName = asset.FileName,
+                Url = $"https://gitee.com/{GiteeRepository}/releases/download/v{manifest.Version}/{asset.FileName}",
+                Sha256 = asset.Sha256,
+                Size = asset.Size
+            };
+        }
         ValidateAsset(asset, manifest.Version);
         return new(manifest, asset);
     }
@@ -196,13 +233,15 @@ internal sealed class UpdateService
     internal static void ValidateAsset(UpdateAsset asset, string version)
     {
         const StringComparison pathComparison = StringComparison.OrdinalIgnoreCase;
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri)
-            || !AcceptedRepositories.Any(repository => uri.AbsolutePath.Equals($"/{repository}/releases/download/v{version}/{asset.FileName}", pathComparison))
-            || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal))
+        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri))
             throw new UpdateException(UpdateErrorCodes.PackageVersionMismatch, "Update package does not match manifest version.");
-        if (uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
-            || !AcceptedRepositories.Any(repository => uri.AbsolutePath.StartsWith($"/{repository}/releases/download/", pathComparison))
-            || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+        var isGitHub = uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            && AcceptedRepositories.Any(repository => uri.AbsolutePath.Equals($"/{repository}/releases/download/v{version}/{asset.FileName}", pathComparison));
+        var isGitee = uri.Host.Equals("gitee.com", StringComparison.OrdinalIgnoreCase)
+            && uri.AbsolutePath.Equals($"/{GiteeRepository}/releases/download/v{version}/{asset.FileName}", pathComparison);
+        if ((!isGitHub && !isGitee) || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal))
+            throw new UpdateException(UpdateErrorCodes.PackageVersionMismatch, "Update package does not match manifest version.");
+        if (uri.Scheme != "https" || (!isGitHub && !isGitee) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
             throw new UpdateException(UpdateErrorCodes.PackageSourceInvalid, "Update package source URL is invalid.");
         if (asset.FileName != Path.GetFileName(asset.FileName) || asset.FileName.IndexOfAny(['/', '\\', ':']) >= 0 || string.IsNullOrWhiteSpace(asset.FileName) || asset.Size <= 0 || asset.Size > 2L * 1024 * 1024 * 1024 || asset.Sha256.Length != 64 || !asset.Sha256.All(Uri.IsHexDigit))
             throw new UpdateException(UpdateErrorCodes.PackageMetadataInvalid, "Update package metadata is invalid.");
@@ -224,6 +263,30 @@ internal sealed class UpdateService
     public async Task<string> DownloadAsync(AvailableUpdate update, IProgress<UpdateProgress>? progress = null,
         CancellationToken cancellationToken = default, string? directory = null)
     {
+        try
+        {
+            return await DownloadCoreAsync(update, progress, cancellationToken, directory);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+            && ex is HttpRequestException or IOException
+            && Uri.TryCreate(update.Asset.Url, UriKind.Absolute, out var uri)
+            && uri.Host.Equals("gitee.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var githubAsset = new UpdateAsset
+            {
+                Runtime = update.Asset.Runtime,
+                FileName = update.Asset.FileName,
+                Url = $"https://github.com/{Repository}/releases/download/v{update.Manifest.Version}/{update.Asset.FileName}",
+                Sha256 = update.Asset.Sha256,
+                Size = update.Asset.Size
+            };
+            return await DownloadCoreAsync(new AvailableUpdate(update.Manifest, githubAsset), progress, cancellationToken, directory);
+        }
+    }
+
+    private async Task<string> DownloadCoreAsync(AvailableUpdate update, IProgress<UpdateProgress>? progress = null,
+        CancellationToken cancellationToken = default, string? directory = null)
+    {
         var asset = update.Asset; ValidateAsset(asset, update.Manifest.Version);
         directory ??= DownloadDirectory(update.Manifest.Version, asset.FileName);
         Directory.CreateDirectory(directory);
@@ -239,7 +302,7 @@ internal sealed class UpdateService
             if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
             {
                 File.Delete(partial); existing = 0;
-                return await DownloadAsync(update, progress, cancellationToken, directory);
+                return await DownloadCoreAsync(update, progress, cancellationToken, directory);
             }
             response.EnsureSuccessStatusCode();
             var resumed = response.StatusCode == System.Net.HttpStatusCode.PartialContent && existing > 0;
