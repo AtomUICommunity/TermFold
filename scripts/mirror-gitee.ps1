@@ -46,7 +46,12 @@ function Invoke-Gitee {
     param([string]$Method = 'Get', [string]$Uri, [hashtable]$Form, [int]$TimeoutSec = 60)
     $sep = if ($Uri.Contains('?')) { '&' } else { '?' }
     $params = @{ Method = $Method; Uri = "$Uri${sep}access_token=$token"; TimeoutSec = $TimeoutSec }
-    if ($Form) { $params.Form = $Form }
+    # Gitee reads plain fields only from an urlencoded body: it reports every field of a PowerShell
+    # multipart form as missing. Multipart is used only when a file is attached.
+    if ($Form) {
+        if ($Form.Values | Where-Object { $_ -is [IO.FileInfo] }) { $params.Form = $Form }
+        else { $params.Body = $Form; $params.ContentType = 'application/x-www-form-urlencoded' }
+    }
     try { Invoke-RestMethod @params }
     catch {
         $status = $_.Exception.Response.StatusCode.value__
@@ -168,7 +173,16 @@ try {
             Write-Host "Uploading $($File.Name) ($size), attempt $attempt..."
             $watch = [Diagnostics.Stopwatch]::StartNew()
             try {
-                Invoke-Gitee -Method Post -Uri "$api/releases/$ReleaseId/attach_files" -Form @{ file = $File } -TimeoutSec $UploadTimeoutSeconds | Out-Null
+                # curl, as the bash mirror that worked used: Gitee rejects PowerShell's multipart encoding.
+                # The token is passed through a curl config file so it never shows in a process list.
+                $cfg = Join-Path $work 'curl-token.cfg'
+                Set-Content -Path $cfg -Value "form = `"access_token=$token`"" -NoNewline
+                $curl = if ($IsWindows) { 'curl.exe' } else { 'curl' }
+                $out = & $curl -sS --fail-with-body -X POST "$api/releases/$ReleaseId/attach_files" `
+                    -K $cfg -F "file=@$($File.FullName)" --max-time $UploadTimeoutSeconds `
+                    --speed-limit 1024 --speed-time 120 -H 'Expect:' 2>&1
+                Remove-Item $cfg -ErrorAction SilentlyContinue
+                if ($LASTEXITCODE -ne 0) { throw "curl exit ${LASTEXITCODE}: $(Hide-Token ($out -join ' '))" }
                 $speed = $File.Length / 1KB / [Math]::Max($watch.Elapsed.TotalSeconds, 0.001)
                 Write-Host ("Uploaded {0} in {1:N0}s ({2:N0} KB/s)." -f $File.Name, $watch.Elapsed.TotalSeconds, $speed)
                 foreach ($old in $existing) { Invoke-Gitee -Method Delete -Uri "$api/releases/$ReleaseId/attach_files/$($old.id)" | Out-Null }
