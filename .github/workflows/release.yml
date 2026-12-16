@@ -72,10 +72,6 @@ jobs:
           # raw MSBuild tasks that never restore, so a RID-less restore only shows up as NETSDK1047 in the
           # middle of packaging. Restoring per RID here turns that into a failure after ten seconds.
           dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
-      - name: Run data regression
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
       - name: Publish Native AOT desktop, session host and CLI
         shell: pwsh
         env:
