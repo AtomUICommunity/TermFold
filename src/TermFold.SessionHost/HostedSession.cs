@@ -204,7 +204,10 @@ internal sealed class HostedSession
                             _replayBytes -= excess;
                         }
                     }
-                    if (reported.Directory is not null) Launch = Launch with { WorkingDirectory = reported.Directory };
+                    var dirChanged = reported.Directory is not null
+                        && !string.Equals(Launch.WorkingDirectory, reported.Directory,
+                            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+                    if (dirChanged) Launch = Launch with { WorkingDirectory = reported.Directory! };
                     if (reported.Title is not null) _oscTitle = reported.Title;
                     if (reported.AgentState is not null)
                     {
@@ -219,7 +222,9 @@ internal sealed class HostedSession
                         _agentState = "blocked";
                         _stateSource = "osc";
                     }
-                    if (reported.HasAny) _changed(InfoLocked());
+                    if (dirChanged || reported.Title is not null || reported.AgentState is not null
+                        || reported.CommandExitCode.HasValue || reported.Attention)
+                        _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }
             }

@@ -446,11 +446,13 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         // Unix fork succeeds before exec reports a missing program. Resolve and check before creating a PTY
         // so create/restart return an error rather than a misleading successful session.
         var executable = OperatingSystem.IsWindows() ? spec.Executable : ResolveUnixExecutable(spec);
+        var spawnEnv = BuildSpawnEnvironment(spec, pipeName);
+        var (spawnArgs, preparedEnv) = ShellIntegration.Prepare(executable, spec.Arguments.ToArray(), spawnEnv);
         // Porta.Pty's spawn executes native setup synchronously. Keep it off the accept/read continuation.
         var pty = await Task.Run(() => PtyProvider.SpawnAsync(new PtyOptions
         {
-            App = executable, CommandLine = spec.Arguments.ToArray(), Cwd = spec.WorkingDirectory,
-            Environment = BuildSpawnEnvironment(spec, pipeName),
+            App = executable, CommandLine = spawnArgs, Cwd = spec.WorkingDirectory,
+            Environment = preparedEnv,
             Cols = spec.Columns, Rows = spec.Rows, Name = "xterm-256color", UseAsyncIo = true, VerbatimCommandLine = false
         }, default));
         var stored = persistedSpec ?? spec;

@@ -20,6 +20,8 @@ jobs:
       channel: ${{ steps.version.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: version
         shell: pwsh
         env:
@@ -44,6 +46,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -120,6 +124,8 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: packages-*
@@ -206,11 +212,22 @@ jobs:
           repo="${GITEE_REPO}"
           package_dir="artifacts/releases/${RELEASE_VERSION}/packages"
 
-          # Ensure main branch and tags exist on Gitee (required by Gitee Releases API on a new/empty repo).
-          gitee_remote="https://oauth2:${GITEE_TOKEN}@gitee.com/${repo}.git"
-          git push --force "${gitee_remote}" "HEAD:refs/heads/main" >/dev/null 2>&1
-          git push --force "${gitee_remote}" "HEAD:refs/tags/${tag}" >/dev/null 2>&1
-          git push --force "${gitee_remote}" "HEAD:refs/tags/channel-${CHANNEL}" >/dev/null 2>&1
+          gitee_user=$(curl -fsSL "https://gitee.com/api/v5/user?access_token=${GITEE_TOKEN}" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin).get('login', ''))" 2>/dev/null || true)
+          if [ -z "$gitee_user" ]; then
+            echo "::error::Failed to authenticate with Gitee API using GITEE_TOKEN."
+            exit 1
+          fi
+
+          default_branch=$(curl -fsSL "https://gitee.com/api/v5/repos/${repo}?access_token=${GITEE_TOKEN}" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin).get('default_branch', 'master'))" 2>/dev/null || echo "master")
+          [ -n "$default_branch" ] || default_branch="master"
+
+          # Sync branch and tags to Gitee using the authenticated user (required for Gitee Releases API).
+          gitee_remote="https://${gitee_user}:${GITEE_TOKEN}@gitee.com/${repo}.git"
+          git push --force "${gitee_remote}" "HEAD:refs/heads/${default_branch}" 2>&1 | sed "s/${GITEE_TOKEN}/***/g"
+          git push --force "${gitee_remote}" "HEAD:refs/tags/${tag}" 2>&1 | sed "s/${GITEE_TOKEN}/***/g"
+          git push --force "${gitee_remote}" "HEAD:refs/tags/channel-${CHANNEL}" 2>&1 | sed "s/${GITEE_TOKEN}/***/g"
 
           sync_gitee_release() {
             local rel_tag="$1"
@@ -224,7 +241,7 @@ jobs:
             resp=$(curl -sS -X POST "https://gitee.com/api/v5/repos/${repo}/releases" \
               -F "access_token=${GITEE_TOKEN}" \
               -F "tag_name=${rel_tag}" \
-              -F "target_commitish=main" \
+              -F "target_commitish=${default_branch}" \
               -F "name=${rel_name}" \
               -F "body=${rel_body}" \
               -F "prerelease=${rel_pre}" || true)

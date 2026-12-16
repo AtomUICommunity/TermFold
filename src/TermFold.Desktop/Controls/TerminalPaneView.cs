@@ -38,8 +38,23 @@ internal sealed record TerminalPaneActions(
 /// </summary>
 internal sealed class TerminalPaneView : Border
 {
+    private readonly Border _marker;
+    private readonly Border _markerHit;
+    private readonly MenuItem _restoreTitleItem;
     public LineEdit TitleEditor { get; }
     public Control ContentControl { get; }
+
+    public void UpdateHeader(SessionInfo session, string displayTitle, Color markerColor, string statusTip)
+    {
+        if (!TitleEditor.IsFocused && !string.Equals(TitleEditor.Text, displayTitle, StringComparison.Ordinal))
+            TitleEditor.Text = displayTitle;
+        ToolTip.SetTip(TitleEditor, session.TitleSource == "manual"
+            ? Localization.Strings.T("Pane.EditorTipManual")
+            : Localization.Strings.T("Pane.EditorTipAuto"));
+        _restoreTitleItem.IsVisible = session.TitleSource == "manual";
+        _marker.Background = new SolidColorBrush(markerColor);
+        ToolTip.SetTip(_markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
+    }
 
     public TerminalPaneView(
         SessionInfo session,
@@ -72,16 +87,16 @@ internal sealed class TerminalPaneView : Border
         };
         headerChrome[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfacePaneHeader");
         headerChrome[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceLine");
-        var marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
-        var markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker, Cursor = new Cursor(StandardCursorType.Hand) };
-        ToolTip.SetTip(markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
-        markerHit.PointerPressed += (_, e) =>
+        _marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
+        _markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = _marker, Cursor = new Cursor(StandardCursorType.Hand) };
+        ToolTip.SetTip(_markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
+        _markerHit.PointerPressed += (_, e) =>
         {
             e.Handled = true;
             actions.Activate();
-            marker.Background = new SolidColorBrush(actions.CycleMarker());
+            _marker.Background = new SolidColorBrush(actions.CycleMarker());
         };
-        header.Children.Add(markerHit);
+        header.Children.Add(_markerHit);
 
         // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
         // Enter commits, Escape restores. No control swap means no layout jump.
@@ -264,17 +279,19 @@ internal sealed class TerminalPaneView : Border
                 Header = string.IsNullOrEmpty(hex) ? Localization.Strings.T("Settings.CjkFontDefault") : hex,
                 Icon = new PathIcon { Data = dotGeometry, Width = 10, Height = 10, Foreground = new SolidColorBrush(Color.Parse(preview)) }
             };
-            item.Click += (_, _) => marker.Background = new SolidColorBrush(actions.SetMarker(hex));
+            item.Click += (_, _) => _marker.Background = new SolidColorBrush(actions.SetMarker(hex));
             markerMenu.Items.Add(item);
         }
 
         var menuItems = new List<object> { copyItem, pasteItem, findItem, new Separator(), renameItem };
-        if (session.TitleSource == "manual")
+        _restoreTitleItem = new MenuItem
         {
-            var restoreTitle = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RestoreTitle"), Icon = ThemeTokens.Icon(AntDesignIconKind.UndoOutlined) };
-            restoreTitle.Click += async (_, _) => await actions.RestoreTitleAsync();
-            menuItems.Add(restoreTitle);
-        }
+            Header = Localization.Strings.T("Pane.Menu.RestoreTitle"),
+            Icon = ThemeTokens.Icon(AntDesignIconKind.UndoOutlined),
+            IsVisible = session.TitleSource == "manual"
+        };
+        _restoreTitleItem.Click += async (_, _) => await actions.RestoreTitleAsync();
+        menuItems.Add(_restoreTitleItem);
         menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, zoomItem, exportItem, new Separator(), restartItem });
         if (session.Launch.ResumeArguments.Count > 0)
         {

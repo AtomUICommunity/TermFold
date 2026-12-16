@@ -177,6 +177,17 @@ public sealed partial class MainWindow
         }
     }
 
+    private void UpdatePaneHeaders()
+    {
+        foreach (var (id, border) in _paneBorders)
+        {
+            if (border is not Controls.TerminalPaneView paneView) continue;
+            if (_sessions.FirstOrDefault(s => s.Id == id) is not { } session) continue;
+            var (_, statusTip) = PaneStatusAppearance(session);
+            paneView.UpdateHeader(session, DisplayPaneTitle(session), PaneMarkerColor(id), statusTip);
+        }
+    }
+
     private void CloseExitedPane(string id)
     {
         WorkspaceLayout.RemoveSession(_layout, id);
@@ -291,8 +302,8 @@ public sealed partial class MainWindow
         if (_zoomedSessionId is { } z && (!visibleIds.Contains(z) || visibleIds.Count <= 1))
             _zoomedSessionId = null;
         var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + $"|z:{_zoomedSessionId}|h:{_settings.ShowPaneHeaderActions}|hs:{_settings.HideSinglePaneHeader}|" + string.Join('|', visibleIds
-            .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid}:{s.Name}:{s.OscTitle}:{s.TitleSource}:{s.AgentState}:{s.LastCommandExitCode}:{s.State}:{s.ExitCode}:{s.RestoredFromState}"; }));
-        if (_workspaceKey == key) { UpdatePaneHighlights(); return; }
+            .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid == 0}:{(s.State == "exited" ? "exited" : "live")}:{s.RestoredFromState}"; }));
+        if (_workspaceKey == key) { UpdatePaneHighlights(); UpdatePaneHeaders(); return; }
         _workspaceKey = key;
         var area = C<Grid>("TerminalArea");
         foreach (var id in _terminals.Keys.Where(id => !visibleIds.Contains(id)).ToList()) ReleaseTerminal(id);
