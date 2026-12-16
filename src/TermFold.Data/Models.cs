@@ -48,6 +48,8 @@ public sealed class AppSettings
     /// 1% of one core lower idle CPU on a 1440x900 window.
     /// </summary>
     public bool CursorBlink { get; set; } = true;
+    /// <summary>Interface motion (notices, panes, dialogs). Off applies every end state at once.</summary>
+    public bool EnableAnimations { get; set; } = true;
     public string TerminalBackground { get; set; } = "theme";
     /// <summary>ANSI 16-color terminal palette id ("auto" follows Light/Dark theme).</summary>
     public string TerminalColorScheme { get; set; } = "auto";

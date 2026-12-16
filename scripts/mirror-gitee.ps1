@@ -1,0 +1,182 @@
+<#
+.SYNOPSIS
+Mirrors one GitHub release's packages to the Gitee release mirror.
+
+.DESCRIPTION
+Run it from a machine in mainland China: uploads from GitHub-hosted runners to Gitee crawl at
+10-15 KB/s (see docs/gitee-mirror-plan.md). The Gitee repository carries packages only, never
+source: every tag points at one README-only commit whose hash is the same on every run.
+
+Re-running is safe. Packages already on the Gitee release are skipped, so a re-run only uploads
+what is missing. Manifests go last, after every package is up, so a manifest never names a file
+that is not there. The Gitee channel release is only moved when the GitHub channel already
+points at this version, so mirroring an old version never rolls the channel back.
+
+Needs: pwsh 7, git, and gh signed in to GitHub (or GH_TOKEN set). The Gitee personal access
+token is read from the GITEE_TOKEN environment variable, never from a parameter, so it stays
+out of shell history.
+
+.EXAMPLE
+$env:GITEE_TOKEN = '<token>'
+./scripts/mirror-gitee.ps1                 # the version in version.json
+./scripts/mirror-gitee.ps1 -Version 0.2.51
+#>
+param(
+    [string]$Version,
+    [string]$GitHubRepository = 'AtomUICommunity/TermFold',
+    [string]$GiteeRepository = $(if ($env:GITEE_REPO) { $env:GITEE_REPO } else { 'yuexiaobai/term-fold' }),
+    [int]$UploadTimeoutSeconds = 1800,
+    [int]$Attempts = 4
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+
+$token = $env:GITEE_TOKEN
+if (-not $token) { throw 'Set the GITEE_TOKEN environment variable to a Gitee personal access token.' }
+if (-not $Version) { $Version = (Get-Content (Join-Path $root 'version.json') -Raw | ConvertFrom-Json).version }
+$Version = $Version.TrimStart('v')
+$tag = "v$Version"
+$channel = if ($Version -match '-preview\.') { 'preview' } else { 'stable' }
+$api = "https://gitee.com/api/v5/repos/$GiteeRepository"
+
+# Keeps the token out of anything that gets printed.
+function Hide-Token([string]$Text) { if ($Text) { $Text.Replace($token, '***') } else { $Text } }
+
+function Invoke-Gitee {
+    param([string]$Method = 'Get', [string]$Uri, [hashtable]$Form, [int]$TimeoutSec = 60)
+    $sep = if ($Uri.Contains('?')) { '&' } else { '?' }
+    $params = @{ Method = $Method; Uri = "$Uri${sep}access_token=$token"; TimeoutSec = $TimeoutSec }
+    if ($Form) { $params.Form = $Form }
+    try { Invoke-RestMethod @params }
+    catch {
+        $status = $_.Exception.Response.StatusCode.value__
+        if ($Method -eq 'Get' -and $status -eq 404) { return $null }
+        throw "Gitee $Method $Uri failed: $(Hide-Token $_.Exception.Message)"
+    }
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) "termfold-gitee-$Version-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+New-Item -ItemType Directory $work | Out-Null
+try {
+    # 1. Packages from the GitHub release: Windows and macOS installers, their checksums and the manifests.
+    # Downloads from GitHub drop mid-file on mainland networks, so fetch each asset with curl, resuming
+    # (-C -) from where the last try stopped until the size matches. curl honours HTTPS_PROXY.
+    $patterns = '*win-x64.zip', '*win-x64-setup.exe', '*win-x64*.sha256', '*osx-arm64.dmg', '*osx-arm64.dmg.sha256', '*.json'
+    $packageDir = Join-Path $work 'packages'
+    New-Item -ItemType Directory $packageDir | Out-Null
+    $assetJson = gh release view $tag --repo $GitHubRepository --json assets
+    if ($LASTEXITCODE -ne 0) { throw "GitHub release $tag was not found." }
+    $assets = @(($assetJson | ConvertFrom-Json).assets | Where-Object { $n = $_.name; $patterns.Where({ $n -like $_ }).Count })
+    Write-Host "Downloading $($assets.Count) $tag assets from GitHub ($GitHubRepository)..."
+    foreach ($asset in $assets) {
+        $target = Join-Path $packageDir $asset.name
+        for ($try = 1; ; $try++) {
+            & curl -fsSL --connect-timeout 30 --retry 3 --retry-all-errors -C - -o $target $asset.url
+            if ((Test-Path $target) -and (Get-Item $target).Length -eq $asset.size) { break }
+            if ($try -ge 10) { throw "Could not download $($asset.name) from GitHub after $try tries." }
+            Write-Host "  $($asset.name): $((Get-Item $target -ErrorAction SilentlyContinue).Length ?? 0)/$($asset.size) bytes, resuming..."
+            Start-Sleep -Seconds 5
+        }
+        Write-Host "  $($asset.name) ($('{0:N1}' -f ($asset.size / 1MB)) MB)"
+    }
+    $all = @(Get-ChildItem $packageDir -File)
+    $packages = @($all | Where-Object Extension -ne '.json' | Sort-Object Length)
+    $manifests = @($all | Where-Object Extension -eq '.json')
+    if (-not $packages) { throw "No packages found on GitHub release $tag." }
+
+    # 2. Mirror the channel only if GitHub's channel already points at this version.
+    $channelDir = Join-Path $work 'channel'
+    gh release download "channel-$channel" --repo $GitHubRepository --dir $channelDir --pattern "$channel.json" 2>$null
+    $channelManifest = Join-Path $channelDir "$channel.json"
+    $channelAdvanced = (Test-Path $channelManifest) -and ((Get-Content $channelManifest -Raw | ConvertFrom-Json).version -eq $Version)
+    Write-Host "GitHub channel $channel $(if ($channelAdvanced) { "is at $Version; Gitee channel will follow." } else { "is not at $Version; Gitee channel stays as is." })"
+
+    # 3. Tags on Gitee point at one fixed README-only commit; the Releases API needs them to exist.
+    $user = (Invoke-Gitee -Uri 'https://gitee.com/api/v5/user').login
+    if (-not $user) { throw 'GITEE_TOKEN was rejected by Gitee.' }
+    $repoInfo = Invoke-Gitee -Uri $api
+    if (-not $repoInfo) { throw "Gitee repository $GiteeRepository was not found." }
+    $branch = if ($repoInfo.default_branch) { $repoInfo.default_branch } else { 'master' }
+
+    $mirror = Join-Path $work 'mirror'
+    git init -q $mirror
+    @(
+        '# TermFold release mirror'
+        ''
+        'This repository only hosts TermFold release packages for faster downloads in mainland China.'
+        "Download them from the Releases page. Source code lives on GitHub: https://github.com/$GitHubRepository"
+    ) | ForEach-Object { "$_`n" } | Join-String | ForEach-Object {
+        # LF and no BOM on every OS, so the commit hash is the same wherever the script runs.
+        [IO.File]::WriteAllText((Join-Path $mirror 'README.md'), $_, [Text.UTF8Encoding]::new($false))
+    }
+    git -C $mirror -c core.autocrlf=false add README.md
+    $tree = git -C $mirror write-tree
+    $identity = @{
+        GIT_AUTHOR_NAME = 'TermFold Release'; GIT_AUTHOR_EMAIL = 'release@termfold.invalid'
+        GIT_COMMITTER_NAME = 'TermFold Release'; GIT_COMMITTER_EMAIL = 'release@termfold.invalid'
+        GIT_AUTHOR_DATE = '2026-01-01T00:00:00Z'; GIT_COMMITTER_DATE = '2026-01-01T00:00:00Z'
+    }
+    # The token travels in an environment-provided header, not in the remote URL on the command line.
+    $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${user}:$token"))
+    $identity += @{ GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'http.extraHeader'; GIT_CONFIG_VALUE_0 = "Authorization: Basic $basic" }
+    $saved = @{}
+    foreach ($k in $identity.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $identity[$k]) }
+    try {
+        $commit = (git -C $mirror commit-tree $tree -m 'Release mirror').Trim()
+        $remote = "https://gitee.com/$GiteeRepository.git"
+        $refs = @("${commit}:refs/heads/$branch", "${commit}:refs/tags/$tag")
+        if ($channelAdvanced) { $refs += "${commit}:refs/tags/channel-$channel" }
+        git -C $mirror push -q --force $remote @refs
+        if ($LASTEXITCODE -ne 0) { throw 'Pushing the mirror tags to Gitee failed.' }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+
+    function Get-GiteeRelease([string]$RelTag, [string]$Name, [string]$Body, [bool]$Prerelease) {
+        $rel = Invoke-Gitee -Uri "$api/releases/tags/$RelTag"
+        if (-not $rel -or -not $rel.id) {
+            $rel = Invoke-Gitee -Method Post -Uri "$api/releases" -Form @{
+                tag_name = $RelTag; target_commitish = $branch; name = $Name; body = $Body
+                prerelease = $Prerelease.ToString().ToLowerInvariant()
+            }
+        }
+        if (-not $rel.id) { throw "Could not create or find Gitee release $RelTag." }
+        $rel.id
+    }
+
+    # Uploads one file. Packages already present are skipped (a version's packages never change);
+    # a manifest is replaced, new one first, so it is never missing.
+    function Send-GiteeFile([string]$ReleaseId, [IO.FileInfo]$File) {
+        $existing = @(Invoke-Gitee -Uri "$api/releases/$ReleaseId/attach_files" | Where-Object name -eq $File.Name)
+        if ($existing -and $File.Extension -ne '.json') { Write-Host "$($File.Name) already on Gitee; skipping."; return }
+        for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+            $size = '{0:N1} MB' -f ($File.Length / 1MB)
+            Write-Host "Uploading $($File.Name) ($size), attempt $attempt..."
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            try {
+                Invoke-Gitee -Method Post -Uri "$api/releases/$ReleaseId/attach_files" -Form @{ file = $File } -TimeoutSec $UploadTimeoutSeconds | Out-Null
+                $speed = $File.Length / 1KB / [Math]::Max($watch.Elapsed.TotalSeconds, 0.001)
+                Write-Host ("Uploaded {0} in {1:N0}s ({2:N0} KB/s)." -f $File.Name, $watch.Elapsed.TotalSeconds, $speed)
+                foreach ($old in $existing) { Invoke-Gitee -Method Delete -Uri "$api/releases/$ReleaseId/attach_files/$($old.id)" | Out-Null }
+                return
+            } catch {
+                Write-Warning $_.Exception.Message
+                if ($attempt -lt $Attempts) { Start-Sleep -Seconds (15 * $attempt) }
+            }
+        }
+        throw "Failed to upload $($File.Name) to Gitee after $Attempts attempts. Re-run to resume."
+    }
+
+    # 4. Packages first, manifests last.
+    $releaseId = Get-GiteeRelease $tag "TermFold $Version" "Mirrored from GitHub release $tag ($channel)." ($channel -eq 'preview')
+    foreach ($file in $packages) { Send-GiteeFile $releaseId $file }
+    foreach ($file in $manifests) { Send-GiteeFile $releaseId $file }
+
+    if ($channelAdvanced) {
+        $channelId = Get-GiteeRelease "channel-$channel" "$channel update channel" 'Machine-readable update channel mirrored from GitHub.' $true
+        Send-GiteeFile $channelId (Get-Item $channelManifest)
+    }
+    Write-Host "Mirrored $tag to https://gitee.com/$GiteeRepository/releases/tag/$tag"
+} finally {
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+}

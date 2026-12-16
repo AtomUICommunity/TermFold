@@ -3,7 +3,8 @@ using AtomUI.Desktop.Controls;
 using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
-using TermFold.Data;
+using TermFold.Data;
+using TermFold.Protocol;
 
 namespace TermFold.Desktop;
 
@@ -116,7 +117,7 @@ public sealed partial class MainWindow
             SaveWorkspaceSnapshot();
             foreach (var id in PaneLayout.SessionIds(workspace.Panes).ToArray())
             {
-                if (_sessions.Any(s => s.Id == id && s.State == "running")) await _client.StopAsync(id);
+                if (_sessions.Any(s => s.Id == id && s.State == SessionStates.Running)) await _client.StopAsync(id);
                 await _client.DeleteAsync(id); ReleaseTerminal(id);
                 _sessions.RemoveAll(s => s.Id == id);
             }

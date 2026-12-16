@@ -29,7 +29,7 @@ public sealed record SessionInfo
     public required IReadOnlyList<string> Arguments { get; init; }
     public required string WorkingDirectory { get; init; }
     public int Pid { get; init; }
-    public string State { get; init; } = "running";
+    public string State { get; init; } = SessionStates.Running;
     public int? ExitCode { get; init; }
     public int ExitSignal { get; init; }
     public bool RestoredFromState { get; init; }
@@ -57,6 +57,25 @@ public sealed record OutputFrame(long Offset, byte[] Data);
 public sealed record ExitFrame(int ExitCode, int ExitSignal);
 public sealed record AttachResult(SessionInfo Session, long ReplayStart, long ReplayEnd);
 public sealed record SessionEvent(string Kind, IReadOnlyList<SessionInfo>? Sessions = null, SessionInfo? Session = null, string? SessionId = null);
+
+/// <summary>
+/// Values of <see cref="SessionInfo.State"/>. Strings on the wire, so a host and a desktop of different
+/// versions keep understanding each other; named here so no caller spells one by hand.
+/// </summary>
+public static class SessionStates
+{
+    public const string Running = "running";
+    public const string Exited = "exited";
+}
+
+/// <summary>Values of <see cref="SessionInfo.AgentState"/>, as reported by shell integration (OSC 133 and friends).</summary>
+public static class AgentStates
+{
+    public const string Working = "working";
+    public const string Idle = "idle";
+    /// <summary>Waiting for the user: a prompt, a confirmation, a permission request.</summary>
+    public const string Blocked = "blocked";
+}
 
 public static class ErrorCodes
 {

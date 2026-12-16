@@ -574,6 +574,10 @@ namespace Iciclecreek.Terminal
         /// <see cref="PrimaryGlyphMap"/> -- so no run takes the fast path and nothing is gained by
         /// splitting.</para>
         /// </remarks>
+        /// <summary>Unicode private-use codepoints: where Nerd Fonts and Powerline put their icons.</summary>
+        internal static bool IsPrivateUseCodePoint(int codePoint)
+            => (codePoint >= 0xE000 && codePoint <= 0xF8FF) || codePoint >= 0xF0000;
+
         private static bool NeedsFallback(BufferCell cell, global::Avalonia.Media.Fonts.Tables.Cmap.CharacterToGlyphMap? map)
         {
             if (cell.ClusterId != 0 || cell.CodePoint <= 0)
@@ -4542,6 +4546,24 @@ namespace Iciclecreek.Terminal
                     text = textBuilder.ToString();
                     if (blockRun)
                         blocks = blockCodePoints.ToArray();
+
+                    // A Nerd Font icon followed by a blank takes that blank as well, as Windows
+                    // Terminal does: Oh My Posh and friends print "icon space", and squeezing the
+                    // icon into one cell drew it at a fraction of its size. Taken into the run so
+                    // the blank's background is painted before the glyph, never over it.
+                    if (fallbackRun && cellCount == 1 && IsPrivateUseCodePoint(cell.CodePoint)
+                        && x < line.Length && x < _terminal.Cols)
+                    {
+                        var next = line[x];
+                        if (next.Width == 1 && next.ClusterId == 0 && (next.CodePoint == 0 || next.CodePoint == ' ')
+                            && next.Attributes == cell.Attributes
+                            && CoveredByBackdrop(painted, x, x + 1) == runHasBackdrop
+                            && !(hasSizedRuns && line.TryGetSizedRunAt(x, out _)))
+                        {
+                            cellCount = 2;
+                            x++;
+                        }
+                    }
                 }
                 else if (cell.Width == 2)
                 {
@@ -4646,7 +4668,7 @@ namespace Iciclecreek.Terminal
                     if (td == null)
                     {
                         if (fallbackRun)
-                            glyphs = TryBuildFallbackGlyphRun(cell.CodePoint, text, style, weight);
+                            glyphs = TryBuildFallbackGlyphRun(cell.CodePoint, text, cellCount, style, weight);
                         else if (!LigaturesWantShaping(text, style, weight))
                             glyphs = TryBuildGlyphRun(text, cellCount, style, weight);
                     }

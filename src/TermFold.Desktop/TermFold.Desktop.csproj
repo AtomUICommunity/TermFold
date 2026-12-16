@@ -22,8 +22,8 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <ProjectReference Include="../../third_party/Iciclecreek.Avalonia.Terminal/Iciclecreek.Avalonia.Terminal.csproj" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-    <PackageReference Include="AtomUI.Desktop.Controls" Version="6.3.3" />
-    <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.3.3" />
+    <PackageReference Include="AtomUI.Desktop.Controls" Version="6.3.5" />
+    <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.3.5" />
     <ProjectReference Include="../TermFold.Data/TermFold.Data.csproj" />
     <ProjectReference Include="../TermFold.Sessions/TermFold.Sessions.csproj" />
     <!-- The app resolves the host at AppContext.BaseDirectory/host (SessionClient), so the reference only has
@@ -41,6 +41,7 @@
   <ItemGroup>
     <!-- Colour presets compiled into a theme package; registered from Program.BuildAvaloniaApp. -->
     <AtomUIThemeDefinition Include="Themes/*.theme.xml" />
+    <InternalsVisibleTo Include="TermFold.Tests" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

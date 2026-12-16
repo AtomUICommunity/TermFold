@@ -31,7 +31,7 @@ public sealed partial class MainWindow
             var detail = Localization.Strings.F("Recovery.StaleHostDetail", hostVersion ?? Localization.Strings.T("Pane.Menu.UnknownExit"), appVersion ?? Localization.Strings.T("Pane.Menu.UnknownExit"));
             // The host outlives the UI on purpose (tray close keeps sessions), so an idle host left over
             // from a previous build is replaced automatically; running sessions defer it until they exit.
-            if (_sessions.All(session => session.State != "running"))
+            if (_sessions.All(session => session.State != SessionStates.Running))
             {
                 Notice(Localization.Strings.F("Recovery.SwitchingHost", detail));
                 await RestartIdleHostAsync();
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
 
     private async Task RestartIdleHostAsync()
     {
-        if (_sessions.Any(s => s.State == "running")) { Notice(Localization.Strings.T("Recovery.RunningStopsRestart")); return; }
+        if (_sessions.Any(s => s.State == SessionStates.Running)) { Notice(Localization.Strings.T("Recovery.RunningStopsRestart")); return; }
         await _refreshGate.WaitAsync();
         try
         {
@@ -63,13 +63,12 @@ public sealed partial class MainWindow
         await CheckHostVersionAsync();
     }
 
-    private bool ShouldCloseExited(SessionInfo session) => session.State == "exited"
-        && (session.RestoredFromState ? _settings.RestoreOnHostRestart == "never"
-            : _settings.CloseOnExit == "always" || (_settings.CloseOnExit == "graceful" && session.ExitCode == 0));
+    private bool ShouldCloseExited(SessionInfo session) =>
+        SessionPolicies.ShouldCloseExited(session, _settings.CloseOnExit, _settings.RestoreOnHostRestart);
 
     private async Task HandleRestoredSessionsAsync()
     {
-        var restored = _sessions.Where(s => s.RestoredFromState && s.State == "exited" && _restorationHandled.Add(s.Id)).ToArray();
+        var restored = _sessions.Where(s => s.RestoredFromState && s.State == SessionStates.Exited && _restorationHandled.Add(s.Id)).ToArray();
         if (restored.Length == 0) return;
         foreach (var session in restored) ReleaseTerminal(session.Id);
         _workspaceKey = "";
@@ -104,7 +103,7 @@ public sealed partial class MainWindow
 
     private async Task RestartSessionAsync(string id, bool resume = false)
     {
-        if (_sessions.Any(s => s.Id == id && s.State == "running")
+        if (_sessions.Any(s => s.Id == id && s.State == SessionStates.Running)
             && !await ConfirmAsync(Localization.Strings.T(resume ? "Recovery.ResumeTitle" : "Recovery.RestartTitle"), Localization.Strings.T(resume ? "Recovery.ResumeConfirm" : "Recovery.RestartConfirm"))) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
@@ -118,7 +117,7 @@ public sealed partial class MainWindow
     private async Task RestartWorkspaceAsync(WorkspacePaneState workspace)
     {
         var ids = PaneLayout.SessionIds(workspace.Panes).ToArray();
-        if (ids.Any(id => _sessions.Any(s => s.Id == id && s.State == "running"))
+        if (ids.Any(id => _sessions.Any(s => s.Id == id && s.State == SessionStates.Running))
             && !await ConfirmAsync(Localization.Strings.T("Recovery.RestartAllTitle"), Localization.Strings.T("Recovery.RestartAllConfirm"))) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
@@ -133,7 +132,7 @@ public sealed partial class MainWindow
     private async Task<bool> ConfirmCloseSessionsAsync(IEnumerable<string> ids)
     {
         var selected = ids.ToHashSet();
-        var count = _sessions.Count(s => selected.Contains(s.Id) && s.State == "running");
+        var count = _sessions.Count(s => selected.Contains(s.Id) && s.State == SessionStates.Running);
         if (!_settings.ConfirmCloseRunningSessions || count == 0) return true;
         var dialog = new FormDialog(Localization.Strings.T("Recovery.CloseRunningTitle"), 460);
         dialog.Note(Localization.Strings.F("Recovery.CloseRunningNote", count));

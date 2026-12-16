@@ -52,6 +52,11 @@ jobs:
       # MSBuild tasks that never restore, so a RID-less restore only surfaces as NETSDK1047 late.
       - run: dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
       - run: dotnet build TermFold.slnx -c Release --no-restore
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          dotnet test tests/TermFold.Tests/TermFold.Tests.csproj -c Release --logger "trx;LogFileName=unit.trx" --results-directory "${{ runner.temp }}/termfold-evidence/unit"
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
       - name: Run data and session regression runners
         shell: pwsh
         env:

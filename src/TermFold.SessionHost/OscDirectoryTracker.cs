@@ -1,3 +1,4 @@
+using TermFold.Protocol;
 namespace TermFold.SessionHost;
 
 /// <summary>
@@ -75,7 +76,7 @@ internal sealed class OscDirectoryTracker
             n.Directory ?? current.Directory,
             n.Title ?? current.Title,
             n.AgentState ?? current.AgentState,
-            n.CommandExitCode ?? (n.AgentState == "working" ? null : current.CommandExitCode),
+            n.CommandExitCode ?? (n.AgentState == AgentStates.Working ? null : current.CommandExitCode),
             current.Attention || n.Attention);
     }
 
@@ -126,9 +127,9 @@ internal sealed class OscDirectoryTracker
             if (parts.Length == 0 || parts[0].Length == 0) return null;
             return parts[0] switch
             {
-                "A" => new OscObservation(AgentState: "idle"),
-                "B" or "C" => new OscObservation(AgentState: "working"),
-                "D" => new OscObservation(AgentState: "idle", CommandExitCode: parts.Length > 1 && int.TryParse(parts[1], out var code) ? code : 0),
+                "A" => new OscObservation(AgentState: AgentStates.Idle),
+                "B" or "C" => new OscObservation(AgentState: AgentStates.Working),
+                "D" => new OscObservation(AgentState: AgentStates.Idle, CommandExitCode: parts.Length > 1 && int.TryParse(parts[1], out var code) ? code : 0),
                 _ => null
             };
         }

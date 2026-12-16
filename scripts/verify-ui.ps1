@@ -12,8 +12,16 @@ try {
     $env:GROUPWORKBENCH_DATA = $evidence
     $exe = Join-Path $root "src/TermFold.Desktop/bin/$Configuration/net10.0/TermFold.exe"
     $process = Start-Process -FilePath $exe -ArgumentList '--verify-ui' -WorkingDirectory $root -PassThru
-    if (-not $process.WaitForExit(90000)) { $process.Kill(); throw 'UI verification timed out. Inspect logs in the evidence folder.' }
     $resultPath = Join-Path $evidence 'verification/ui-result.json'
+    if (-not $process.WaitForExit(90000)) {
+        $process.Kill()
+        # A failed run writes its result and can then stay open: report that failure, not a bare timeout.
+        if (Test-Path $resultPath) {
+            $timedOut = Get-Content -Raw $resultPath | ConvertFrom-Json
+            if (-not $timedOut.Passed) { Write-Host $timedOut.Error; throw 'UI verification failed (the app did not exit afterwards).' }
+        }
+        throw 'UI verification timed out. Inspect logs in the evidence folder.'
+    }
     if (-not (Test-Path $resultPath)) {
         # The app can die before it opens its log: a Cli ProjectReference once copied termfold.deps.json next
         # to TermFold.exe and, on a case-insensitive filesystem, replaced the desktop app's own manifest.

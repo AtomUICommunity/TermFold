@@ -166,6 +166,9 @@ public sealed partial class MainWindow
         _ = RefreshGitStatusAsync(force: true);
     }
 
+    private readonly HashSet<string> _shownPanes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _shownExits = new(StringComparer.Ordinal);
+
     private void UpdatePaneHighlights()
     {
         // Classes keep the border brush on DynamicResource, so switching themes cannot leave stale colors.
@@ -219,19 +222,19 @@ public sealed partial class MainWindow
 
     private static (Color Color, string Tip) PaneStatusAppearance(SessionInfo session)
     {
-        if (session.State == "exited")
+        if (session.State == SessionStates.Exited)
         {
             return session.ExitCode is 0 or null
                 ? (Color.Parse("#6B7280"), Localization.Strings.T("Pane.Status.ExitedOk"))
                 : (Color.Parse("#EF4444"), Localization.Strings.F("Pane.Status.ExitedErr", session.ExitCode ?? -1));
         }
-        if (session.AgentState == "working")
+        if (session.AgentState == AgentStates.Working)
             return (Color.Parse("#3B82F6"), Localization.Strings.T("Pane.Status.Working"));
-        if (session.AgentState == "blocked")
+        if (session.AgentState == AgentStates.Blocked)
             return (Color.Parse("#F59E0B"), Localization.Strings.T("Pane.Status.Blocked"));
         if (session.LastCommandExitCode is { } code and not 0)
             return (Color.Parse("#EF4444"), Localization.Strings.F("Pane.Status.FailedCmd", code));
-        if (session.AgentState == "idle")
+        if (session.AgentState == AgentStates.Idle)
             return (Color.Parse("#22C55E"), Localization.Strings.T("Pane.Status.Idle"));
         return (Color.Parse("#6B7280"), Localization.Strings.T("Pane.Status.Unknown"));
     }
@@ -302,7 +305,7 @@ public sealed partial class MainWindow
         if (_zoomedSessionId is { } z && (!visibleIds.Contains(z) || visibleIds.Count <= 1))
             _zoomedSessionId = null;
         var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + $"|z:{_zoomedSessionId}|h:{_settings.ShowPaneHeaderActions}|hs:{_settings.HideSinglePaneHeader}|" + string.Join('|', visibleIds
-            .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid == 0}:{(s.State == "exited" ? "exited" : "live")}:{s.RestoredFromState}"; }));
+            .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid == 0}:{(s.State == SessionStates.Exited ? SessionStates.Exited : "live")}:{s.RestoredFromState}"; }));
         if (_workspaceKey == key) { UpdatePaneHighlights(); UpdatePaneHeaders(); return; }
         _workspaceKey = key;
         var area = C<Grid>("TerminalArea");
@@ -379,6 +382,12 @@ public sealed partial class MainWindow
                     RestartAsync: resume => Guard(() => RestartSessionAsync(id, resume)),
                     CloseAsync: () => Guard(() => CloseSessionAsync(id))));
 
+            // A pane fades in the first time it appears (new, split, or a workspace switch), and its exit
+            // banner the first time the session is seen exited; layout redraws rebuild views without replaying.
+            if (_shownPanes.Add(id)) _ = new AtomUI.Animations.FadeInMotion().PlayAsync(paneView);
+            if (paneView.ExitFooter is { } footer && _shownExits.Add(id))
+                _ = new AtomUI.Animations.MoveDownInMotion().PlayAsync(footer);
+            if (session.State != SessionStates.Exited) _shownExits.Remove(id);
             _paneBorders[id] = paneView;
             _paneTitles[id] = paneView.TitleEditor;
             if (content is TerminalControl) _terminalHosts[id] = paneView.HostGrid;

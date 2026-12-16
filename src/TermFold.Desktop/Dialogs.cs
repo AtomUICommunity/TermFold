@@ -26,6 +26,10 @@ internal sealed class FormSection
     private readonly StackPanel _extraContent = new() { Spacing = 10 };
     public Control Root { get; }
 
+    /// <summary>Raised when any field this section built changes; see <see cref="FormDialog.LiveActions"/>.</summary>
+    public event Action? Changed;
+    private void RaiseChanged() => Changed?.Invoke();
+
     public FormSection()
     {
         Fields.IsVisible = false;
@@ -55,6 +59,7 @@ internal sealed class FormSection
         TextBox input = multiline
             ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
             : new LineEdit { Text = value ?? "", PlaceholderText = hint };
+        input.TextChanged += (_, _) => RaiseChanged();
         Fields.Items.Add(new FormItem { LabelText = label, Content = input });
         return input;
     }
@@ -82,6 +87,7 @@ internal sealed class FormSection
             }
         };
         input.InnerRightContent = browse;
+        input.TextChanged += (_, _) => RaiseChanged();
         Fields.Items.Add(new FormItem { LabelText = label, Content = input });
         return input;
     }
@@ -89,6 +95,7 @@ internal sealed class FormSection
     public ChoiceField Select(string label, IEnumerable<string> items, int index = 0, bool searchable = false)
     {
         var field = new ChoiceField(items, index, searchable);
+        field.SelectionChanged += (_, _) => RaiseChanged();
         Fields.Items.Add(new FormItem { LabelText = label, Content = field.Control });
         return field;
     }
@@ -106,11 +113,17 @@ internal sealed class FormSection
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinWidth = 140
         };
+        input.ValueChanged += (_, _) => RaiseChanged();
         Fields.Items.Add(new FormItem { LabelText = label, Content = input });
         return input;
     }
 
-    public CheckBox Check(string label, bool value) => Add(new CheckBox { Content = label, IsChecked = value });
+    public CheckBox Check(string label, bool value)
+    {
+        var box = Add(new CheckBox { Content = label, IsChecked = value });
+        box.IsCheckedChanged += (_, _) => RaiseChanged();
+        return box;
+    }
 
     public void Note(string text) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } });
 }
@@ -159,7 +172,12 @@ internal sealed class FormDialog : Window
             }
             Close(false);
         }, RoutingStrategies.Tunnel);
-        Opened += (_, _) => this.GetLogicalDescendants().OfType<TextBox>().FirstOrDefault()?.Focus();
+        Opened += (_, _) =>
+        {
+            this.GetLogicalDescendants().OfType<TextBox>().FirstOrDefault()?.Focus();
+            // Ant Design's modal entrance: a short zoom from 0.2 opacity, following the EnableMotion token.
+            if (Content is Control body) _ = new AtomUI.Animations.ZoomInMotion().PlayAsync(body);
+        };
 
         // The footer sits outside the scroll area so Save/Reset stay visible in long forms.
         _actionBar = new StackPanel
@@ -193,6 +211,7 @@ internal sealed class FormDialog : Window
             _bodyHost.Child = _contentPadding;
         }
         var section = new FormSection();
+        section.Changed += () => SectionChanged?.Invoke();
         _tabs.Items.Add(new AtomUI.Desktop.Controls.TabItem
         {
             Header = header,
@@ -269,6 +288,83 @@ internal sealed class FormDialog : Window
         };
         _actions.Children.Add(cancel);
         _actions.Children.Add(ok);
+        _actionBar.IsVisible = true;
+    }
+
+    /// <summary>Raised when a field of any section changes.</summary>
+    private event Action? SectionChanged;
+
+    /// <summary>
+    /// Applies the form as it is edited instead of on Save: each change restarts a short debounce and then
+    /// runs <paramref name="apply"/>, so dragging a number or typing a colour applies once, at the end. A
+    /// value that does not validate shows its error here and applies nothing until it is fixed. The footer
+    /// keeps Reset and a Done button; closing the dialog applies anything still waiting.
+    /// </summary>
+    public void LiveActions(Func<Task> apply, Func<Task>? reset = null, int debounceMs = 250)
+    {
+        _rootSection.Changed += () => SectionChanged?.Invoke();
+        var status = new TextBlock { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center, Opacity = 0 };
+        var pending = false;
+        var applying = false;
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(debounceMs) };
+        async Task ApplyNowAsync()
+        {
+            timer.Stop();
+            if (!pending || applying) return;
+            pending = false; applying = true;
+            try
+            {
+                Serilog.Log.Debug("live settings: apply");
+                await apply();
+                Serilog.Log.Debug("live settings: applied");
+                _error.IsVisible = false;
+                status.Text = Localization.Strings.T("Dialog.AutoSaved");
+                status.Opacity = 1;
+            }
+            catch (Exception ex) { Serilog.Log.Warning(ex, "live settings: apply rejected"); ShowError(ex); status.Opacity = 0; }
+            finally { applying = false; }
+            if (pending) timer.Start();
+        }
+        timer.Tick += async (_, _) => await ApplyNowAsync();
+        // Reset fills every field programmatically; those changes must not each schedule an apply mid-reset.
+        var suppress = false;
+        // Controls report changes while they load their initial values, and an apply that re-themes the
+        // window re-templates them and reports again. Neither is an edit: listen only once the dialog has
+        // opened and settled, (the apply itself skips a form that matches the saved settings).
+        var armed = false;
+        Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => armed = true, Avalonia.Threading.DispatcherPriority.Background);
+        SectionChanged += () =>
+        {
+            if (suppress || !armed) return;
+            pending = true;
+            timer.Stop();
+            timer.Start();
+        };
+        Closing += (_, _) => { if (pending) _ = ApplyNowAsync(); };
+
+        _actions.Children.Clear();
+        _actions.Children.Add(status);
+        if (reset is not null)
+        {
+            var resetButton = new Button { Content = Localization.Strings.T("Dialog.Reset") };
+            resetButton.Click += async (_, _) =>
+            {
+                suppress = true;
+                try { await reset(); }
+                catch (Exception ex) { ShowError(ex); }
+                finally { suppress = false; }
+                pending = true;
+                await ApplyNowAsync();
+            };
+            _actions.Children.Add(resetButton);
+        }
+        var done = new Button { Content = Localization.Strings.T("Dialog.Done"), ButtonType = ButtonType.Primary, IsDefault = true };
+        done.Click += async (_, _) =>
+        {
+            await ApplyNowAsync();
+            if (!_error.IsVisible) Close(true);
+        };
+        _actions.Children.Add(done);
         _actionBar.IsVisible = true;
     }
 

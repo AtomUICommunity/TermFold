@@ -64,9 +64,20 @@
       <Setter Property="BorderThickness" Value="0,1,0,0"/>
       <Setter Property="Padding" Value="6,2"/>
     </Style>
+    <!-- Focus moves between panes with the border colour easing over AtomUI's Mid duration (200ms), and sidebar
+         rows ease their hover background over Fast (100ms). Transitions cannot bind a resource, so the token
+         values are written out. Brush transitions repaint only: no layout runs. -->
     <Style Selector="Border.pane-frame">
       <Setter Property="Background" Value="{DynamicResource SurfaceTerminal}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource SurfaceLine}"/>
+    </Style>
+    <!-- The "no-motion" class on the window is the interface-animations setting turned off. -->
+    <Style Selector=":is(Window):not(.no-motion) Border.pane-frame">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.2" Easing="CubicEaseOut"/>
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="Border.pane-frame.active">
       <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorPrimary}"/>
@@ -77,6 +88,13 @@
       <Setter Property="CornerRadius" Value="6"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="MinHeight" Value="28"/>
+    </Style>
+    <Style Selector=":is(Window):not(.no-motion) Border.nav-row">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.1"/>
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="Border.nav-row:pointerover">
       <Setter Property="Background" Value="{atom:SharedTokenResource ColorBgTextHover}"/>

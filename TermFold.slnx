@@ -8,6 +8,9 @@
     <Project Path="src/TermFold.Sessions/TermFold.Sessions.csproj" />
     <Project Path="src/TermFold.Setup/TermFold.Setup.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TermFold.Tests/TermFold.Tests.csproj" />
+  </Folder>
   <Folder Name="/third_party/">
     <Project Path="third_party/Iciclecreek.Avalonia.Terminal/Iciclecreek.Avalonia.Terminal.csproj" />
   </Folder>

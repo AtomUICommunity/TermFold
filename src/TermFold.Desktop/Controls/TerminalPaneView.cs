@@ -211,18 +211,35 @@ internal sealed class TerminalPaneView : Border
         Grid.SetRow(content, 1);
         pane.Children.Add(content);
 
-        if (session.State == "exited")
+        if (session.State == SessionStates.Exited)
         {
             var exitHint = session.Launch.ResumeArguments.Count > 0 ? Localization.Strings.T("Pane.ExitHintResume") : Localization.Strings.T("Pane.ExitHint");
-            var footer = new TextBlock
+            // Says WHY the pane is still here -- a non-zero exit is kept on purpose by the default
+            // "close on graceful exit" setting, which otherwise reads as "exit did nothing" -- and
+            // offers the two ways out as buttons, not only as keys.
+            var failed = session.ExitCode is not (0 or null);
+            var banner = new TextBlock
             {
-                Text = Localization.Strings.F("Pane.ExitedBanner", session.ExitCode?.ToString() ?? Localization.Strings.T("Pane.Menu.UnknownExit"), exitHint),
-                Classes = { session.ExitCode is 0 or null ? "secondary" : "error" },
-                Margin = new Thickness(8, 5),
+                Text = Localization.Strings.F("Pane.ExitedBanner", session.ExitCode?.ToString() ?? Localization.Strings.T("Pane.Menu.UnknownExit"), exitHint)
+                    + (failed ? "\n" + Localization.Strings.T("Pane.KeptOnError") : ""),
+                Classes = { failed ? "error" : "secondary" },
+                VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             };
+            var restartButton = new Button { Content = Localization.Strings.T("Pane.Restart"), SizeType = CustomizableSizeType.Small };
+            restartButton.Click += async (_, _) => await actions.RestartAsync(false);
+            var closeExitedButton = new Button { Content = Localization.Strings.T("Pane.Close"), SizeType = CustomizableSizeType.Small, ButtonType = ButtonType.Text };
+            closeExitedButton.Click += async (_, _) => await actions.CloseAsync();
+            var bannerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            bannerActions.Children.Add(restartButton);
+            bannerActions.Children.Add(closeExitedButton);
+            var footer = new DockPanel { Margin = new Thickness(8, 5), LastChildFill = true };
+            DockPanel.SetDock(bannerActions, Dock.Right);
+            footer.Children.Add(bannerActions);
+            footer.Children.Add(banner);
             Grid.SetRow(footer, 2);
             pane.Children.Add(footer);
+            ExitFooter = footer;
             Focusable = true;
             AddHandler(KeyDownEvent, async (_, e) =>
             {
@@ -306,7 +323,7 @@ internal sealed class TerminalPaneView : Border
         AddHandler(PointerPressedEvent, (_, e) =>
         {
             actions.Activate();
-            if (session.State == "exited" && e.Source is Visual source
+            if (session.State == SessionStates.Exited && e.Source is Visual source
                 && source != TitleEditor && !TitleEditor.IsVisualAncestorOf(source)
                 && source != headerActions && !headerActions.IsVisualAncestorOf(source))
             {
@@ -317,4 +334,6 @@ internal sealed class TerminalPaneView : Border
     }
 
     public Grid HostGrid => (Grid)Child!;
+    /// <summary>The exit banner and its actions, when the session has exited.</summary>
+    public Control? ExitFooter { get; private set; }
 }

@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using TermFold.Data;
 using AButton = AtomUI.Desktop.Controls.Button;
+using TermFold.Protocol;
 
 namespace TermFold.Desktop;
 public sealed partial class MainWindow
@@ -33,6 +34,9 @@ public sealed partial class MainWindow
         }
 
         Add(_settings.FontFamily);
+        // The stored default is Cascadia Mono, which Linux and macOS rarely have: the platform's own
+        // monospace font comes next, so the grid never falls through to a proportional face.
+        Add(PlatformMonospaceFont());
         Add(_settings.CjkFontFamily);
 
         if (!string.IsNullOrWhiteSpace(_settings.SymbolFontFamily))
@@ -59,7 +63,24 @@ public sealed partial class MainWindow
                 Add("Segoe UI Symbol");
         }
 
-        return chain.Count > 0 ? string.Join(", ", chain) : "Cascadia Mono";
+        return chain.Count > 0 ? string.Join(", ", chain) : PlatformMonospaceFont();
+    }
+
+    private static string? _platformMonospaceFont;
+
+    /// <summary>The first installed monospace font this OS ships with by default.</summary>
+    internal static string PlatformMonospaceFont()
+    {
+        if (_platformMonospaceFont is not null) return _platformMonospaceFont;
+        string[] candidates = OperatingSystem.IsWindows() ? ["Cascadia Mono", "Consolas"]
+            : OperatingSystem.IsMacOS() ? ["SF Mono", "Menlo", "Monaco"]
+            : ["Ubuntu Mono", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "monospace"];
+        try
+        {
+            var installed = Avalonia.Media.FontManager.Current.SystemFonts.Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return _platformMonospaceFont = candidates.FirstOrDefault(installed.Contains) ?? candidates[^1];
+        }
+        catch { return candidates[0]; }
     }
 
     private static bool IsNerdOrSymbolFont(string name) =>
@@ -112,7 +133,7 @@ public sealed partial class MainWindow
             "JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "MesloLGS NF",
             "Fira Code", "FiraCode Nerd Font", "Consolas", "SF Mono", "Menlo", "Ubuntu Mono",
             "Sarasa Mono SC", "Noto Sans Mono"
-        ], fallbackItem: "Cascadia Mono");
+        ], fallbackItem: PlatformMonospaceFont());
 
     private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildSymbolFontChoices(string? currentSymbolFont)
     {
@@ -147,11 +168,19 @@ public sealed partial class MainWindow
         var theme = appearanceTab.Select(Localization.Strings.T("Settings.Appearance"), new[] { Localization.Strings.T("Settings.Dark"), Localization.Strings.T("Settings.Light") }, _settings.Theme == "light" ? 1 : 0);
         appearanceTab.Note(Localization.Strings.T("Settings.ThemeNote"));
         var terminalOpacity = appearanceTab.Number(Localization.Strings.T("Settings.Opacity"), _settings.TerminalBackgroundOpacity, 0, 100, 5);
-        var backdropModes = new[] { "acrylic", "mica", "blur", "transparent", "off" };
+        // Only what this OS can draw; a stored material it cannot (a profile synced from Windows) shows as transparent.
+        var backdropModes = SupportedMaterials;
+        var backdropIndex = Array.IndexOf(backdropModes, _settings.BackdropMaterial);
+        var animations = appearanceTab.Check(Localization.Strings.T("Settings.Animations"), _settings.EnableAnimations);
         var backdrop = appearanceTab.Select(Localization.Strings.T("Settings.Backdrop"),
-            new[] { Localization.Strings.T("Settings.Backdrop.Acrylic"), Localization.Strings.T("Settings.Backdrop.Mica"), Localization.Strings.T("Settings.Backdrop.Blur"), Localization.Strings.T("Settings.Backdrop.Transparent"), Localization.Strings.T("Settings.Backdrop.Off") },
-            Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
-        appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
+            backdropModes.Select(m => Localization.Strings.T("Settings.Backdrop." + char.ToUpperInvariant(m[0]) + m[1..])),
+            backdropIndex >= 0 ? backdropIndex : Array.IndexOf(backdropModes, "transparent"));
+        if (OperatingSystem.IsWindows()) appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
+        // A material only shows through a translucent window, so it is greyed out at 100% opacity
+        // instead of explained in a note.
+        void SyncBackdropEnabled() => backdrop.Control.IsEnabled = (terminalOpacity.Value ?? 100) < 100;
+        terminalOpacity.ValueChanged += (_, _) => SyncBackdropEnabled();
+        SyncBackdropEnabled();
         var bgImage = appearanceTab.Path(Localization.Strings.T("Settings.BackgroundImage"), _settings.TerminalBackgroundImage, Localization.Strings.T("Settings.BackgroundImageHint"), d, folder: false);
         var bgImageOpacity = appearanceTab.Number(Localization.Strings.T("Settings.BackgroundImageOpacity"), _settings.TerminalBackgroundImageOpacity, 0, 100, 5);
         ChoiceField? globalHotkey = null;
@@ -307,7 +336,9 @@ public sealed partial class MainWindow
         var updatesButton = new Button { Content = Localization.Strings.T("Settings.UpdatesButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
         toolsTab.Add(updatesButton);
-        d.Actions(async () =>
+        // Settings apply as they are edited (see FormDialog.LiveActions): every apply below is cheap now
+        // that surfaces recolour their brushes in place, and font changes are debounced with the rest.
+        d.LiveActions(async () =>
         {
             if (size.Value is not { } rawSize || rawSize < 9 || rawSize > 32) { throw new ArgumentException(Localization.Strings.T("Settings.FontSizeErr")); }
             if (lineHeight.Value is not { } rawLineHeight || rawLineHeight < 0.8m || rawLineHeight > 2.5m) { throw new ArgumentException(Localization.Strings.T("Settings.LineHeightErr")); }
@@ -327,11 +358,12 @@ public sealed partial class MainWindow
             updated.Theme = theme.SelectedIndex == 1 ? "light" : "dark";
             updated.ColorTheme = ColorThemes.Ids[Math.Clamp(colorTheme.SelectedIndex, 0, ColorThemes.Ids.Count - 1)];
             updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Count - 1)].Id;
-            updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
+            updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? PlatformMonospaceFont() : font.SelectedText; updated.FontSize = value;
             updated.TerminalLineHeight = lineHeightValue;
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.SymbolFontFamily = symbolFont.SelectedIndex <= 0 ? "" : (symbolFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
+            updated.EnableAnimations = animations.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
             updated.HideSinglePaneHeader = hideSinglePaneHeader.IsChecked == true;
             updated.CopyOnSelect = copyOnSelect.IsChecked == true;
@@ -352,8 +384,14 @@ public sealed partial class MainWindow
             }
             updated.LogEnabled = logging.IsChecked == true; updated.GlobalProxy = proxy.Text?.Trim() ?? "";
             updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
+            // Live apply runs on every reported change, and controls also report re-templating after a
+            // theme switch: a form equal to what is saved is not a change and costs nothing.
+            if (System.Text.Json.JsonSerializer.Serialize(updated, DesktopJsonContext.Instance.AppSettings)
+                == System.Text.Json.JsonSerializer.Serialize(_settings, DesktopJsonContext.Instance.AppSettings))
+                return;
             var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase);
+                || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase)
+                || _settings.EnableAnimations != updated.EnableAnimations;
             var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
             var headerActionsChanged = _settings.ShowPaneHeaderActions != updated.ShowPaneHeaderActions
                 || _settings.HideSinglePaneHeader != updated.HideSinglePaneHeader;
@@ -363,8 +401,15 @@ public sealed partial class MainWindow
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
                 || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
                 || _settings.CursorBlink != updated.CursorBlink;
+            var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled;
+            var saveWatch = System.Diagnostics.Stopwatch.StartNew();
             _store.SaveSettings(updated); _settings = updated;
+            Serilog.Log.Debug("perf settings.store {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
             _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled);
+            // Replay and logging are read by the host when it starts: say so at the moment it matters,
+            // with the restart one click away, instead of only in the option's label.
+            if (hostFlagsChanged)
+                Notice(Localization.Strings.T("Settings.HostRestartNeeded"), Localization.Strings.T("Settings.RestartHostNow"), RestartIdleHostAsync);
             if (fontChanged)
             {
                 var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
@@ -375,6 +420,7 @@ public sealed partial class MainWindow
                     term.LineHeight = updated.TerminalLineHeight;
                     term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
                 }
+                Serilog.Log.Debug("perf settings.font {Ms}ms terminals={Count}", saveWatch.ElapsedMilliseconds, _terminals.Count); saveWatch.Restart();
             }
             if (languageChanged)
             {
@@ -395,8 +441,13 @@ public sealed partial class MainWindow
                 Notice(Localization.Strings.T("Settings.GlobalHotkeyFailed"), error: true);
             if (themeChanged) _ = ApplyThemeAsync();
             else { _backdropSignature = ""; ApplySurfaceAppearance(); }
-            RenderNavigation(); _ = RefreshGitStatusAsync(force: true);
-        }, Localization.Strings.T("Dialog.Save"), () =>
+            Serilog.Log.Debug("perf settings.apply {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
+            RenderNavigation();
+            Serilog.Log.Debug("perf settings.navigation {Ms}ms", saveWatch.ElapsedMilliseconds);
+            // Only the language shows in Git status text; any other change would run git for nothing.
+            if (languageChanged) _ = RefreshGitStatusAsync(force: true);
+            await Task.CompletedTask;
+        }, () =>
         {
             // Reset only the editor to defaults; projects, tools and sessions are untouched.
             language.SelectedIndex = Localization.Strings.IndexOf(Localization.Strings.DefaultLanguage);
@@ -404,7 +455,7 @@ public sealed partial class MainWindow
             theme.SelectedIndex = 0;
             var defaultShellId = OperatingSystem.IsWindows() ? "powershell" : "bash";
             shell.SelectedIndex = Math.Max(0, shellChoices.FindIndex(c => string.Equals(c.Id, defaultShellId, StringComparison.OrdinalIgnoreCase)));
-            font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
+            font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, PlatformMonospaceFont(), StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
             terminalColorScheme.SelectedIndex = 0;
@@ -649,59 +700,67 @@ public sealed partial class MainWindow
             Serilog.Log.Debug(ex, "Opening file manager for exported file failed");
         }
     }
+    private PaletteUsage? _paletteUsage;
+
     private async void CommandClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {
-        var d = new FormDialog(Localization.Strings.T("Palette.Title"),620); var search = d.Text(Localization.Strings.T("Palette.Search"),"",Localization.Strings.T("Palette.SearchHint"));
-        var list = new StackPanel { Spacing = 4 }; d.Add(list);
-        var actions = new List<(string Title,Func<Task> Run)>
+        var d = new FormDialog(Localization.Strings.T("Palette.Title"),620);
+        // The search box leads the dialog, with no form label in front of it: typing is the whole interaction.
+        var search = d.Add(new TextBox { PlaceholderText = Localization.Strings.T("Palette.SearchHint"), Classes = { "palette-search" } });
+        var list = new StackPanel { Spacing = 4 };
+        d.Add(new ScrollViewer { Content = list, MaxHeight = 440, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
+        var usage = _paletteUsage ??= new PaletteUsage(Path.Combine(Program.DataDirectory, "palette-usage.tsv"));
+        // Static commands are keyed by their localization key, so their history survives a language switch.
+        static (string Key, string Title, Func<Task> Run) P(string key, Func<Task> run) => (key, Localization.Strings.T(key), run);
+        var actions = new List<(string Key,string Title,Func<Task> Run)>
         {
-            (Localization.Strings.T("Palette.NewSession"),NewSessionAsync),
-            (Localization.Strings.T("Palette.NewWorkspace"),NewWorkspaceAsync),
-            (Localization.Strings.T("Palette.SplitVertical"),() => ExecuteShortcutAsync("pane.split-vertical")),
-            (Localization.Strings.T("Palette.SplitHorizontal"),() => ExecuteShortcutAsync("pane.split-horizontal")),
-            (Localization.Strings.T("Palette.SinglePane"),SinglePaneAsync),
-            (Localization.Strings.T("Palette.ToggleZoom"),() => { TogglePaneZoom(); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.NewProfile"),LaunchDiscoveredProfileAsync),
-            (Localization.Strings.T("Palette.ExportOutput"),() => ExportTerminalOutputAsync()),
-            (Localization.Strings.T("Palette.RestartSession"),() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
-            (Localization.Strings.T("Palette.ResumeSession"),() => Session is {} resumeTarget ? RestartSessionAsync(resumeTarget.Id, resume: true) : Task.CompletedTask),
-            (Localization.Strings.T("Palette.RestartWorkspace"),() => WorkspaceLayout.Current(_layout) is {} restartWorkspace ? RestartWorkspaceAsync(restartWorkspace) : Task.CompletedTask),
-            (Localization.Strings.T("Palette.SearchTerminal"),() => { OpenTerminalFind(); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.RenameSession"),RenameSelectedSessionAsync),
-            (Localization.Strings.T("Palette.CloseSession"),Session is {} closing ? () => CloseSessionAsync(closing.Id) : () => Task.CompletedTask),
-            (Localization.Strings.T("Palette.OpenFolder"),OpenWorkspaceFolderAsync),
-            (Localization.Strings.T("Palette.ToggleInspector"),() => { InspectorClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.NewTool"),() => ExecuteShortcutAsync("terminal.pick-tool")),
-            (Localization.Strings.T("Palette.AddProject"),() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Sidebar.AddProject"),() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.Settings"),() => { SettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.Tools"),() => { ToolsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.ProjectSettings"),() => { ProjectSettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.ToggleTheme"),() => { ThemeClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.ToggleSidebar"),() => { ToggleSidebar(); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.FilterProjects"),() => { ShowProjectFilter(true); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.Shortcuts"),ShowShortcutsDialogAsync),
-            (Localization.Strings.T("Palette.RestartHost"),RestartIdleHostAsync),
-            (Localization.Strings.T("Palette.ReopenClosed"),ReopenLastClosedAsync),
-            (Localization.Strings.T("Palette.RunTemplate"),ShowRunTemplateDialogAsync),
-            (Localization.Strings.T("Palette.ManageTemplates"),ShowCommandTemplatesDialogAsync),
-            (Localization.Strings.T("Palette.Broadcast"),() => { ToggleBroadcastInput(); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.TileGrid"),() => ApplyTilingPresetAsync("grid")),
-            (Localization.Strings.T("Palette.TileTall"),() => ApplyTilingPresetAsync("tall")),
-            (Localization.Strings.T("Palette.TileFat"),() => ApplyTilingPresetAsync("fat")),
-            (Localization.Strings.T("Palette.SaveLayout"),SaveLayoutTemplateDialogAsync),
-            (Localization.Strings.T("Palette.ApplyLayout"),ApplyLayoutTemplateDialogAsync),
-            (Localization.Strings.T("Palette.ExplorerMenu"),ToggleExplorerContextMenuAsync),
-            (Localization.Strings.T("Palette.ExportDiagnostics"),ExportDiagnosticsAsync),
-            (Localization.Strings.T("Palette.Quit"),() => { Quit(); return Task.CompletedTask; }),
-            (Localization.Strings.T("Palette.QuitAll"),QuitAllAsync)
+            P("Palette.NewSession",NewSessionAsync),
+            P("Palette.NewWorkspace",NewWorkspaceAsync),
+            P("Palette.SplitVertical",() => ExecuteShortcutAsync("pane.split-vertical")),
+            P("Palette.SplitHorizontal",() => ExecuteShortcutAsync("pane.split-horizontal")),
+            P("Palette.SinglePane",SinglePaneAsync),
+            P("Palette.ToggleZoom",() => { TogglePaneZoom(); return Task.CompletedTask; }),
+            P("Palette.NewProfile",LaunchDiscoveredProfileAsync),
+            P("Palette.ExportOutput",() => ExportTerminalOutputAsync()),
+            P("Palette.RestartSession",() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
+            P("Palette.ResumeSession",() => Session is {} resumeTarget ? RestartSessionAsync(resumeTarget.Id, resume: true) : Task.CompletedTask),
+            P("Palette.RestartWorkspace",() => WorkspaceLayout.Current(_layout) is {} restartWorkspace ? RestartWorkspaceAsync(restartWorkspace) : Task.CompletedTask),
+            P("Palette.SearchTerminal",() => { OpenTerminalFind(); return Task.CompletedTask; }),
+            P("Palette.RenameSession",RenameSelectedSessionAsync),
+            P("Palette.CloseSession",Session is {} closing ? () => CloseSessionAsync(closing.Id) : () => Task.CompletedTask),
+            P("Palette.OpenFolder",OpenWorkspaceFolderAsync),
+            P("Palette.ToggleInspector",() => { InspectorClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.NewTool",() => ExecuteShortcutAsync("terminal.pick-tool")),
+            P("Palette.AddProject",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Sidebar.AddProject",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.Settings",() => { SettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.Tools",() => { ToolsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.ProjectSettings",() => { ProjectSettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.ToggleTheme",() => { ThemeClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            P("Palette.ToggleSidebar",() => { ToggleSidebar(); return Task.CompletedTask; }),
+            P("Palette.FilterProjects",() => { ShowProjectFilter(true); return Task.CompletedTask; }),
+            P("Palette.Shortcuts",ShowShortcutsDialogAsync),
+            P("Palette.RestartHost",RestartIdleHostAsync),
+            P("Palette.ReopenClosed",ReopenLastClosedAsync),
+            P("Palette.RunTemplate",ShowRunTemplateDialogAsync),
+            P("Palette.ManageTemplates",ShowCommandTemplatesDialogAsync),
+            P("Palette.Broadcast",() => { ToggleBroadcastInput(); return Task.CompletedTask; }),
+            P("Palette.TileGrid",() => ApplyTilingPresetAsync("grid")),
+            P("Palette.TileTall",() => ApplyTilingPresetAsync("tall")),
+            P("Palette.TileFat",() => ApplyTilingPresetAsync("fat")),
+            P("Palette.SaveLayout",SaveLayoutTemplateDialogAsync),
+            P("Palette.ApplyLayout",ApplyLayoutTemplateDialogAsync),
+            P("Palette.ExplorerMenu",ToggleExplorerContextMenuAsync),
+            P("Palette.ExportDiagnostics",ExportDiagnosticsAsync),
+            P("Palette.Quit",() => { Quit(); return Task.CompletedTask; }),
+            P("Palette.QuitAll",QuitAllAsync)
         };
         foreach (var command in ShortcutMap.ExtraPaletteCommands)
-            actions.Add((command.Label, () => ExecuteShortcutAsync(command.Id)));
+            actions.Add(("shortcut:" + command.Id, command.Label, () => ExecuteShortcutAsync(command.Id)));
         foreach (var (_, label, preset) in BuildDefaultShellChoices())
         {
             var capturedTool = preset;
-            actions.Add((Localization.Strings.F("Palette.NewWithPreset", label), () => CreateShellAsync(explicitTool: capturedTool)));
+            actions.Add(("preset:" + label, Localization.Strings.F("Palette.NewWithPreset", label), () => CreateShellAsync(explicitTool: capturedTool)));
         }
         foreach (var tpl in _settings.CommandTemplates
             .Where(t => t.Scope == "global"
@@ -711,7 +770,7 @@ public sealed partial class MainWindow
             var captured = tpl;
             var expanded = ExpandCommandTemplate(captured.Command, Session, Project).Replace("\r", " ").Replace("\n", " ").Trim();
             var preview = expanded.Length > 42 ? expanded[..42] + "…" : expanded;
-            actions.Add((Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview), async () =>
+            actions.Add(("template:" + captured.Name, Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview), async () =>
             {
                 var payload = ExpandCommandTemplate(captured.Command, Session, Project).TrimEnd('\r', '\n') + (captured.AutoExecute ? "\r" : "");
                 await SendTextToActivePaneAsync(payload);
@@ -722,7 +781,7 @@ public sealed partial class MainWindow
             var capturedScheme = schemeId;
             var label = TerminalPalettes.DisplayLabel(capturedScheme);
             var activeMark = string.Equals(_settings.TerminalColorScheme, capturedScheme, StringComparison.OrdinalIgnoreCase) ? " ✓" : "";
-            actions.Add((Localization.Strings.F("Palette.SwitchColorScheme", label + activeMark), () =>
+            actions.Add(("scheme:" + capturedScheme, Localization.Strings.F("Palette.SwitchColorScheme", label + activeMark), () =>
             {
                 _settings.TerminalColorScheme = capturedScheme;
                 _store.SaveSettings(_settings);
@@ -739,7 +798,7 @@ public sealed partial class MainWindow
         {
             foreach (var id in PaneLayout.SessionIds(workspace.Panes)) owners.TryAdd(id, workspace.Name);
             var title = string.Join(" / ", projectNames.GetValueOrDefault(workspace.ProjectId), workspace.Name);
-            unique.Add((Localization.Strings.F("Palette.SwitchWorkspace", title), () => SelectWorkspaceAsync(workspace)));
+            unique.Add(("workspace:" + workspace.Id, Localization.Strings.F("Palette.SwitchWorkspace", title), () => SelectWorkspaceAsync(workspace)));
         }
         var destinations = _sessions.Where(session => session.ProjectId is not null && projectNames.ContainsKey(session.ProjectId))
             .Select(session => new PaletteDestination(session.Id, projectNames[session.ProjectId!], owners.GetValueOrDefault(session.Id),
@@ -756,10 +815,10 @@ public sealed partial class MainWindow
             await SelectSessionAsync(target);
         }
         foreach (var item in destinations)
-            unique.Add((Localization.Strings.F("Palette.SwitchSession", item.Label), () => Jump(item.Id, false)));
+            unique.Add(("session:" + item.Id, Localization.Strings.F("Palette.SwitchSession", item.Label), () => Jump(item.Id, false)));
         var buttons = new List<Button>();
         var current = 0;
-        List<(string Title, Func<Task> Run)> visible = [];
+        List<(string Key, string Title, Func<Task> Run)> visible = [];
 
         void Highlight()
         {
@@ -780,6 +839,7 @@ public sealed partial class MainWindow
         {
             if (index < 0 || index >= buttons.Count) return;
             var action = visible[index].Run;
+            usage.Record(visible[index].Key);
             d.Close(true);
             _ = Guard(action);
         }
@@ -792,19 +852,24 @@ public sealed partial class MainWindow
                 visible = [];
                 foreach (var item in PaletteDestination.Pending(destinations, text[1..]))
                 {
-                    var reason = item.Agent == "blocked" ? Localization.Strings.T("Palette.Blocked")
+                    var reason = item.Agent == AgentStates.Blocked ? Localization.Strings.T("Palette.Blocked")
                         : Localization.Strings.F("Palette.Failed", item.ExitCode);
-                    visible.Add(($"{reason}  ·  {item.Label}", () => Jump(item.Id, true)));
+                    visible.Add(("session:" + item.Id, $"{reason}  ·  {item.Label}", () => Jump(item.Id, true)));
                 }
             }
-            else visible = unique
-                .Select(action => (action, score: text.Length == 0 ? 1
-                    : action.Title.StartsWith(text, StringComparison.OrdinalIgnoreCase) ? 3
-                    : action.Title.Contains(text, StringComparison.OrdinalIgnoreCase) ? 2 : -1))
-                .Where(item => item.score > 0)
-                .OrderByDescending(item => item.score)
-                .ThenBy(item => item.action.Title, StringComparer.OrdinalIgnoreCase)
-                .Select(item => item.action).ToList();
+            else
+            {
+                // Match quality first, then how often and how recently the command was used, then
+                // the list's own order -- so an empty query shows the user's habits on top.
+                var now = DateTimeOffset.UtcNow;
+                visible = unique
+                    .Select((action, order) => (action, order, match: PaletteUsage.Match(action.Title, text), used: usage.Score(action.Key, now)))
+                    .Where(item => item.match > 0)
+                    .OrderByDescending(item => item.match)
+                    .ThenByDescending(item => item.used)
+                    .ThenBy(item => item.order)
+                    .Select(item => item.action).ToList();
+            }
             current = 0; buttons.Clear(); list.Children.Clear();
             if (visible.Count == 0)
             {

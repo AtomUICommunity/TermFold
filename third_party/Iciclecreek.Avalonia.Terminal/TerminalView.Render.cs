@@ -1854,7 +1854,7 @@ namespace Iciclecreek.Terminal
         /// <para>Fallback is the font chain first, in order, and then whatever the platform offers --
         /// the order FormattedText searches in, so the glyph is the one it would have drawn.</para>
         /// </remarks>
-        private GlyphRun? TryBuildFallbackGlyphRun(int codePoint, string text, FontStyle style, FontWeight weight)
+        private GlyphRun? TryBuildFallbackGlyphRun(int codePoint, string text, int cellCount, FontStyle style, FontWeight weight)
         {
             // One glyph for one codepoint: a run that picked up anything more is the shaper's.
             if (!GlyphRunFastPathEnabled || _charWidth <= 0 || text.Length != (codePoint > 0xFFFF ? 2 : 1))
@@ -1869,12 +1869,14 @@ namespace Iciclecreek.Terminal
             // By the INK, not the advance. A symbol font's advance carries generous side bearings --
             // U+23F5's is nearly two cells, its ink well under one -- and fitting the advance drew
             // the glyph at half the size it needed to be.
+            // The width it may use: its own cell, or two when it took the blank after it.
+            var available = _charWidth * Math.Max(1, cellCount);
             var size = EffectiveFontSize;
-            if (fallback.InkWidthEm * size > _charWidth)
-                size = _charWidth / fallback.InkWidthEm;
+            if (fallback.InkWidthEm * size > available)
+                size = available / fallback.InkWidthEm;
 
-            var offset = (_charWidth - fallback.InkWidthEm * size) / 2 - fallback.InkLeftEm * size;
-            var glyphs = new[] { new GlyphInfo(fallback.Glyph, 0, _charWidth, new Vector(offset, 0)) };
+            var offset = (available - fallback.InkWidthEm * size) / 2 - fallback.InkLeftEm * size;
+            var glyphs = new[] { new GlyphInfo(fallback.Glyph, 0, available, new Vector(offset, 0)) };
             return new GlyphRun(fallback.Typeface, size, text.AsMemory(), glyphs,
                                 baselineOrigin: new Point(0, _baseline));
         }

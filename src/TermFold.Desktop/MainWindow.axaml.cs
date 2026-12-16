@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
         sidebar.AddProjectRequested += AddProjectClick;
         sidebar.ClearFilterRequested += ClearProjectFilterClick;
         sidebar.FilterTextChanged += FilterChanged;
+        InitializeNoticeMotion();
         sidebar.FilterKeyDownRequested += FilterKeyDown;
 
         Opened += async (_, _) =>
@@ -238,7 +239,7 @@ public sealed partial class MainWindow : Window
     private async Task<bool> ReconcileSessionsAsync(Dictionary<string, SessionInfo> previous, bool skipGit)
     {
         await HandleRestoredSessionsAsync();
-        var updateHostWhenIdle = _pendingHostUpdate && _sessions.All(session => session.State != "running");
+        var updateHostWhenIdle = _pendingHostUpdate && _sessions.All(session => session.State != SessionStates.Running);
         var current = _sessions.ToDictionary(s => s.Id);
         var exitedIds = current.Values.Where(ShouldCloseExited).Select(s => s.Id).ToArray();
         foreach (var id in exitedIds)
@@ -278,7 +279,7 @@ public sealed partial class MainWindow : Window
                 Notice(Localization.Strings.F("Notice.ConnectionLost", error.Message), true);
         }
         if (!skipGit) await RefreshGitStatusAsync();
-        C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == "running"));
+        C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == SessionStates.Running));
         return updateHostWhenIdle;
     }
 
@@ -322,17 +323,17 @@ public sealed partial class MainWindow : Window
                         if (session.Id == _layout.SelectedSessionId && !PathEquals(prev.WorkingDirectory, session.WorkingDirectory))
                             activeCwdChanged = true;
                         var isBackground = session.Id != _layout.SelectedSessionId || !IsActive;
-                        if (prev.AgentState != session.AgentState && session.AgentState is "blocked" or "waiting" or "done")
+                        if (prev.AgentState != session.AgentState && session.AgentState is AgentStates.Blocked or "waiting" or "done")
                         {
-                            if (isBackground) _unreadSessions[session.Id] = session.AgentState is "blocked" or "waiting" ? "blocked" : "done";
-                            if (session.AgentState is "waiting" or "done" or "blocked")
+                            if (isBackground) _unreadSessions[session.Id] = session.AgentState is AgentStates.Blocked or "waiting" ? AgentStates.Blocked : "done";
+                            if (session.AgentState is "waiting" or "done" or AgentStates.Blocked)
                                 NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.AgentReadyBody", DisplayPaneTitle(session)));
                         }
-                        else if (prev.AgentState == "working" && session.AgentState == "idle")
+                        else if (prev.AgentState == AgentStates.Working && session.AgentState == AgentStates.Idle)
                         {
                             if (isBackground) _unreadSessions[session.Id] = "done";
                         }
-                        else if (prev.State == "running" && session.State == "exited")
+                        else if (prev.State == SessionStates.Running && session.State == SessionStates.Exited)
                         {
                             if (isBackground) _unreadSessions[session.Id] = "done";
                             NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.SessionExitedBody", DisplayPaneTitle(session), session.ExitCode?.ToString() ?? "?"));
@@ -366,23 +367,56 @@ public sealed partial class MainWindow : Window
             await RestartIdleHostAsync();
         }
     }
+    private readonly AttentionTracker _attention = new();
+    private readonly Dictionary<string, (bool Exists, DateTimeOffset CheckedAt)> _directoryExists = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a project folder exists, without touching the disk on the UI thread. A folder on a network
+    /// share, an unmounted drive or a stopped WSL distro can take seconds to answer, and the sidebar asked
+    /// for every project on every redraw. The answer is cached and checked again in the background at most
+    /// every 30 seconds; a changed answer redraws the sidebar. Unknown folders count as present meanwhile.
+    /// </summary>
+    private bool DirectoryExistsCached(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var known = _directoryExists.TryGetValue(path, out var entry);
+        if (!known || DateTimeOffset.UtcNow - entry.CheckedAt > TimeSpan.FromSeconds(30))
+        {
+            _directoryExists[path] = (known ? entry.Exists : true, DateTimeOffset.UtcNow);
+            _ = Task.Run(() => Directory.Exists(path)).ContinueWith(task =>
+            {
+                if (!task.IsCompletedSuccessfully) return;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var changed = !_directoryExists.TryGetValue(path, out var previous) || previous.Exists != task.Result;
+                    _directoryExists[path] = (task.Result, DateTimeOffset.UtcNow);
+                    if (changed) RenderNavigation();
+                });
+            }, TaskScheduler.Default);
+        }
+        return _directoryExists[path].Exists;
+    }
+
     private void RenderNavigation()
     {
         UpdateTitleDisplay();
         var list = C<StackPanel>("ProjectList"); list.Children.Clear();
         var filter = (C<TextBox>("ProjectFilter").Text ?? "").Trim();
         var visibleProjectCount = 0;
-        var attention = _sessions.Where(s => s.AgentState == "blocked" || (s.State == "running" && s.LastCommandExitCode is > 0)).ToList();
+        var visibleIds = WorkspaceLayout.Current(_layout) is { } currentWorkspace
+            ? PaneLayout.SessionIds(currentWorkspace.Panes).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        var attention = _attention.Select(_sessions, visibleIds);
         if (attention.Count > 0 && string.IsNullOrEmpty(filter))
         {
             list.Children.Add(new TextBlock { Text = Localization.Strings.F("Sidebar.AttentionHeader", attention.Count), Classes = { "eyebrow" }, Margin = new Thickness(8, 4, 8, 2) });
             foreach (var item in attention)
             {
                 var label = DisplayPaneTitle(item);
-                var btn = NavButton(item.AgentState == "blocked" ? $"● {label}" : $"! {label}");
-                btn.Icon = ThemeTokens.Icon(AntDesignIconKind.BellOutlined);
-                ToolTip.SetTip(btn, item.AgentState == "blocked" ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1));
-                btn.Click += async (_, _) => await Guard(() => JumpToSessionAsync(item));
+                var btn = NavButton(label);
+                btn.Icon = ThemeTokens.Icon(item.AgentState == AgentStates.Blocked ? AntDesignIconKind.BellOutlined : AntDesignIconKind.ExclamationCircleOutlined);
+                ToolTip.SetTip(btn, item.AgentState == AgentStates.Blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1));
+                btn.Click += async (_, _) => { _attention.Acknowledge(item.Id); await Guard(() => JumpToSessionAsync(item)); };
                 list.Children.Add(btn);
             }
             list.Children.Add(new Separator { Margin = new Thickness(4, 4) });
@@ -420,10 +454,10 @@ public sealed partial class MainWindow : Window
                 headerGrid.Children.Add(new Border { Width = 24 });
             }
 
-            var dirExists = Directory.Exists(p.Directory);
+            var dirExists = DirectoryExistsCached(p.Directory);
             var projectNameText = new TextBlock
             {
-                Text = dirExists ? p.Name : $"⚠ {p.Name}",
+                Text = p.Name,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -433,7 +467,11 @@ public sealed partial class MainWindow : Window
             row.FontWeight = FontWeight.SemiBold;
             row.Padding = new Thickness(4, 0, 4, 0);
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            if (p.IsFavorite)
+            if (!dirExists)
+            {
+                row.Icon = ThemeTokens.Icon(AntDesignIconKind.WarningOutlined);
+            }
+            else if (p.IsFavorite)
             {
                 row.Icon = ThemeTokens.Icon(AntDesignIconKind.StarFilled);
             }
@@ -443,8 +481,10 @@ public sealed partial class MainWindow : Window
             var hasBadge = _projectGitBadges.TryGetValue(p.Id, out var badge);
             if (hasBadge && !string.IsNullOrWhiteSpace(badge.Branch))
             {
-                var gitSummary = badge.Dirty > 0 ? $"{badge.Branch} · {badge.Dirty}*" : badge.Branch;
-                if (badge.Ahead > 0 || badge.Behind > 0) gitSummary += $" ↑{badge.Ahead} ↓{badge.Behind}";
+                var gitSummary = Localization.Strings.F("Sidebar.GitBranch", badge.Branch);
+                if (badge.Dirty > 0) gitSummary += " · " + Localization.Strings.F("Sidebar.GitDirty", badge.Dirty);
+                if (badge.Ahead > 0) gitSummary += " · " + Localization.Strings.F("Sidebar.GitAhead", badge.Ahead);
+                if (badge.Behind > 0) gitSummary += " · " + Localization.Strings.F("Sidebar.GitBehind", badge.Behind);
                 projectTip = $"{projectTip}\n{gitSummary}";
             }
             row.Click += async (_, _) =>
@@ -530,7 +570,7 @@ public sealed partial class MainWindow : Window
                         Text = workspace.Name, TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center
                     };
-                    var unreadKind = paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k == "blocked")
+                    var unreadKind = paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k == AgentStates.Blocked)
                         ?? paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k is not null);
                     var workspaceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
                     workspaceRow.Children.Add(workspaceLabel);
@@ -541,9 +581,11 @@ public sealed partial class MainWindow : Window
                             Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5),
                             VerticalAlignment = VerticalAlignment.Center,
                             Margin = new Thickness(6, 0, 0, 0),
-                            Background = new SolidColorBrush(Color.Parse(unreadKind == "blocked" ? "#F59E0B" : "#3B82F6"))
+                            Background = new SolidColorBrush(unreadKind == AgentStates.Blocked
+                                ? Token(SharedTokenKind.ColorWarning, Color.Parse("#F59E0B"))
+                                : Token(SharedTokenKind.ColorPrimary, Color.Parse("#3B82F6")))
                         };
-                        ToolTip.SetTip(unreadDot, Localization.Strings.T(unreadKind == "blocked" ? "Sidebar.UnreadBlockedTip" : "Sidebar.UnreadDoneTip"));
+                        ToolTip.SetTip(unreadDot, Localization.Strings.T(unreadKind == AgentStates.Blocked ? "Sidebar.UnreadBlockedTip" : "Sidebar.UnreadDoneTip"));
                         Grid.SetColumn(unreadDot, 1);
                         workspaceRow.Children.Add(unreadDot);
                     }
@@ -673,7 +715,7 @@ public sealed partial class MainWindow : Window
         var statusText = C<TextBlock>("StatusText");
         var oscSuffix = Session is { OscTitle: { Length: > 0 } reported } && reported != Session?.Name ? $"  ·  {reported}" : "";
         var currentDir = Session?.WorkingDirectory ?? Project?.Directory;
-        statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == "running" ? $"PID {active.Pid}" : Localization.Strings.F("Status.ExitCode", active.ExitCode ?? -1))}" : Project?.Directory ?? Localization.Strings.T("Status.AddProjectStart");
+        statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == SessionStates.Running ? $"PID {active.Pid}" : Localization.Strings.F("Status.ExitCode", active.ExitCode ?? -1))}" : Project?.Directory ?? Localization.Strings.T("Status.AddProjectStart");
         statusText.Cursor = !string.IsNullOrWhiteSpace(currentDir) ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : Avalonia.Input.Cursor.Default;
         ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
@@ -685,7 +727,7 @@ public sealed partial class MainWindow : Window
     };
     private static TextBlock SessionRowText(SessionInfo session) => new()
     {
-        Text = $"{(session.State == "running" ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis
+        Text = $"{(session.State == SessionStates.Running ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis
     };
     private void ToggleProjectCollapsed(string projectId)
     {
@@ -1125,7 +1167,7 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_settings.TerminalColorScheme)
             && !string.Equals(_settings.TerminalColorScheme, "auto", StringComparison.OrdinalIgnoreCase))
         {
-            var palette = TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase));
+            var palette = TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase), _settings.ColorTheme);
             if (Color.TryParse(palette.Background, out var schemeBg))
                 return schemeBg;
         }
@@ -1134,7 +1176,7 @@ public sealed partial class MainWindow : Window
 
     private XTerm.Options.ThemeOptions BuildTerminalTheme()
     {
-        var theme = TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase));
+        var theme = TerminalPalettes.Resolve(_settings.TerminalColorScheme, string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase), _settings.ColorTheme);
         // Keep XTerm's own background colour identical to the outer Padding border so Light <-> Dark
         // switches never produce a two-tone seam around the terminal canvas.
         var bg = ResolveTerminalBackgroundColor();
@@ -1168,13 +1210,28 @@ public sealed partial class MainWindow : Window
         WorkspaceLayout.Select(_layout, workspace, projectId);
     }
     private void SaveLayout() { SaveWorkspaceSnapshot(); _store.SaveLayout(_layout); }
+    /// <summary>
+    /// The notice bar enters from above and leaves upwards, as Ant Design's message does, through AtomUI's
+    /// motion owner: it plays the theme's Mid duration and honours the system's reduce-motion setting. From
+    /// here on only <see cref="SetNoticeVisible"/> shows or hides the bar -- the owner holds its IsVisible.
+    /// </summary>
+    private void InitializeNoticeMotion()
+    {
+        var notice = C<Alert>("NoticeAlert");
+        AtomUI.Animations.Motion.SetEnter(notice, new AtomUI.Animations.MoveUpInMotion());
+        AtomUI.Animations.Motion.SetLeave(notice, new AtomUI.Animations.MoveUpOutMotion());
+        AtomUI.Animations.Motion.SetIsVisible(notice, false);
+    }
+
+    private void SetNoticeVisible(bool visible) => AtomUI.Animations.Motion.SetIsVisible(C<Alert>("NoticeAlert"), visible);
+
     private void Notice(string message, bool error = false)
     {
         var notice = C<Alert>("NoticeAlert");
         notice.Message = message;
         notice.Type = error ? AlertType.Error : AlertType.Info;
         C<Button>("NoticeActionButton").IsVisible = false;
-        notice.IsVisible = true;
+        SetNoticeVisible(true);
         // Success messages clear themselves; errors stay until dismissed.
         _noticeDismissal?.Cancel();
         if (error) return;
@@ -1185,7 +1242,7 @@ public sealed partial class MainWindow : Window
             if (task.IsCanceled) return;
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                if (!cancellation.IsCancellationRequested) C<Alert>("NoticeAlert").IsVisible = false;
+                if (!cancellation.IsCancellationRequested) SetNoticeVisible(false);
             });
         }, TaskScheduler.Default);
     }
@@ -1219,12 +1276,12 @@ public sealed partial class MainWindow : Window
     private async void NoticeActionClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: Func<Task> action }) return;
-        await Guard(async () => { C<Alert>("NoticeAlert").IsVisible = false; await action(); });
+        await Guard(async () => { SetNoticeVisible(false); await action(); });
     }
     internal void HideNotice()
     {
         _noticeDismissal?.Cancel();
-        C<Alert>("NoticeAlert").IsVisible = false;
+        SetNoticeVisible(false);
     }
     private void BeginWorkspaceTitleEdit()
     {
@@ -1540,7 +1597,7 @@ public sealed partial class MainWindow : Window
     {
         _broadcastInput = !_broadcastInput;
         Notice(Localization.Strings.T(_broadcastInput ? "Broadcast.On" : "Broadcast.Off"));
-        C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == "running"));
+        C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == SessionStates.Running));
     }
 
     private async Task BroadcastToSiblingPanesAsync(string activeId, byte[] bytes)
@@ -1549,7 +1606,7 @@ public sealed partial class MainWindow : Window
         foreach (var siblingId in PaneLayout.SessionIds(_layout.Panes))
         {
             if (siblingId == activeId) continue;
-            if (!_sessions.Any(s => s.Id == siblingId && s.State == "running")) continue;
+            if (!_sessions.Any(s => s.Id == siblingId && s.State == SessionStates.Running)) continue;
             if (_connections.TryGetValue(siblingId, out var conn))
             {
                 try { await conn.WriterStream.WriteAsync(bytes); await conn.WriterStream.FlushAsync(); }
@@ -1621,7 +1678,7 @@ public sealed partial class MainWindow : Window
                 _recentlyClosed.Insert(0, session.Launch with { Id = null });
                 if (_recentlyClosed.Count > 12) _recentlyClosed.RemoveAt(_recentlyClosed.Count - 1);
             }
-            if (session?.State == "running") await _client.StopAsync(sessionId);
+            if (session?.State == SessionStates.Running) await _client.StopAsync(sessionId);
             // Remove host history and local navigation state as one serialized close operation;
             // a timer refresh or PTY exit callback must not repaint the node between those steps.
             await _client.DeleteAsync(sessionId);
@@ -1629,7 +1686,7 @@ public sealed partial class MainWindow : Window
             _sessions.RemoveAll(item => item.Id == sessionId);
             RenderNavigation();
             await RenderWorkspaceAsync();
-            C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(item => item.State == "running"));
+            C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(item => item.State == SessionStates.Running));
         }
         finally { _refreshGate.Release(); }
     }
@@ -1637,6 +1694,7 @@ public sealed partial class MainWindow : Window
     {
         if(_terminalHosts.Remove(id, out var host) && _terminals.TryGetValue(id, out var attached)) host.Children.Remove(attached);
         _attachedTerminals.Remove(id);
+        _shownPanes.Remove(id); _shownExits.Remove(id);
         if(_terminals.Remove(id,out var terminal))
         {
             this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.CloseIfTarget(terminal);
@@ -1748,6 +1806,29 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string> _appliedPalettes = new();
+    private readonly HashSet<SolidColorBrush> _surfaceBrushes = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Sets a surface resource by changing the colour of the brush already published under it. Assigning
+    /// a NEW brush to an application resource makes every control holding a DynamicResource look it up
+    /// again -- a walk of the whole visual tree, six times per appearance change -- while a brush's colour
+    /// change only repaints the controls that draw with it.
+    /// </summary>
+    private void SetSurfaceBrush(string key, IBrush value)
+    {
+        var resources = Application.Current!.Resources;
+        var color = value is ISolidColorBrush solid ? solid.Color : Colors.Transparent;
+        if (resources.TryGetValue(key, out var existing) && existing is SolidColorBrush owned && _surfaceBrushes.Contains(owned))
+        {
+            if (owned.Color != color) owned.Color = color;
+            return;
+        }
+        var brush = new SolidColorBrush(color);
+        _surfaceBrushes.Add(brush);
+        resources[key] = brush;
+    }
+
     private void ApplySurfaceAppearance()
     {
         var alpha = SurfaceAlpha;
@@ -1764,16 +1845,15 @@ public sealed partial class MainWindow : Window
             (byte)Math.Clamp(Math.Round(a.G + (b.G - a.G) * t), 0, 255),
             (byte)Math.Clamp(Math.Round(a.B + (b.B - a.B) * t), 0, 255));
         var paneHeader = BlendColor(terminalBase, container, 0.42);
-        var resources = Application.Current!.Resources;
-        resources["SurfaceLayout"] = Tinted(layout, chrome);
-        resources["SurfaceContainer"] = Tinted(container, chrome);
-        resources["SurfacePaneHeader"] = Tinted(paneHeader, chrome);
-        resources["SurfaceElevated"] = Tinted(Token(SharedTokenKind.ColorBgElevated, Colors.Black), chrome);
+        SetSurfaceBrush("SurfaceLayout", Tinted(layout, chrome));
+        SetSurfaceBrush("SurfaceContainer", Tinted(container, chrome));
+        SetSurfaceBrush("SurfacePaneHeader", Tinted(paneHeader, chrome));
+        SetSurfaceBrush("SurfaceElevated", Tinted(Token(SharedTokenKind.ColorBgElevated, Colors.Black), chrome));
         // Hairlines carry pane borders and splitters, so they keep most of their weight on any wallpaper.
-        resources["SurfaceLine"] = Tinted(Token(SharedTokenKind.ColorBorderSecondary, Colors.Gray), Math.Max(chrome, 0.55));
+        SetSurfaceBrush("SurfaceLine", Tinted(Token(SharedTokenKind.ColorBorderSecondary, Colors.Gray), Math.Max(chrome, 0.55)));
         // The pane frame carries the terminal tint, so the header strip and the gap around the terminal share it;
         // the terminal control itself then paints a clear background and the pane keeps exactly one tint layer.
-        resources["SurfaceTerminal"] = translucent ? TerminalBackgroundBrush() : Tinted(container, 1);
+        SetSurfaceBrush("SurfaceTerminal", translucent ? TerminalBackgroundBrush() : Tinted(container, 1));
 
         TransparencyBackgroundFallback = Tinted(layout, 1);
         Background = translucent ? Brushes.Transparent : Tinted(layout, 1);
@@ -1788,6 +1868,12 @@ public sealed partial class MainWindow : Window
 
         var text = TextBrush;
         var terminalTheme = BuildTerminalTheme();
+        // Re-colouring a terminal repaints its whole buffer; an opacity or material change leaves the
+        // palette as it was, so only a real palette change pays for it.
+        var paletteSignature = string.Join("|", terminalTheme.Foreground, terminalTheme.Background, terminalTheme.Cursor,
+            terminalTheme.Black, terminalTheme.Red, terminalTheme.Green, terminalTheme.Yellow, terminalTheme.Blue, terminalTheme.Magenta,
+            terminalTheme.Cyan, terminalTheme.White, terminalTheme.BrightBlack, terminalTheme.BrightRed, terminalTheme.BrightGreen,
+            terminalTheme.BrightYellow, terminalTheme.BrightBlue, terminalTheme.BrightMagenta, terminalTheme.BrightCyan, terminalTheme.BrightWhite);
         ApplyBackgroundImage();
         var clearTerminalBg = translucent || _bgImageBitmap is not null;
         foreach (var terminal in _terminals.Values)
@@ -1799,10 +1885,12 @@ public sealed partial class MainWindow : Window
             terminal.Foreground = text;
             try
             {
-                if (terminal.Terminal is { } xt)
+                if (terminal.Terminal is { } xt
+                    && !(_appliedPalettes.TryGetValue(xt, out var applied) && applied == paletteSignature))
                 {
                     xt.Options.MinimumContrastRatio = 4.5;
                     xt.Colors.ApplyTheme(terminalTheme);
+                    _appliedPalettes.AddOrUpdate(xt, paletteSignature);
                     terminal.InvalidateVisual();
                 }
             }
@@ -1823,7 +1911,10 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                var result = await manager.ApplyAsync(ColorThemes.Selection(_settings.ColorTheme, _settings.Theme != "light"));
+                var themeWatch = System.Diagnostics.Stopwatch.StartNew();
+                var result = await manager.ApplyAsync(ColorThemes.Selection(_settings.ColorTheme, _settings.Theme != "light", _settings.EnableAnimations));
+                Classes.Set("no-motion", !_settings.EnableAnimations);
+                Log.Debug("perf theme.apply {Ms}ms preset={Preset} theme={Theme}", themeWatch.ElapsedMilliseconds, _settings.ColorTheme, _settings.Theme);
                 if (result.Status == ThemeTransitionStatus.Failed)
                 {
                     Log.Warning(result.Exception, "Theme update failed: {Diagnostics}", string.Join("; ", result.Diagnostics));
@@ -1835,7 +1926,9 @@ public sealed partial class MainWindow : Window
             }
         }
         _backdropSignature = "";
+        var surfaceWatch = System.Diagnostics.Stopwatch.StartNew();
         ApplySurfaceAppearance();
+        Log.Debug("perf theme.surface {Ms}ms", surfaceWatch.ElapsedMilliseconds);
     }
 
     private void RebuildTray()
@@ -1985,7 +2078,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     internal async Task QuitAllAsync()
     {
-        if (!await ConfirmCloseSessionsAsync(_sessions.Where(s => s.State == "running").Select(s => s.Id)))
+        if (!await ConfirmCloseSessionsAsync(_sessions.Where(s => s.State == SessionStates.Running).Select(s => s.Id)))
         {
             Log.Information("Quit all cancelled by the running-session prompt");
             return;
@@ -2257,7 +2350,17 @@ public sealed partial class MainWindow : Window
         return PaneMarkerColor(sessionId);
     }
 
-    private static readonly string[] MaterialCycle = ["off", "transparent", "acrylic", "blur", "mica"];
+    /// <summary>
+    /// The materials this OS can draw, in settings order. Acrylic, Mica and blur are DWM effects, so other
+    /// platforms get plain transparency only; Mica needs Windows 11 (build 22000).
+    /// </summary>
+    internal static readonly string[] SupportedMaterials = OperatingSystem.IsWindows()
+        ? (Environment.OSVersion.Version.Build >= 22000
+            ? ["acrylic", "mica", "blur", "transparent", "off"]
+            : ["acrylic", "blur", "transparent", "off"])
+        : ["transparent", "off"];
+
+    private static readonly string[] MaterialCycle = ["off", .. SupportedMaterials.Where(m => m != "off")];
 
     private static string MaterialLabel(string material) => material switch
     {

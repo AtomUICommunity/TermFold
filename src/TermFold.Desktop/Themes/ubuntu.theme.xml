@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Ubuntu colour preset. Ubuntu Yaru: orange accent; the dark appearance keeps the aubergine of the Ubuntu terminal.
+     Same shape as github.theme.xml: seeds plus pinned surfaces, appearance and density left open. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="ubuntu"
+       Name="Ubuntu"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#E95420" />
+      <Token Name="ColorLink" Value="#E95420" />
+      <Token Name="ColorBgBase" Value="#2C001E" />
+      <Token Name="ColorTextBase" Value="#FFFFFF" />
+      <Token Name="ColorBgLayout" Value="#2C001E" />
+      <Token Name="ColorBgContainer" Value="#3B0A2E" />
+      <Token Name="ColorBgElevated" Value="#4A1639" />
+      <Token Name="ColorBorderSecondary" Value="#5E2750" />
+      <Token Name="ColorTextSecondary" Value="#C8B8C2" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#E95420" />
+      <Token Name="ColorLink" Value="#E95420" />
+      <Token Name="ColorBgBase" Value="#FAFAFA" />
+      <Token Name="ColorTextBase" Value="#3D3D3D" />
+      <Token Name="ColorBgLayout" Value="#FAFAFA" />
+      <Token Name="ColorBgContainer" Value="#FFFFFF" />
+      <Token Name="ColorBgElevated" Value="#F2F2F2" />
+      <Token Name="ColorBorderSecondary" Value="#DADADA" />
+      <Token Name="ColorTextSecondary" Value="#77767B" />
+    </Tokens>
+  </When>
+</Theme>

@@ -46,6 +46,9 @@ internal sealed class HostedSession
         _replayLimit = replayLimit;
         _log = log;
         _changed = changed;
+        // Subscribed before the pump starts, and checked once after, so an exit is never missed.
+        _pty.ProcessExited += (_, _) => _processExited.TrySetResult();
+        if (_pty.HasExited) _processExited.TrySetResult();
         _pump = Task.Run(PumpAsync);
     }
 
@@ -54,7 +57,7 @@ internal sealed class HostedSession
     {
         Id = Launch.Id!, Name = _name, ProjectId = Launch.ProjectId, Executable = Launch.Executable,
         Arguments = Launch.Arguments, WorkingDirectory = Launch.WorkingDirectory, Pid = _pid,
-        State = _exitCode.HasValue ? "exited" : "running", ExitCode = _exitCode, ExitSignal = _exitSignal,
+        State = _exitCode.HasValue ? SessionStates.Exited : SessionStates.Running, ExitCode = _exitCode, ExitSignal = _exitSignal,
         Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, TitleSource = _titleSource,
         AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
         Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
@@ -68,8 +71,8 @@ internal sealed class HostedSession
             _agentState = agentState;
             _stateSource = stateSource ?? "hook";
             if (attentionAt.HasValue) _attentionAt = attentionAt;
-            else if (agentState == "blocked") _attentionAt = DateTimeOffset.UtcNow;
-            if (agentState == "working") _lastCommandExitCode = null;
+            else if (agentState == AgentStates.Blocked) _attentionAt = DateTimeOffset.UtcNow;
+            if (agentState == AgentStates.Working) _lastCommandExitCode = null;
             return InfoLocked();
         }
     }
@@ -169,6 +172,11 @@ internal sealed class HostedSession
         try { _pty.Dispose(); } catch (Exception ex) { _log.Write($"pty dispose {Launch.Id}: {ex.Message}"); }
     }
 
+    private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>How long output may still arrive after the process exits before the pump stops.</summary>
+    private static readonly TimeSpan ExitDrainWindow = TimeSpan.FromMilliseconds(500);
+
     private async Task PumpAsync()
     {
         try
@@ -176,7 +184,27 @@ internal sealed class HostedSession
             var buffer = new byte[8192];
             while (true)
             {
-                var read = await _pty.ReaderStream.ReadAsync(buffer);
+                // EOF alone is not enough to notice an exit. On Linux and macOS a background process
+                // the shell started (ssh-agent, gpg-agent, a daemon) inherits the PTY slave and keeps
+                // it open, so "exit" left the session running forever. Once the process has exited,
+                // keep reading only while output still arrives within the drain window.
+                var readTask = _pty.ReaderStream.ReadAsync(buffer).AsTask();
+                if (!readTask.IsCompleted)
+                {
+                    await Task.WhenAny(readTask, _processExited.Task);
+                    if (!readTask.IsCompleted)
+                    {
+                        await Task.WhenAny(readTask, Task.Delay(ExitDrainWindow));
+                        if (!readTask.IsCompleted)
+                        {
+                            _log.Write($"PTY {Launch.Id}: process exited, slave still held open; not waiting for EOF");
+                            // Disposing the PTY in finally ends the abandoned read; observe its fault.
+                            _ = readTask.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+                            break;
+                        }
+                    }
+                }
+                var read = await readTask;
                 if (read == 0) break;
                 // OSC 7 is observed before publishing so restart and restore use the latest directory.
                 var reported = _directories.FeedAll(buffer.AsSpan(0, read));
@@ -213,13 +241,13 @@ internal sealed class HostedSession
                     {
                         _agentState = reported.AgentState;
                         _stateSource = "osc";
-                        if (reported.AgentState == "working") _lastCommandExitCode = null;
+                        if (reported.AgentState == AgentStates.Working) _lastCommandExitCode = null;
                     }
                     if (reported.CommandExitCode.HasValue) _lastCommandExitCode = reported.CommandExitCode;
                     if (reported.Attention)
                     {
                         _attentionAt = DateTimeOffset.UtcNow;
-                        _agentState = "blocked";
+                        _agentState = AgentStates.Blocked;
                         _stateSource = "osc";
                     }
                     if (dirChanged || reported.Title is not null || reported.AgentState is not null

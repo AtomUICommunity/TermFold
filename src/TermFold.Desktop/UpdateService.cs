@@ -124,28 +124,34 @@ internal sealed class UpdateService
         if (channel is not ("stable" or "preview"))
             throw new UpdateException(UpdateErrorCodes.UnknownChannel, "Unknown update channel.");
 
-        // Prefer Gitee mirror first (short 5s timeout), then fall back to GitHub.
+        // Ask Gitee and GitHub at the same time and take the newer manifest. The Gitee mirror is
+        // synced by hand and can lag behind GitHub; trusting it alone made clients climb one
+        // mirrored version at a time instead of jumping straight to the latest release.
         var giteeUri = $"https://gitee.com/{GiteeRepository}/releases/download/channel-{channel}/{channel}.json";
-        try
-        {
-            using var giteeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            giteeTimeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var giteeUpdate = await FetchManifestAsync(giteeUri, channel, preferGiteeAsset: true, giteeTimeout.Token);
-            if (giteeUpdate is not null) return giteeUpdate;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            // Gitee unavailable, timed out, or manifest not yet synced; fall back to GitHub.
-        }
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(12));
         var githubUri = $"https://github.com/{Repository}/releases/download/channel-{channel}/{channel}.json";
-        return await FetchManifestAsync(githubUri, channel, preferGiteeAsset: false, timeout.Token);
+        var giteeTask = FetchWithTimeoutAsync(giteeUri, channel, preferGiteeAsset: true, TimeSpan.FromSeconds(5), cancellationToken);
+        var githubTask = FetchWithTimeoutAsync(githubUri, channel, preferGiteeAsset: false, TimeSpan.FromSeconds(12), cancellationToken);
+        try { await Task.WhenAll(giteeTask, githubTask); }
+        catch { /* inspected per task below */ }
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Gitee unavailable, timed out, or not yet synced: GitHub decides, and its errors surface.
+        if (!giteeTask.IsCompletedSuccessfully) return await githubTask;
+        var giteeUpdate = giteeTask.Result;
+        if (!githubTask.IsCompletedSuccessfully) return giteeUpdate;
+        var githubUpdate = githubTask.Result;
+        if (giteeUpdate is null) return githubUpdate;
+        if (githubUpdate is null) return giteeUpdate;
+        // Same version: keep the Gitee download, which is faster in mainland China.
+        return AppVersion.Compare(githubUpdate.Manifest.Version, giteeUpdate.Manifest.Version) > 0 ? githubUpdate : giteeUpdate;
+    }
+
+    private async Task<AvailableUpdate?> FetchWithTimeoutAsync(
+        string uri, string channel, bool preferGiteeAsset, TimeSpan limit, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(limit);
+        return await FetchManifestAsync(uri, channel, preferGiteeAsset, timeout.Token);
     }
 
     private async Task<AvailableUpdate?> FetchManifestAsync(
@@ -174,7 +180,8 @@ internal sealed class UpdateService
                 : null);
         if (asset is null) return null;
         VerifyChannelSignature(manifest, ConfiguredManifestPublicKeyPem);
-        if (preferGiteeAsset)
+        // Linux packages are not mirrored to Gitee (scripts/mirror-gitee.ps1), so keep GitHub there.
+        if (preferGiteeAsset && !OperatingSystem.IsLinux())
         {
             asset = new UpdateAsset
             {

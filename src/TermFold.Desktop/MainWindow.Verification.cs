@@ -64,20 +64,34 @@ public sealed partial class MainWindow
             if (!actionBar.IsVisible || Grid.GetRow(actionBar) != 1)
                 throw new Exception("Settings dialog action bar is not pinned outside the scroll area.");
             var actionLabels = actionBar.GetLogicalDescendants().OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
-            if (!actionLabels.Contains("保存") || !actionLabels.Contains("重置"))
-                throw new Exception("Settings action bar is missing Save or Reset.");
+            if (!actionLabels.Contains("完成") || !actionLabels.Contains("重置"))
+                throw new Exception("Settings action bar is missing Done or Reset.");
             var shortcutBefore = new Dictionary<string, string>(_settings.Shortcuts, StringComparer.Ordinal);
             _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; RefreshShortcuts();
+            Serilog.Log.Debug("verify: live settings dialog");
             var saveDialog = CreateSettingsDialog();
             saveDialog.Show(); await Task.Delay(350);
-            var saveButton = saveDialog.GetLogicalDescendants().OfType<Avalonia.Controls.Button>()
-                .First(button => button.Content?.ToString() == "保存");
-            saveButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
-            await Task.Delay(450);
+            Serilog.Log.Debug("verify: live settings dialog shown");
+            // Live settings: changing a field applies and persists it after the debounce, with no button.
+            var blinkBefore = _settings.CursorBlink;
+            var blinkBox = saveDialog.GetLogicalDescendants()
+                .OfType<AtomUI.Desktop.Controls.TabControl>()
+                .SelectMany(tc => tc.Items.OfType<AtomUI.Desktop.Controls.TabItem>())
+                .SelectMany(t => (t.Content as Avalonia.LogicalTree.ILogical)?.GetLogicalDescendants() ?? [])
+                .OfType<AtomUI.Desktop.Controls.Form>()
+                .SelectMany(f => f.Items.OfType<AtomUI.Desktop.Controls.FormItem>())
+                .Select(fi => fi.Content)
+                .OfType<Avalonia.Controls.Primitives.ToggleButton>()
+                .First(box => box.Content?.ToString() == Localization.Strings.T("Settings.CursorBlink"));
+            blinkBox.IsChecked = !blinkBefore;
+            await UntilAsync(() => Task.FromResult(_store.LoadSettings().CursorBlink != blinkBefore));
             if (_store.LoadSettings().Shortcuts.GetValueOrDefault("terminal.new") != "Ctrl+Alt+T")
-                throw new Exception("Saving the settings dialog reset fields it does not edit (shortcuts).");
+                throw new Exception("Live-applying the settings dialog reset fields it does not edit (shortcuts).");
+            blinkBox.IsChecked = blinkBefore;
+            saveDialog.Close();
+            await UntilAsync(() => Task.FromResult(_store.LoadSettings().CursorBlink == blinkBefore));
             _settings.Shortcuts = shortcutBefore; RefreshShortcuts();
-            checks.Add("Settings save preserves shortcuts and other unedited fields");
+            checks.Add("Settings apply live after a debounce, persist without a Save button and preserve unedited fields");
             checks.Add("Settings dialog is an AtomUI form window and Escape closes it");
             // Without FluentTheme a stock Avalonia control has no template and renders nothing. Every templated
             // control in the window must therefore have received one from AtomUI or from the app's own themes.

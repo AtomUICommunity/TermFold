@@ -17,7 +17,14 @@ internal static class ColorThemes
     public const string DefaultId = "termfold";
 
     /// <summary>Theme ids in display order. They are also the values stored in <c>AppSettings.ColorTheme</c>.</summary>
-    public static IReadOnlyList<string> Ids { get; } = ["termfold", "vscode", "idea", "atom", "github"];
+    public static IReadOnlyList<string> Ids { get; } =
+    [
+        "termfold", "vscode", "idea", "atom", "github",
+        // Platform looks: Windows 11 / Windows Terminal, Ubuntu (Yaru), GNOME (Adwaita), macOS.
+        "windows", "ubuntu", "gnome", "macos",
+        // Popular community palettes, each with a matching terminal scheme for "auto".
+        "nord", "solarized", "dracula", "catppuccin", "gruvbox"
+    ];
 
     /// <summary>Maps a stored id to a known preset; an unknown or empty id falls back to the default preset.</summary>
     public static string Normalize(string? id) =>
@@ -35,8 +42,9 @@ internal static class ColorThemes
     /// The full selection TermFold runs: Ant Design, the preset, the appearance and the compact density. A terminal
     /// workbench is dense by nature, so compact applies everywhere instead of per control.
     /// </summary>
-    public static ThemeSelection Selection(string? id, bool dark) =>
+    public static ThemeSelection Selection(string? id, bool dark, bool motion = true) =>
         ThemeSelection.Of<AntDesignLanguage>()
+            .WithSeed("EnableMotion", motion ? "true" : "false")
             .WithTheme(Normalize(id))
             .WithAppearance(dark ? ThemeAppearance.Dark : ThemeAppearance.Light)
             .WithDensity(DesignDensity.Compact);

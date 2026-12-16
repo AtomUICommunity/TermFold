@@ -1,0 +1,48 @@
+name: Mirror release to Gitee
+# From GitHub-hosted runners uploads to Gitee crawl at 10-15 KB/s, so this runs on a self-hosted
+# runner in mainland China, or run scripts/mirror-gitee.ps1 from a machine there.
+# See docs/gitee-mirror-plan.md.
+#
+# Runs by itself after every successful "Release installers" run once the repository variable
+# GITEE_MIRROR_RUNNER names the runner label (e.g. gitee-mirror); without it the automatic run is
+# skipped, so a release never waits on a runner that does not exist. Clients compare the Gitee and
+# GitHub channels and take the newer, so a late mirror only slows downloads, never updates.
+on:
+  workflow_run:
+    workflows: ['Release installers']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to mirror, without the leading v (for example 0.2.51)'
+        required: true
+      runner:
+        description: 'Runner label: a self-hosted runner in mainland China, e.g. gitee-mirror'
+        required: true
+        default: gitee-mirror
+permissions:
+  contents: read
+concurrency:
+  group: mirror-gitee
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && vars.GITEE_MIRROR_RUNNER != '' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ${{ inputs.runner || vars.GITEE_MIRROR_RUNNER }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Mirror packages to Gitee
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_REPO: ${{ secrets.GITEE_REPO }}
+          # A tag push reports the tag (vX.Y.Z) as the run's head_branch.
+          MIRROR_VERSION: ${{ inputs.version || github.event.workflow_run.head_branch }}
+        run: ./scripts/mirror-gitee.ps1 -Version $env:MIRROR_VERSION -GitHubRepository $env:GITHUB_REPOSITORY

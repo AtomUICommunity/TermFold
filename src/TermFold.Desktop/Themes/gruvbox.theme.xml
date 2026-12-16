@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Gruvbox colour preset. Gruvbox: warm retro palette, orange accent on dark0 / light0.
+     Same shape as github.theme.xml: seeds plus pinned surfaces, appearance and density left open. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="gruvbox"
+       Name="Gruvbox"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#FE8019" />
+      <Token Name="ColorLink" Value="#FE8019" />
+      <Token Name="ColorBgBase" Value="#282828" />
+      <Token Name="ColorTextBase" Value="#EBDBB2" />
+      <Token Name="ColorBgLayout" Value="#282828" />
+      <Token Name="ColorBgContainer" Value="#32302F" />
+      <Token Name="ColorBgElevated" Value="#3C3836" />
+      <Token Name="ColorBorderSecondary" Value="#504945" />
+      <Token Name="ColorTextSecondary" Value="#BDAE93" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#AF3A03" />
+      <Token Name="ColorLink" Value="#AF3A03" />
+      <Token Name="ColorBgBase" Value="#FBF1C7" />
+      <Token Name="ColorTextBase" Value="#3C3836" />
+      <Token Name="ColorBgLayout" Value="#FBF1C7" />
+      <Token Name="ColorBgContainer" Value="#F2E5BC" />
+      <Token Name="ColorBgElevated" Value="#EBDBB2" />
+      <Token Name="ColorBorderSecondary" Value="#D5C4A1" />
+      <Token Name="ColorTextSecondary" Value="#665C54" />
+    </Tokens>
+  </When>
+</Theme>

@@ -164,7 +164,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 }
                 _history[info.Id] = info with
                 {
-                    State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true,
+                    State = SessionStates.Exited, Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true,
                     Launch = launch
                 };
             }
@@ -386,7 +386,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     var id = request.Get<SessionId>().Id;
                     if (_sessions.TryGetValue(id, out var old))
                     {
-                        if (old.Info.State == "running") throw new InvalidOperationException("A running session cannot be deleted.");
+                        if (old.Info.State == SessionStates.Running) throw new InvalidOperationException("A running session cannot be deleted.");
                         await old.ReleaseAsync();
                         _sessions.TryRemove(id, out _);
                     }

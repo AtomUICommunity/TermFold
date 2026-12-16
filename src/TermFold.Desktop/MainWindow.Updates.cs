@@ -4,7 +4,8 @@ using AtomUI.Desktop.Controls;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using TermFold.Data;
+using TermFold.Data;
+using TermFold.Protocol;
 
 namespace TermFold.Desktop;
 
@@ -190,7 +191,7 @@ public sealed partial class MainWindow
     {
         if (_updates.State.Version is null) { Notice(Localization.Strings.T("Updates.NoUpdateAvailable")); return; }
         if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
-        var running = _sessions.Count(session => session.State == "running");
+        var running = _sessions.Count(session => session.State == SessionStates.Running);
         if (running == 0)
         {
             await InstallAsync();
