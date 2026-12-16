@@ -35,8 +35,8 @@ jobs:
             runtime: osx-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - name: Validate version and PowerShell syntax
@@ -76,7 +76,7 @@ jobs:
           }
       - name: Upload regression evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: regression-evidence-${{ matrix.runtime }}
           path: |
@@ -90,7 +90,7 @@ jobs:
         run: ./scripts/verify-ui.ps1
       - name: Upload desktop acceptance evidence
         if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-ui-acceptance
           # The whole evidence folder, not just verification/: when the app dies before it writes a result,
@@ -151,8 +151,8 @@ jobs:
               exit 1
               ;;
           esac
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       # The portable build that feeds every Linux package is linux-x64, so restore for that RID.
@@ -185,7 +185,7 @@ jobs:
           done
       - name: Upload regression evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: regression-evidence-${{ matrix.distro }}
           path: |
