@@ -1679,6 +1679,14 @@ namespace Iciclecreek.Terminal
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
             TextInputMethodClientRequested += OnTextInputMethodClientRequested;
+            AddHandler(ContextRequestedEvent, (_, e) =>
+            {
+                if (_suppressNextContextRequested)
+                {
+                    _suppressNextContextRequested = false;
+                    e.Handled = true;
+                }
+            });
         }
 
         protected override void OnInitialized()

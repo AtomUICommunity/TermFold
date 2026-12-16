@@ -33,6 +33,8 @@ namespace Iciclecreek.Terminal
 
     public partial class TerminalView
     {
+        private bool _suppressNextContextRequested;
+
         protected override async void OnPointerPressed(PointerPressedEventArgs e)
         {
             base.OnPointerPressed(e);
@@ -57,6 +59,7 @@ namespace Iciclecreek.Terminal
                 // (wheel scroll, new output), and armed here but raised on release the way other
                 // terminals do it.
                 _pendingUrlClick = null;
+                _suppressNextContextRequested = false;
                 if (LinkModifiersHeld(e.KeyModifiers) &&
                     e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
                 {
@@ -65,6 +68,7 @@ namespace Iciclecreek.Terminal
                     {
                         _pendingUrlClick = pressed;
                         e.Handled = true;
+                        _suppressNextContextRequested = true;
                         return;
                     }
                 }
@@ -89,6 +93,7 @@ namespace Iciclecreek.Terminal
                         // Unconditional because both branches below claim it: copy when there is a
                         // selection, paste when there is not. There is no path here that declines.
                         e.Handled = true;
+                        _suppressNextContextRequested = true;
 
                         if (_terminal.Selection.HasSelection)
                         {
@@ -173,6 +178,7 @@ namespace Iciclecreek.Terminal
                 // application from seeing an "up" with no matching "down".
                 var pendingUrl = _pendingUrlClick;
                 _pendingUrlClick = null;
+                _suppressNextContextRequested = false;
                 if (pendingUrl != null)
                 {
                     var releasePoint = e.GetPosition(this);
@@ -185,6 +191,12 @@ namespace Iciclecreek.Terminal
                         UrlClicked?.Invoke(this,
                             new UrlClickedEventArgs(pendingUrl.Url, pendingUrl.FromSequence));
 
+                    e.Handled = true;
+                    return;
+                }
+
+                if (_suppressNextContextRequested && e.InitialPressMouseButton == MouseButton.Right)
+                {
                     e.Handled = true;
                     return;
                 }
