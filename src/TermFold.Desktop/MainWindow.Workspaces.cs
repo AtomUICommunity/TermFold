@@ -45,6 +45,11 @@ public sealed partial class MainWindow
             if (!ids.Contains(workspace.SelectedSessionId)) workspace.SelectedSessionId = ids.FirstOrDefault();
             workspace.SecondarySessionId = ids.FirstOrDefault(id => id != workspace.SelectedSessionId);
         }
+        _layout.WorkspaceTabs.RemoveAll(w => w.Panes is null);
+        foreach (var entry in _layout.ActiveWorkspaceIds.Where(kv => !_layout.WorkspaceTabs.Any(w => w.Id == kv.Value)).ToList())
+            _layout.ActiveWorkspaceIds.Remove(entry.Key);
+        if (_layout.SelectedWorkspaceId is not null && !_layout.WorkspaceTabs.Any(w => w.Id == _layout.SelectedWorkspaceId))
+            RestoreWorkspaceSnapshot(_layout.SelectedProjectId ?? _projects.FirstOrDefault()?.Id ?? "");
         var owned = _layout.WorkspaceTabs.SelectMany(w => PaneLayout.SessionIds(w.Panes)).ToHashSet();
         foreach (var session in _sessions.Where(s => !owned.Contains(s.Id) && _projects.Any(p => p.Id == s.ProjectId)))
             _layout.WorkspaceTabs.Add(new WorkspacePaneState { ProjectId = session.ProjectId!, Name = session.Name,

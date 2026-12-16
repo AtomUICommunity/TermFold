@@ -518,6 +518,7 @@ public sealed partial class MainWindow : Window
                 foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == p.Id))
                 {
                     var paneIds = PaneLayout.SessionIds(workspace.Panes).Where(id => children.Any(c => c.Id == id)).ToList();
+                    if (paneIds.Count == 0) continue;
                     foreach (var id in paneIds) ownedIds.Add(id);
                     var matchingIds = projectMatches ? paneIds
                         : paneIds.Where(id => childrenById[id].Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
