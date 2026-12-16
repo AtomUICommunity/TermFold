@@ -33,3 +33,4 @@ $body = $en
 if ($zh) { $body += "`n`n---`n`n$zh" }
 Set-Content -Path $OutFile -Value $body -Encoding utf8
 Write-Host "Release notes for $Version written to $OutFile."
+exit 0

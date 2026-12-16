@@ -153,11 +153,14 @@ jobs:
             # The changelog entry is the release notes (the app shows the same text on its About page);
             # GitHub's generated notes are only the fallback for a version without one.
             $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-            ./scripts/release-notes.ps1 -Version $env:RELEASE_VERSION -OutFile $notesFile
-            $notes = if ($LASTEXITCODE -eq 0) { @('--notes-file', $notesFile) } else { @('--generate-notes') }
-            $global:LASTEXITCODE = 0
-            $pre = if ($env:CHANNEL -eq 'preview') { @('--prerelease') } else { @() }
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" @notes @pre --latest=false
+            $ghArgs = [System.Collections.Generic.List[string]]::new()
+            $ghArgs.AddRange([string[]]@('release', 'create', $tag, '--repo', $env:GITHUB_REPOSITORY, '--verify-tag',
+              '--title', "TermFold $env:RELEASE_VERSION", '--latest=false'))
+            & ./scripts/release-notes.ps1 -Version $env:RELEASE_VERSION -OutFile $notesFile
+            if ($? -and (Test-Path $notesFile)) { $ghArgs.AddRange([string[]]@('--notes-file', $notesFile)) }
+            else { $ghArgs.Add('--generate-notes') }
+            if ($env:CHANNEL -eq 'preview') { $ghArgs.Add('--prerelease') }
+            gh @ghArgs
             if ($LASTEXITCODE -ne 0) { throw 'Version release creation failed.' }
           }
           gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber
