@@ -47,14 +47,14 @@ public sealed partial class MainWindow
                 .ToList();
             var installedSet = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var nf in PreferredNerdFonts)
-            {
-                if (installedSet.Contains(nf)) Add(nf);
-            }
-            foreach (var name in installed)
-            {
-                if (IsNerdOrSymbolFont(name)) Add(name);
-            }
+            if (installedSet.Contains("Symbols Nerd Font Mono")) Add("Symbols Nerd Font Mono");
+            else if (installedSet.Contains("Symbols Nerd Font")) Add("Symbols Nerd Font");
+
+            var nerdMatch = PreferredNerdFonts.FirstOrDefault(nf =>
+                !nf.StartsWith("Symbols ", StringComparison.OrdinalIgnoreCase) && installedSet.Contains(nf))
+                ?? installed.FirstOrDefault(IsNerdOrSymbolFont);
+            Add(nerdMatch);
+
             if (OperatingSystem.IsWindows() && installedSet.Contains("Segoe UI Symbol"))
                 Add("Segoe UI Symbol");
         }

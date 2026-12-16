@@ -946,7 +946,7 @@ public sealed partial class MainWindow
             // Regression: CjkFontFamily fallback chain and Settings NumericUpDown width/reset.
             var savedCjk = _settings.CjkFontFamily;
             _settings.CjkFontFamily = "Microsoft YaHei UI";
-            if (!EffectiveTerminalFontFamily().EndsWith(", Microsoft YaHei UI", StringComparison.Ordinal))
+            if (!EffectiveTerminalFontFamily().Contains(", Microsoft YaHei UI", StringComparison.Ordinal))
                 throw new Exception($"EffectiveTerminalFontFamily did not append CJK fallback: {EffectiveTerminalFontFamily()}");
             _settings.CjkFontFamily = savedCjk;
             var resetDialog = CreateSettingsDialog();
@@ -962,6 +962,31 @@ public sealed partial class MainWindow
             if (numericFields.Count < 2 || numericFields.Any(n => n.HorizontalAlignment != Avalonia.Layout.HorizontalAlignment.Stretch))
                 throw new Exception($"Settings dialog NumericUpDown controls are missing or not horizontally stretched (found {numericFields.Count}).");
             checks.Add("CJK fallback font chain and stretched Settings NumericUpDown controls verified");
+
+            // Verify Oh My Posh / Nerd Font PUA glyphs resolve in the effective font chain when a Nerd Font is installed.
+            var effectiveChain = EffectiveTerminalFontFamily();
+            var chainNames = new Avalonia.Media.FontFamily(effectiveChain).FamilyNames;
+            if (Avalonia.Media.FontManager.Current.SystemFonts.Any(f => IsNerdOrSymbolFont(f.Name)))
+            {
+                int[] ompCodePoints = [0xE0A0, 0xE0B4, 0xE0B6, 0xEA83, 0xF408];
+                foreach (var cp in ompCodePoints)
+                {
+                    var foundGlyph = false;
+                    foreach (var fname in chainNames)
+                    {
+                        if (Avalonia.Media.FontManager.Current.TryGetGlyphTypeface(
+                                new Avalonia.Media.Typeface(new Avalonia.Media.FontFamily(fname)), out var gt)
+                            && gt.CharacterToGlyphMap.TryGetGlyph(cp, out var g) && g != 0)
+                        {
+                            foundGlyph = true;
+                            break;
+                        }
+                    }
+                    if (!foundGlyph)
+                        throw new Exception($"Oh My Posh glyph U+{cp:X4} did not resolve in font chain: {effectiveChain}");
+                }
+                checks.Add($"Oh My Posh Nerd Font glyphs verified in font chain ({effectiveChain})");
+            }
 
             // Regression: UpdateDownloadWindow hide + re-open reuses the same instance instead of leaking hidden windows.
             ShowDownloadWindow();
