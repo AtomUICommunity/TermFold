@@ -269,25 +269,40 @@ jobs:
                 echo "Deleting duplicate Gitee attachment ${fid} (${fname})..."
                 curl -sS -X DELETE "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files/${fid}?access_token=${GITEE_TOKEN}" >/dev/null || true
               done
+            done
+
+            local pids=()
+            for file in "${files[@]}"; do
+              [ -f "$file" ] || continue
+              local fname
+              fname="$(basename "$file")"
               echo "Uploading ${fname} to Gitee release ${release_id} (${repo})..."
-              if ! curl -fSL -H "Expect:" --connect-timeout 20 --max-time 360 --retry 1 --retry-delay 5 \
-                -w "Uploaded ${fname}: http=%{http_code} bytes=%{size_upload} time=%{time_total}s\n" \
-                -X POST "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files" \
-                -F "access_token=${GITEE_TOKEN}" \
-                -F "file=@${file}" -o /dev/null; then
-                echo "::warning::Failed or timed out uploading ${fname} to Gitee."
-              fi
+              (
+                if ! curl -fSL -H "Expect:" --connect-timeout 20 --max-time 360 --retry 1 --retry-delay 5 \
+                  -w "Uploaded ${fname}: http=%{http_code} bytes=%{size_upload} time=%{time_total}s\n" \
+                  -X POST "https://gitee.com/api/v5/repos/${repo}/releases/${release_id}/attach_files" \
+                  -F "access_token=${GITEE_TOKEN}" \
+                  -F "file=@${file}" -o /dev/null; then
+                  echo "::warning::Failed or timed out uploading ${fname} to Gitee."
+                fi
+              ) &
+              pids+=($!)
+            done
+
+            for pid in "${pids[@]}"; do
+              wait "$pid" || true
             done
           }
 
           shopt -s nullglob
-          # Upload manifests and checksums first (instant), then Windows self-update zip, installer, and macOS dmg.
+          # Upload manifests, Windows packages, and macOS ARM dmg in parallel.
           pkg_files=(
             "${package_dir}"/*.json
-            "${package_dir}"/*.sha256
             "${package_dir}"/*win-x64.zip
             "${package_dir}"/*win-x64-setup.exe
-            "${package_dir}"/*.dmg
+            "${package_dir}"/*win-x64*.sha256
+            "${package_dir}"/*osx-arm64.dmg
+            "${package_dir}"/*osx-arm64.dmg.sha256
           )
           sync_gitee_release "${tag}" "TermFold ${RELEASE_VERSION}" "Synced from GitHub Release ${tag} (${CHANNEL})." "$([ "$CHANNEL" = "preview" ] && echo true || echo false)" "${pkg_files[@]}"
 
