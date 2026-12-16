@@ -35,7 +35,7 @@ if ($Runtime.StartsWith('win-')) {
   # stream, publish TermFold.Setup.exe (Native AOT), and append payload + trailer ("TFSETUP2").
   $setupOut = Join-Path $root "artifacts/TermFold.Setup-$Runtime"
   $setupProj = Join-Path $root 'src/TermFold.Setup/TermFold.Setup.csproj'
-  $setupArgs = @('publish', $setupProj, '-c', 'Release', '-r', $Runtime, '--self-contained', 'true', '-o', $setupOut, '-v', 'minimal', "-p:Version=$numericVersion", '-p:PublishAot=true', '-p:CopyOutputSymbolsToPublishDirectory=false')
+  $setupArgs = @('publish', $setupProj, '-c', 'Release', '-r', $Runtime, '--self-contained', 'true', '-o', $setupOut, '-v', 'minimal', "-p:Version=$numericVersion", '-p:PublishAot=true', '-p:OptimizationPreference=Size', '-p:CopyOutputSymbolsToPublishDirectory=false')
   & dotnet @setupArgs
   if ($LASTEXITCODE -ne 0) { throw "TermFold.Setup publish failed for $Runtime." }
 
@@ -273,5 +273,5 @@ Get-ChildItem $dist -File | Where-Object { $_.Name -like "TermFold-$Version-$Run
   } finally {
     $sha.Dispose()
   }
-  "$hash  $($_.Name)" | Set-Content ($_.FullName + '.sha256') -Encoding utf8NoBOM
+  [System.IO.File]::WriteAllText($_.FullName + '.sha256', "$hash  $($_.Name)`n", [System.Text.UTF8Encoding]::new($false))
 }

@@ -116,7 +116,7 @@ internal static class PayloadReader
     public static void CreateTarBrotli(string sourceDirectory, string destinationFile)
     {
         using var outStream = new FileStream(destinationFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920);
-        using var brotli = new BrotliStream(outStream, new BrotliCompressionOptions { Quality = 7 }, leaveOpen: true);
+        using var brotli = new BrotliStream(outStream, new BrotliCompressionOptions { Quality = 9 }, leaveOpen: true);
         TarFile.CreateFromDirectory(sourceDirectory, brotli, includeBaseDirectory: false);
     }
 

@@ -16,7 +16,7 @@ $selfContainedValue = $SelfContained.IsPresent -or $Aot.IsPresent
 $publishArgs = @('publish', (Join-Path $root 'src/TermFold.Desktop/TermFold.Desktop.csproj'), '-c', 'Release', '-r', $Runtime, '--self-contained', $selfContainedValue.ToString().ToLowerInvariant(), '-o', $output, '-v', 'minimal')
 if ($Version) { $publishArgs += "-p:Version=$Version" }
 if ($Aot) {
-  $publishArgs += @('-p:PublishAot=true', '-p:PublishReadyToRun=false', '-p:PublishSingleFile=false', '-p:CopyOutputSymbolsToPublishDirectory=false')
+  $publishArgs += @('-p:PublishAot=true', '-p:PublishReadyToRun=false', '-p:PublishSingleFile=false', '-p:CopyOutputSymbolsToPublishDirectory=false', '-p:OptimizationPreference=Size')
 }
 else {
   # ReadyToRun + TieredPGO: measured -48% cold start (3597 ms -> 1814 ms) with no memory cost.
@@ -26,6 +26,15 @@ else {
 }
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed for $Runtime ($mode)." }
+# Strip debug symbols (.pdb, e.g. 100+ MB of libSkiaSharp/libHarfBuzzSharp PDBs) and unused Windows arch folders.
+Get-ChildItem -Path $output -Recurse -Filter '*.pdb' -File | Remove-Item -Force
+$unusedArches = if ($Runtime -eq 'win-x64') { @('arm64', 'x86') } elseif ($Runtime -eq 'win-arm64') { @('x64', 'x86') } else { @() }
+foreach ($baseDir in @($output, (Join-Path $output 'host'), (Join-Path $output 'cli'))) {
+  foreach ($unused in $unusedArches) {
+    $p = Join-Path $baseDir $unused
+    if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+  }
+}
 if ($Aot) { & "$PSScriptRoot/assert-native-publish.ps1" -Runtime $Runtime }
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $output
 Copy-Item (Join-Path $root 'LICENSE') $output
