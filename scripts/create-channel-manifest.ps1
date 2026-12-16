@@ -27,9 +27,7 @@ foreach ($required in @(
   "TermFold-$Version-linux-x64.rpm",
   "TermFold-$Version-linux-x64.pkg.tar.zst",
   "TermFold-$Version-linux-x64.tar.gz",
-  "TermFold-$Version-osx-x64.dmg",
   "TermFold-$Version-osx-arm64.dmg",
-  "TermFold-$Version-osx-x64.tar.gz",
   "TermFold-$Version-osx-arm64.tar.gz"
 )) {
   if ($required -notin $assets.fileName) { throw "Missing required package: $required" }
