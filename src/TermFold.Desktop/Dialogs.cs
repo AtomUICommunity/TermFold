@@ -28,6 +28,7 @@ internal sealed class FormSection
 
     public FormSection()
     {
+        Fields.IsVisible = false;
         Root = new StackPanel { Spacing = 12, Children = { Fields, _extraContent } };
     }
 
@@ -38,6 +39,7 @@ internal sealed class FormSection
         // (StackPanel, ScrollViewer, TabControl) go into _extraContent below the form, preserving order once started.
         if (content is IFormItemAware && _extraContent.Children.Count == 0)
         {
+            Fields.IsVisible = true;
             Fields.Items.Add(new FormItem { Content = content });
         }
         else
@@ -124,6 +126,9 @@ internal sealed class FormDialog : Window
     private readonly FormSection _rootSection = new();
     public Form Fields => _rootSection.Fields;
     private AtomUI.Desktop.Controls.TabControl? _tabs;
+    private readonly Border _bodyHost;
+    private readonly Border _contentPadding;
+    private readonly ScrollViewer _rootScroll;
     private readonly Alert _error = new() { Type = AlertType.Error, IsShowIcon = true, IsVisible = false };
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
     private readonly Control _actionBar;
@@ -163,7 +168,14 @@ internal sealed class FormDialog : Window
             Children = { new Separator(), _error, _actions }
         };
         var shell = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        shell.Children.Add(new ScrollViewer { Content = new Border { Padding = new Thickness(24, 12, 24, 8), Child = _rootSection.Root }, MaxHeight = 680 });
+        _contentPadding = new Border { Padding = new Thickness(24, 12, 24, 8), Child = _rootSection.Root };
+        _rootScroll = new ScrollViewer
+        {
+            Content = _contentPadding,
+            MaxHeight = 680
+        };
+        _bodyHost = new Border { Child = _rootScroll };
+        shell.Children.Add(_bodyHost);
         Grid.SetRow(_actionBar, 1);
         shell.Children.Add(_actionBar);
         Content = shell;
@@ -175,12 +187,20 @@ internal sealed class FormDialog : Window
         {
             _tabs = new AtomUI.Desktop.Controls.TabControl();
             _rootSection.Add(_tabs);
+            // Keep the tab header strip pinned at the top; each tab's body scrolls independently.
+            _rootScroll.Content = null;
+            _contentPadding.Padding = new Thickness(24, 0, 24, 8);
+            _bodyHost.Child = _contentPadding;
         }
         var section = new FormSection();
         _tabs.Items.Add(new AtomUI.Desktop.Controls.TabItem
         {
             Header = header,
-            Content = new Border { Padding = new Thickness(0, 8, 0, 0), Child = section.Root }
+            Content = new ScrollViewer
+            {
+                MaxHeight = 560,
+                Content = new Border { Padding = new Thickness(0, 8, 12, 4), Child = section.Root }
+            }
         });
         return section;
     }
