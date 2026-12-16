@@ -51,7 +51,9 @@ function Invoke-Gitee {
     catch {
         $status = $_.Exception.Response.StatusCode.value__
         if ($Method -eq 'Get' -and $status -eq 404) { return $null }
-        throw "Gitee $Method $Uri failed: $(Hide-Token $_.Exception.Message)"
+        # Gitee explains a 400 in the response body (e.g. a tag it has not indexed yet); show it.
+        $detail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { " $($_.ErrorDetails.Message)" } else { '' }
+        throw "Gitee $Method $($Uri.Split('?')[0]) failed: $(Hide-Token ($_.Exception.Message + $detail))"
     }
 }
 
@@ -135,9 +137,21 @@ try {
     function Get-GiteeRelease([string]$RelTag, [string]$Name, [string]$Body, [bool]$Prerelease) {
         $rel = Invoke-Gitee -Uri "$api/releases/tags/$RelTag"
         if (-not $rel -or -not $rel.id) {
-            $rel = Invoke-Gitee -Method Post -Uri "$api/releases" -Form @{
-                tag_name = $RelTag; target_commitish = $branch; name = $Name; body = $Body
-                prerelease = $Prerelease.ToString().ToLowerInvariant()
+            # A tag pushed a moment ago may not be visible to the Releases API yet: retry before giving up.
+            for ($try = 1; ; $try++) {
+                try {
+                    $rel = Invoke-Gitee -Method Post -Uri "$api/releases" -Form @{
+                        tag_name = $RelTag; target_commitish = $branch; name = $Name; body = $Body
+                        prerelease = $Prerelease.ToString().ToLowerInvariant()
+                    }
+                    break
+                } catch {
+                    if ($try -ge 5) { throw }
+                    Write-Host "Creating Gitee release $RelTag failed (attempt $try): $($_.Exception.Message); retrying in $(10 * $try)s"
+                    Start-Sleep -Seconds (10 * $try)
+                    $rel = Invoke-Gitee -Uri "$api/releases/tags/$RelTag"
+                    if ($rel -and $rel.id) { break }
+                }
             }
         }
         if (-not $rel.id) { throw "Could not create or find Gitee release $RelTag." }
