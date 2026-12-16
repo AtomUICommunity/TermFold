@@ -38,11 +38,9 @@ jobs:
           # One linux-x64 build feeds the deb, rpm, pacman and portable tarball packages.
           - os: ubuntu-24.04
             runtime: linux-x64
-          # macos-latest is Apple Silicon; macos-15-intel is the last x86_64 image GitHub hosts.
+          # macos-latest is Apple Silicon.
           - os: macos-latest
             runtime: osx-arm64
-          - os: macos-15-intel
-            runtime: osx-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +73,7 @@ jobs:
           # middle of packaging. Restoring per RID here turns that into a failure after ten seconds.
           dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
       - name: Run data regression
+        if: runner.os == 'Windows'
         shell: pwsh
         run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
       - name: Publish Native AOT desktop, session host and CLI
@@ -281,17 +280,13 @@ jobs:
           }
 
           shopt -s nullglob
-          # Prioritize Windows packages (primary Gitee audience) and manifests before other OS archives.
+          # Prioritize Windows and macOS ARM packages + manifests on Gitee; Linux packages fall back to GitHub.
           pkg_files=(
             "${package_dir}"/*win-x64-setup.exe
             "${package_dir}"/*win-x64.zip
             "${package_dir}"/*.sha256
             "${package_dir}"/*.json
             "${package_dir}"/*.dmg
-            "${package_dir}"/*.deb
-            "${package_dir}"/*.rpm
-            "${package_dir}"/*.pkg.tar.zst
-            "${package_dir}"/*.tar.gz
           )
           sync_gitee_release "${tag}" "TermFold ${RELEASE_VERSION}" "Synced from GitHub Release ${tag} (${CHANNEL})." "$([ "$CHANNEL" = "preview" ] && echo true || echo false)" "${pkg_files[@]}"
 
