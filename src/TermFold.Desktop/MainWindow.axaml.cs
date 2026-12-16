@@ -115,6 +115,7 @@ public sealed partial class MainWindow : Window
         _timer.Tick += async (_, _) => { try { await RefreshAsync(); } catch (Exception ex) { Log.Error(ex, "refresh tick failed"); } };
         _gitTimer.Tick += async (_, _) => { try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git tick failed"); } };
         InitializeUpdates();
+        WindowsImeCompositionGuard.Attach(this);
     }
     private async Task InitializeAsync()
     {
@@ -663,8 +664,10 @@ public sealed partial class MainWindow : Window
 
         var statusText = C<TextBlock>("StatusText");
         var oscSuffix = Session is { OscTitle: { Length: > 0 } reported } && reported != Session?.Name ? $"  ·  {reported}" : "";
+        var currentDir = Session?.WorkingDirectory ?? Project?.Directory;
         statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == "running" ? $"PID {active.Pid}" : Localization.Strings.F("Status.ExitCode", active.ExitCode ?? -1))}" : Project?.Directory ?? Localization.Strings.T("Status.AddProjectStart");
-        ToolTip.SetTip(statusText, statusText.Text);
+        statusText.Cursor = !string.IsNullOrWhiteSpace(currentDir) ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : Avalonia.Input.Cursor.Default;
+        ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
     }
     /// <summary>One row of the sidebar tree: a small text button laid out as a list row (see <c>Button.nav</c>).</summary>
@@ -685,6 +688,7 @@ public sealed partial class MainWindow : Window
     {
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
         var term = new TerminalControl { FontFamily = new FontFamily(EffectiveTerminalFontFamily()), FontSize = _settings.FontSize,
+            LineHeight = NormalizeLineHeight(_settings.TerminalLineHeight),
             Background = (Translucent || _bgImageBitmap is not null) ? Brushes.Transparent : TerminalBackgroundBrush(), Foreground = TextBrush,
             Options = BuildTerminalOptions(session.Columns, session.Rows),
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
@@ -1185,6 +1189,25 @@ public sealed partial class MainWindow : Window
         button.Content = actionLabel; button.IsVisible = true;
         button.Tag = action;
     }
+    private async void StatusTextPointerPressed(object? sender, PointerPressedEventArgs e) => await Guard(async () =>
+    {
+        var dir = Session?.WorkingDirectory ?? Project?.Directory;
+        if (string.IsNullOrWhiteSpace(dir)) return;
+        var props = e.GetCurrentPoint(this).Properties;
+        if (props.IsLeftButtonPressed)
+        {
+            if (Directory.Exists(dir)) OpenProjectDirectory(dir);
+        }
+        else if (props.IsRightButtonPressed)
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, dir);
+                Notice(Localization.Strings.F("Status.PathCopied", dir));
+            }
+        }
+    });
+
     private async void NoticeActionClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: Func<Task> action }) return;

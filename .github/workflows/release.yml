@@ -54,26 +54,6 @@ jobs:
           key: nuget-${{ runner.os }}-${{ matrix.runtime }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props') }}
           restore-keys: |
             nuget-${{ runner.os }}-${{ matrix.runtime }}-
-      - name: Install Inno Setup
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # Pin the compiler. The image ships Inno Setup 6.7.1, which does not bundle the Simplified
-          # Chinese messages the wizard uses; 6.7.4 is the version installer.iss is verified against.
-          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
-          # /CURRENTUSER keeps the image copy untouched and lands under %LOCALAPPDATA%; fall back to the
-          # default all-users install if that switch is not honoured.
-          Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER' -Wait
-          $iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) {
-            Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          }
-          if (-not (Test-Path $iscc)) { throw 'Inno Setup 6.7.4 did not install ISCC.exe.' }
-          "INNO_COMPILER=$iscc" >> $env:GITHUB_ENV
-          "ISCC: $iscc"
-          Get-ChildItem (Join-Path (Split-Path $iscc -Parent) 'Languages') -Filter 'Chinese*.isl' | ForEach-Object { "language file: $($_.Name)" }
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         shell: bash
@@ -126,7 +106,7 @@ jobs:
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: ./scripts/package.ps1 -Runtime ${{ matrix.runtime }} -Aot -SkipPublish -Version $env:RELEASE_VERSION -InnoCompiler "$env:INNO_COMPILER"
+        run: ./scripts/package.ps1 -Runtime ${{ matrix.runtime }} -Aot -SkipPublish -Version $env:RELEASE_VERSION
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.runtime }}

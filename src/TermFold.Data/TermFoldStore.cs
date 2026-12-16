@@ -293,7 +293,7 @@ public sealed class TermFoldStore
         if (value.CloseOnExit is not ("graceful" or "always" or "never")) throw new ArgumentException("CloseOnExit must be graceful, always or never.");
         if (value.RestoreOnHostRestart is not ("ask" or "auto" or "never")) throw new ArgumentException("RestoreOnHostRestart must be ask, auto or never.");
         if (value.Theme is not ("dark" or "light")) throw new ArgumentException("Theme must be dark or light.");
-        if (string.IsNullOrEmpty(value.Language)) value.Language = "zh-CN";
+        if (string.IsNullOrEmpty(value.Language)) value.Language = "system";
         if (value.Language is not ("system" or "zh-CN" or "zh-TW" or "en-US")) throw new ArgumentException("Language must be system, zh-CN, zh-TW or en-US.");
         if (!double.IsFinite(value.FontSize) || value.FontSize <= 0) throw new ArgumentException("FontSize must be positive and finite.");
         if (!double.IsFinite(value.TerminalBackgroundOpacity) || value.TerminalBackgroundOpacity is < 0 or > 100) throw new ArgumentException("TerminalBackgroundOpacity must be between 0 and 100.");

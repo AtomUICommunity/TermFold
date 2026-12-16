@@ -10,7 +10,7 @@ namespace TermFold.Desktop.Localization;
 /// </summary>
 internal static class Strings
 {
-    public const string DefaultLanguage = "zh-CN";
+    public const string DefaultLanguage = "system";
     public static IReadOnlyList<string> Codes { get; } = ["system", "zh-CN", "zh-TW", "en-US"];
 
     private static string _current = DefaultLanguage;
@@ -21,20 +21,47 @@ internal static class Strings
         if (string.Equals(configured, "zh-TW", StringComparison.OrdinalIgnoreCase)) return "zh-TW";
         if (string.Equals(configured, "en-US", StringComparison.OrdinalIgnoreCase)) return "en-US";
         if (string.Equals(configured, "zh-CN", StringComparison.OrdinalIgnoreCase)) return "zh-CN";
-        if (string.Equals(configured, "system", StringComparison.OrdinalIgnoreCase))
+        return DetectSystemLanguage();
+    }
+
+    private static string DetectSystemLanguage()
+    {
+        foreach (var cultureName in new[] { CultureInfo.CurrentUICulture.Name, CultureInfo.CurrentCulture.Name })
         {
-            var ui = CultureInfo.InstalledUICulture.Name;
-            if (ui.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase)
-                || ui.StartsWith("zh-HK", StringComparison.OrdinalIgnoreCase)
-                || ui.StartsWith("zh-MO", StringComparison.OrdinalIgnoreCase)
-                || ui.Contains("Hant", StringComparison.OrdinalIgnoreCase))
+            if (TryMapChineseLanguage(cultureName, out var mapped)) return mapped;
+        }
+        try
+        {
+            var region = RegionInfo.CurrentRegion.TwoLetterISORegionName;
+            if (region.Equals("TW", StringComparison.OrdinalIgnoreCase)
+                || region.Equals("HK", StringComparison.OrdinalIgnoreCase)
+                || region.Equals("MO", StringComparison.OrdinalIgnoreCase))
             {
                 return "zh-TW";
             }
-            if (ui.StartsWith("zh", StringComparison.OrdinalIgnoreCase)) return "zh-CN";
-            return "en-US";
+            if (region.Equals("CN", StringComparison.OrdinalIgnoreCase)) return "zh-CN";
         }
-        return DefaultLanguage;
+        catch { }
+        return "en-US";
+    }
+
+    private static bool TryMapChineseLanguage(string name, out string mapped)
+    {
+        if (name.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("zh-HK", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("zh-MO", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Hant", StringComparison.OrdinalIgnoreCase))
+        {
+            mapped = "zh-TW";
+            return true;
+        }
+        if (name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            mapped = "zh-CN";
+            return true;
+        }
+        mapped = "";
+        return false;
     }
 
     public static void SetLanguage(string? configured, Application? app = null)
@@ -175,6 +202,8 @@ internal static class Strings
         ["Inspector.ProjectSettings"] = "项目设置",
         ["Status.ReadingGit"] = "正在读取 Git…",
         ["Status.GitTip"] = "Git 分支和工作区状态",
+        ["Status.ClickOpenDirTip"] = "左键点击打开对应目录，右键复制路径",
+        ["Status.PathCopied"] = "已复制路径：{0}",
         ["Status.Connecting"] = "正在连接本地会话后台…",
         ["Status.HostConnecting"] = "● LOCAL HOST · 正在连接",
         ["Status.HostRunning"] = "● LOCAL HOST · {0} 个运行中",
@@ -206,6 +235,8 @@ internal static class Strings
         ["Settings.FontFamily"] = "终端字体",
         ["Settings.CjkFontFamily"] = "中文 / CJK 回退字体",
         ["Settings.CjkFontDefault"] = "跟随系统默认",
+        ["Settings.SymbolFontFamily"] = "图标 / Nerd Font 回退字体",
+        ["Settings.SymbolFontAuto"] = "自动匹配已安装的 Nerd Font",
         ["Title.CommandPillHint"] = "搜索命令、Shell / WSL / SSH...",
         ["Settings.GlobalHotkey"] = "全局呼出/隐藏热键",
         ["Settings.HotkeyOff"] = "关闭",
@@ -266,6 +297,7 @@ internal static class Strings
         ["TerminalFind.Next"] = "下一个匹配 (Enter)",
         ["TerminalFind.Close"] = "关闭搜索 (Esc)",
         ["Settings.FontSize"] = "终端字号",
+        ["Settings.LineHeight"] = "行间距倍数",
         ["Settings.CursorBlink"] = "光标闪烁（关闭可减少约 1% 单核占用）",
         ["Settings.TerminalBg"] = "终端背景色",
         ["Settings.TerminalBgHint"] = "theme 或 #RRGGBB",
@@ -312,6 +344,7 @@ internal static class Strings
         ["Settings.DataDirButton"] = "打开配置目录",
         ["Settings.UpdatesButton"] = "版本与更新渠道…",
         ["Settings.FontSizeErr"] = "字号范围为 9–32。",
+        ["Settings.LineHeightErr"] = "行间距倍数范围为 0.8–2.5。",
         ["Settings.OpacityErr"] = "背景不透明度范围为 0–100。",
         ["Settings.BgErr"] = "终端背景色请使用 theme 或 #RRGGBB。",
         ["Project.Title"] = "项目设置",
@@ -409,6 +442,11 @@ internal static class Strings
         ["Workspace.RenameNote"] = "名称显示在顶部标签和侧栏，仅用于区分工作区；不会重命名终端进程或目录。",
         ["Project.Menu.Open"] = "打开目录",
         ["Project.Menu.NewWorkspace"] = "新建工作区",
+        ["Project.Menu.Rename"] = "重命名（别名）…",
+        ["Project.RenameTitle"] = "设置项目别名",
+        ["Project.RenameLabel"] = "显示名称（留空则恢复目录名）",
+        ["Project.RenameNote"] = "仅修改工作台中的显示名称，不会更改磁盘上的实际目录：{0}",
+        ["Project.NameTooLongErr"] = "项目名称请控制在 80 个字符以内。",
         ["Project.Menu.Relocate"] = "重新定位目录…",
         ["Project.Menu.Remove"] = "从列表移除目录（保留磁盘文件）",
         ["Project.RemoveTitle"] = "从列表移除目录",
@@ -766,6 +804,8 @@ internal static class Strings
         ["Inspector.ProjectSettings"] = "專案設定",
         ["Status.ReadingGit"] = "正在讀取 Git…",
         ["Status.GitTip"] = "Git 分支與工作區狀態",
+        ["Status.ClickOpenDirTip"] = "左鍵點擊開啟對應目錄，右鍵複製路徑",
+        ["Status.PathCopied"] = "已複製路徑：{0}",
         ["Status.Connecting"] = "正在連線本機工作階段後台…",
         ["Status.HostConnecting"] = "● LOCAL HOST · 連線中",
         ["Status.HostRunning"] = "● LOCAL HOST · {0} 個執行中",
@@ -797,6 +837,8 @@ internal static class Strings
         ["Settings.FontFamily"] = "終端機字型",
         ["Settings.CjkFontFamily"] = "中文 / CJK 回退字型",
         ["Settings.CjkFontDefault"] = "跟隨系統預設",
+        ["Settings.SymbolFontFamily"] = "圖示 / Nerd Font 回退字型",
+        ["Settings.SymbolFontAuto"] = "自動匹配已安裝的 Nerd Font",
         ["Title.CommandPillHint"] = "搜尋命令、Shell / WSL / SSH...",
         ["Settings.GlobalHotkey"] = "全域呼出/隱藏熱鍵",
         ["Settings.HotkeyOff"] = "關閉",
@@ -857,6 +899,7 @@ internal static class Strings
         ["TerminalFind.Next"] = "下一個符合項目 (Enter)",
         ["TerminalFind.Close"] = "關閉搜尋 (Esc)",
         ["Settings.FontSize"] = "終端機字級",
+        ["Settings.LineHeight"] = "行間距倍數",
         ["Settings.CursorBlink"] = "游標閃爍（關閉可降低約 1% 單核佔用）",
         ["Settings.TerminalBg"] = "終端機背景色",
         ["Settings.TerminalBgHint"] = "theme 或 #RRGGBB",
@@ -903,6 +946,7 @@ internal static class Strings
         ["Settings.DataDirButton"] = "開啟設定目錄",
         ["Settings.UpdatesButton"] = "版本與更新通道…",
         ["Settings.FontSizeErr"] = "字級範圍為 9–32。",
+        ["Settings.LineHeightErr"] = "行間距倍數範圍為 0.8–2.5。",
         ["Settings.OpacityErr"] = "背景不透明度範圍為 0–100。",
         ["Settings.BgErr"] = "終端機背景色請使用 theme 或 #RRGGBB。",
         ["Project.Title"] = "專案設定",
@@ -1000,6 +1044,11 @@ internal static class Strings
         ["Workspace.RenameNote"] = "名稱顯示在頂部標籤與側欄，僅用於區分工作區；不會重新命名終端機程序或目錄。",
         ["Project.Menu.Open"] = "開啟目錄",
         ["Project.Menu.NewWorkspace"] = "新增工作區",
+        ["Project.Menu.Rename"] = "重新命名（別名）…",
+        ["Project.RenameTitle"] = "設定項目別名",
+        ["Project.RenameLabel"] = "顯示名稱（留空則恢復目錄名）",
+        ["Project.RenameNote"] = "僅修改工作台中的顯示名稱，不會變更磁碟上的實際目錄：{0}",
+        ["Project.NameTooLongErr"] = "項目名稱請控制在 80 個字元以內。",
         ["Project.Menu.Relocate"] = "重新定位目錄…",
         ["Project.Menu.Remove"] = "從清單移除目錄（保留磁碟檔案）",
         ["Project.RemoveTitle"] = "從清單移除目錄",
@@ -1357,6 +1406,8 @@ internal static class Strings
         ["Inspector.ProjectSettings"] = "Project Settings",
         ["Status.ReadingGit"] = "Reading Git…",
         ["Status.GitTip"] = "Git branch and working tree status",
+        ["Status.ClickOpenDirTip"] = "Left-click to open folder, right-click to copy path",
+        ["Status.PathCopied"] = "Copied path: {0}",
         ["Status.Connecting"] = "Connecting to local session host…",
         ["Status.HostConnecting"] = "● LOCAL HOST · Connecting",
         ["Status.HostRunning"] = "● LOCAL HOST · {0} running",
@@ -1388,6 +1439,8 @@ internal static class Strings
         ["Settings.FontFamily"] = "Terminal Font",
         ["Settings.CjkFontFamily"] = "CJK Fallback Font",
         ["Settings.CjkFontDefault"] = "System Default",
+        ["Settings.SymbolFontFamily"] = "Icon / Nerd Font Fallback",
+        ["Settings.SymbolFontAuto"] = "Auto-detect Nerd Font",
         ["Title.CommandPillHint"] = "Search commands, Shell / WSL / SSH...",
         ["Settings.GlobalHotkey"] = "Global Summon/Hide Hotkey",
         ["Settings.HotkeyOff"] = "Off",
@@ -1448,6 +1501,7 @@ internal static class Strings
         ["TerminalFind.Next"] = "Next Match (Enter)",
         ["TerminalFind.Close"] = "Close Search (Esc)",
         ["Settings.FontSize"] = "Font Size",
+        ["Settings.LineHeight"] = "Line Height",
         ["Settings.CursorBlink"] = "Cursor Blink (off saves ~1% single-core CPU)",
         ["Settings.TerminalBg"] = "Terminal Background",
         ["Settings.TerminalBgHint"] = "theme or #RRGGBB",
@@ -1494,6 +1548,7 @@ internal static class Strings
         ["Settings.DataDirButton"] = "Open Config Folder",
         ["Settings.UpdatesButton"] = "Version & Update Channel…",
         ["Settings.FontSizeErr"] = "Font size must be between 9 and 32.",
+        ["Settings.LineHeightErr"] = "Line height must be between 0.8 and 2.5.",
         ["Settings.OpacityErr"] = "Opacity must be between 0 and 100.",
         ["Settings.BgErr"] = "Terminal background must be 'theme' or #RRGGBB.",
         ["Project.Title"] = "Project Settings",
@@ -1591,6 +1646,11 @@ internal static class Strings
         ["Workspace.RenameNote"] = "Shown in the title bar and sidebar only; does not rename processes or folders.",
         ["Project.Menu.Open"] = "Open Folder",
         ["Project.Menu.NewWorkspace"] = "New Workspace",
+        ["Project.Menu.Rename"] = "Rename (Alias)…",
+        ["Project.RenameTitle"] = "Set Project Alias",
+        ["Project.RenameLabel"] = "Display name (leave empty to reset)",
+        ["Project.RenameNote"] = "Changes only the display name in TermFold; the folder on disk stays at: {0}",
+        ["Project.NameTooLongErr"] = "Project name must be 80 characters or fewer.",
         ["Project.Menu.Relocate"] = "Relocate Folder…",
         ["Project.Menu.Remove"] = "Remove from List (keep disk files)",
         ["Project.RemoveTitle"] = "Remove Folder from List",

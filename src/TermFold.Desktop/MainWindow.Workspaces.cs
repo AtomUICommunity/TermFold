@@ -154,11 +154,43 @@ public sealed partial class MainWindow
             }
             ProjectSettingsClick(this, new Avalonia.Interactivity.RoutedEventArgs());
         };
+        var rename = new MenuItem { Header = Localization.Strings.T("Project.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.TagOutlined) };
+        rename.Click += async (_, _) => await Guard(() => RenameProjectAsync(project));
         var relocate = new MenuItem { Header = Localization.Strings.T("Project.Menu.Relocate"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
         relocate.Click += async (_, _) => await Guard(() => RelocateProjectDirectoryAsync(project));
         var remove = new MenuItem { Header = Localization.Strings.T("Project.Menu.Remove"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.DeleteOutlined) };
         remove.Click += async (_, _) => await Guard(() => RemoveProjectFromListAsync(project));
-        return new ContextMenu { ItemsSource = new object[] { open, create, newWithTool, settings, relocate, new Separator(), remove } };
+        return new ContextMenu { ItemsSource = new object[] { open, create, newWithTool, settings, rename, relocate, new Separator(), remove } };
+    }
+
+    private async Task RenameProjectAsync(ProjectProfile project)
+    {
+        var dialog = new FormDialog(Localization.Strings.T("Project.RenameTitle"));
+        var nameInput = dialog.Text(Localization.Strings.T("Project.RenameLabel"), project.Name);
+        dialog.Note(Localization.Strings.F("Project.RenameNote", project.Directory));
+        dialog.Actions(async () =>
+        {
+            var raw = (nameInput.Text ?? "").Trim();
+            if (raw.Length > 80) throw new ArgumentException(Localization.Strings.T("Project.NameTooLongErr"));
+            var nextName = raw.Length > 0
+                ? raw
+                : Path.GetFileName(Path.TrimEndingDirectorySeparator(project.Directory));
+            if (string.IsNullOrWhiteSpace(nextName)) nextName = project.Directory;
+            var updated = new ProjectProfile
+            {
+                Id = project.Id,
+                Name = nextName,
+                Directory = project.Directory,
+                IsFavorite = project.IsFavorite,
+                Environment = project.Environment
+            };
+            _store.SaveProject(updated);
+            var idx = _projects.FindIndex(p => p.Id == project.Id);
+            if (idx >= 0) _projects[idx] = updated;
+            RenderNavigation();
+            await Task.CompletedTask;
+        });
+        await dialog.ShowDialog<bool>(this);
     }
 
     private async Task RelocateProjectDirectoryAsync(ProjectProfile project)

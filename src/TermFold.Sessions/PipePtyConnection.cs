@@ -291,7 +291,7 @@ public sealed class PipePtyConnection : IPtyConnection
             if (replayLength <= 0) return false;
             if (Volatile.Read(ref _deliveredBytes) < replayLength) return true;
             var finishedAt = Volatile.Read(ref _replayFinishedAt);
-            return finishedAt != 0 && Environment.TickCount64 - finishedAt < 250;
+            return finishedAt != 0 && Environment.TickCount64 - finishedAt < 500;
         }
     }
 
@@ -307,30 +307,55 @@ public sealed class PipePtyConnection : IPtyConnection
     private static bool IsTerminalQueryReply(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length < 4 || bytes[0] != 0x1B) return false;
-        // CSI replies: DA1/DA2/DA3 (ESC[?...c / ESC[>...c), CPR (ESC[row;colR), DSR (ESC[0n), DECRPM (ESC[?...$y)
+        // CSI replies: DA1/DA2/DA3 (ESC[?...c / ESC[>...c), CPR (ESC[row;colR), DSR (ESC[0n),
+        // XTWINOPS (ESC[6;h;wt / ESC[4;h;wt / ESC[8;r;ct), Kitty flags (ESC[?Nu),
+        // XTSMGRAPHICS (ESC[?...S), XTQMODKEYS (ESC[>...m), XTVERSION (ESC[>...q),
+        // DECRPM (ESC[?...$y), Locator (ESC[?...&w)
         if (bytes[1] == (byte)'[')
         {
             var last = bytes[^1];
             if (last == (byte)'c' && bytes[2] is (byte)'?' or (byte)'>' or (byte)'=') return true;
-            if (last is (byte)'R' or (byte)'n')
-            {
-                for (var i = 2; i < bytes.Length - 1; i++)
-                {
-                    if (bytes[i] is not ((>= (byte)'0' and <= (byte)'9') or (byte)';' or (byte)'?'))
-                        return false;
-                }
-                return true;
-            }
+            if (last is (byte)'R' or (byte)'n' or (byte)'t')
+                return IsCsiParamBytes(bytes[2..^1]);
+            if (last == (byte)'u' && bytes[2] == (byte)'?')
+                return IsCsiParamBytes(bytes[3..^1]);
+            if (last == (byte)'S' && bytes[2] == (byte)'?')
+                return IsCsiParamBytes(bytes[3..^1]);
+            if (last is (byte)'m' or (byte)'q' && bytes[2] == (byte)'>')
+                return IsCsiParamBytes(bytes[3..^1]);
             if (last == (byte)'y' && bytes[^2] == (byte)'$') return true;
+            if (last == (byte)'w' && bytes[^2] == (byte)'&') return true;
             return false;
         }
-        // OSC color query replies: ESC]10; / ESC]11; / ESC]12;
-        if (bytes[1] == (byte)']' && bytes.Length >= 5 && bytes[2] == (byte)'1' && bytes[3] is (byte)'0' or (byte)'1' or (byte)'2' && bytes[4] == (byte)';')
-            return true;
-        // DCS XTVERSION reply: ESC P > |
-        if (bytes[1] == (byte)'P' && bytes[2] == (byte)'>' && bytes[3] == (byte)'|')
+        // OSC query replies: ESC]<digits>;... (OSC 4, 10, 11, 12, 52, 104, 110, 111, 112, etc.)
+        if (bytes[1] == (byte)']')
+        {
+            var i = 2;
+            while (i < bytes.Length && bytes[i] is >= (byte)'0' and <= (byte)'9') i++;
+            return i > 2 && i < bytes.Length && bytes[i] == (byte)';';
+        }
+        // DCS replies: XTVERSION (ESC P > |), DECRQSS (ESC P 0/1 $ r), XTGETTCAP (ESC P 0/1 + r)
+        if (bytes[1] == (byte)'P')
+        {
+            if (bytes[2] == (byte)'>' && bytes[3] == (byte)'|') return true;
+            if (bytes.Length >= 5 && bytes[2] is (byte)'0' or (byte)'1' && bytes[3] is (byte)'$' or (byte)'+' && bytes[4] == (byte)'r')
+                return true;
+            return false;
+        }
+        // APC Kitty graphics reply: ESC _ G
+        if (bytes[1] == (byte)'_' && bytes[2] == (byte)'G')
             return true;
         return false;
+    }
+
+    private static bool IsCsiParamBytes(ReadOnlySpan<byte> span)
+    {
+        for (var i = 0; i < span.Length; i++)
+        {
+            if (span[i] is not ((>= (byte)'0' and <= (byte)'9') or (byte)';' or (byte)'?'))
+                return false;
+        }
+        return true;
     }
 
     /// <summary>Cancellation while awaiting bytes does not consume them; serializes readers during UI handover.</summary>

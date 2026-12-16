@@ -110,7 +110,7 @@
                      Click="GitStatusClick" atom:ToolTip.Tip="{l10n:Tr Status.GitTip}" AutomationProperties.Name="{l10n:Tr A11y.GitStatus}">
           <atom:TextBlock Name="GitStatusLabel" Text="{l10n:Tr Status.ReadingGit}" TextTrimming="CharacterEllipsis"/>
         </atom:Button>
-        <atom:TextBlock Grid.Column="2" Name="StatusText" Text="{l10n:Tr Status.Connecting}" VerticalAlignment="Center" Classes="secondary status" TextTrimming="CharacterEllipsis"/>
+        <atom:TextBlock Grid.Column="2" Name="StatusText" Text="{l10n:Tr Status.Connecting}" VerticalAlignment="Center" Classes="secondary status" TextTrimming="CharacterEllipsis" PointerPressed="StatusTextPointerPressed"/>
         <atom:Button Grid.Column="3" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloudDownloadOutlined}"
                      Click="UpdateChipClick" AutomationProperties.Name="{l10n:Tr A11y.UpdateStatus}"/>

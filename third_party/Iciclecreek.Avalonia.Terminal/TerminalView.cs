@@ -742,6 +742,12 @@ namespace Iciclecreek.Terminal
                 nameof(FontSize),
                 defaultValue: 12);
 
+        public static readonly StyledProperty<double> LineHeightProperty =
+            AvaloniaProperty.Register<TerminalView, double>(
+                nameof(LineHeight),
+                defaultValue: 1.0,
+                coerce: (_, value) => double.IsFinite(value) ? Math.Clamp(value, 0.8, 2.5) : 1.0);
+
         public static readonly StyledProperty<FontStyle> FontStyleProperty =
             AvaloniaProperty.Register<TerminalView, FontStyle>(
                 nameof(FontStyle),
@@ -1624,6 +1630,7 @@ namespace Iciclecreek.Terminal
             AffectsRender<TerminalView>(
                 FontFamilyProperty,
                 FontSizeProperty,
+                LineHeightProperty,
                 FontStyleProperty,
                 FontWeightProperty,
                 TextDecorationsProperty,
@@ -1655,6 +1662,7 @@ namespace Iciclecreek.Terminal
                 GutterWidthProperty,
                 FontFamilyProperty,
                 FontSizeProperty,
+                LineHeightProperty,
                 ZoomProperty,
                 FontStyleProperty,
                 FontWeightProperty,
@@ -2222,6 +2230,15 @@ namespace Iciclecreek.Terminal
         }
 
         /// <summary>
+        /// Gets or sets the line-height multiplier applied to the measured font height (1.0 = default).
+        /// </summary>
+        public double LineHeight
+        {
+            get => GetValue(LineHeightProperty);
+            set => SetValue(LineHeightProperty, value);
+        }
+
+        /// <summary>
         /// Gets or sets the font style used to render terminal text.
         /// </summary>
         public FontStyle FontStyle
@@ -2626,6 +2643,11 @@ namespace Iciclecreek.Terminal
                 // Every line's cached runs were built with the old setting, and the cache is
                 // replayed rather than rebuilt — without the purge the switch would only reach
                 // lines that happen to change afterwards, which looks like it half worked.
+                InvalidateRunCaches();
+            }
+            else if (change.Property == LineHeightProperty)
+            {
+                UpdateTextMetrics();
                 InvalidateRunCaches();
             }
             else if (change.Property == AllowWindowOpsProperty && (bool)change.NewValue!)

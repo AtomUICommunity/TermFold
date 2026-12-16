@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <OutputType Condition="'$(OS)' == 'Windows_NT' and '$(RuntimeIdentifier)' == ''">WinExe</OutputType>
+    <OutputType Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))">WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">../TermFold.Desktop/Assets/app.ico</ApplicationIcon>
+    <ApplicationManifest Condition="'$(OS)' == 'Windows_NT'">../TermFold.Desktop/app.manifest</ApplicationManifest>
+    <AssemblyName>TermFold.Setup</AssemblyName>
+    <Product>TermFold Setup</Product>
+    <Title>TermFold Setup</Title>
+    <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../TermFold.Desktop/Assets/app.png" LogicalName="app.png" />
+  </ItemGroup>
+</Project>

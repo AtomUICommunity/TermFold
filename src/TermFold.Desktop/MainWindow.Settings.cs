@@ -11,10 +11,65 @@ using AButton = AtomUI.Desktop.Controls.Button;
 namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
-    private string EffectiveTerminalFontFamily() =>
-        string.IsNullOrWhiteSpace(_settings.CjkFontFamily)
-            ? _settings.FontFamily
-            : $"{_settings.FontFamily}, {_settings.CjkFontFamily}";
+    private static readonly string[] PreferredNerdFonts =
+    [
+        "Symbols Nerd Font Mono", "Symbols Nerd Font",
+        "CaskaydiaMono Nerd Font", "CaskaydiaMono NF", "CaskaydiaMono NFM",
+        "CaskaydiaCove Nerd Font", "CaskaydiaCove NF",
+        "JetBrainsMono Nerd Font", "JetBrainsMono NF",
+        "MesloLGS NF", "MesloLGS Nerd Font",
+        "FiraCode Nerd Font", "FiraCode NF",
+        "Hack Nerd Font", "Hack NF"
+    ];
+
+    private string EffectiveTerminalFontFamily()
+    {
+        var chain = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? name)
+        {
+            if (!string.IsNullOrWhiteSpace(name) && seen.Add(name.Trim()))
+                chain.Add(name.Trim());
+        }
+
+        Add(_settings.FontFamily);
+        Add(_settings.CjkFontFamily);
+
+        if (!string.IsNullOrWhiteSpace(_settings.SymbolFontFamily))
+        {
+            Add(_settings.SymbolFontFamily);
+        }
+        else
+        {
+            var installed = Avalonia.Media.FontManager.Current.SystemFonts
+                .Select(f => f.Name)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .ToList();
+            var installedSet = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var nf in PreferredNerdFonts)
+            {
+                if (installedSet.Contains(nf)) Add(nf);
+            }
+            foreach (var name in installed)
+            {
+                if (IsNerdOrSymbolFont(name)) Add(name);
+            }
+            if (OperatingSystem.IsWindows() && installedSet.Contains("Segoe UI Symbol"))
+                Add("Segoe UI Symbol");
+        }
+
+        return chain.Count > 0 ? string.Join(", ", chain) : "Cascadia Mono";
+    }
+
+    private static bool IsNerdOrSymbolFont(string name) =>
+        name.Contains("Nerd Font", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(" NF", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(" NFM", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(" NFP", StringComparison.OrdinalIgnoreCase);
+
+    private static double NormalizeLineHeight(double value) =>
+        double.IsFinite(value) && value > 0 ? Math.Clamp(value, 0.8, 2.5) : 1.0;
 
     private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildFontChoices(
         string? currentFont,
@@ -53,9 +108,22 @@ public sealed partial class MainWindow
     private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildTerminalFontChoices(string? currentFont) =>
         BuildFontChoices(currentFont,
         [
-            "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "JetBrainsMono Nerd Font",
-            "Fira Code", "Consolas", "SF Mono", "Menlo", "Ubuntu Mono", "Sarasa Mono SC", "Noto Sans Mono"
+            "Cascadia Mono", "Cascadia Code", "CaskaydiaMono Nerd Font", "CaskaydiaMono NF",
+            "JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "MesloLGS NF",
+            "Fira Code", "FiraCode Nerd Font", "Consolas", "SF Mono", "Menlo", "Ubuntu Mono",
+            "Sarasa Mono SC", "Noto Sans Mono"
         ], fallbackItem: "Cascadia Mono");
+
+    private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildSymbolFontChoices(string? currentSymbolFont)
+    {
+        var installedNerd = Avalonia.Media.FontManager.Current.SystemFonts
+            .Select(f => f.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n) && IsNerdOrSymbolFont(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var preferred = PreferredNerdFonts.Concat(installedNerd).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return BuildFontChoices(currentSymbolFont, preferred, defaultLabel: Localization.Strings.T("Settings.SymbolFontAuto"));
+    }
 
     private static (IReadOnlyList<string> Choices, int SelectedIndex) BuildCjkFontChoices(string? currentCjkFont) =>
         BuildFontChoices(currentCjkFont,
@@ -107,7 +175,10 @@ public sealed partial class MainWindow
         var font = terminalTab.Select(Localization.Strings.T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
         var (cjkChoices, cjkIndex) = BuildCjkFontChoices(_settings.CjkFontFamily);
         var cjkFont = terminalTab.Select(Localization.Strings.T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
+        var (symbolChoices, symbolIndex) = BuildSymbolFontChoices(_settings.SymbolFontFamily);
+        var symbolFont = terminalTab.Select(Localization.Strings.T("Settings.SymbolFontFamily"), symbolChoices, symbolIndex, searchable: true);
         var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
+        var lineHeight = terminalTab.Number(Localization.Strings.T("Settings.LineHeight"), NormalizeLineHeight(_settings.TerminalLineHeight), 0.8, 2.5, 0.05, "0.00");
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var showPaneHeaderActions = terminalTab.Check(Localization.Strings.T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
         var hideSinglePaneHeader = terminalTab.Check(Localization.Strings.T("Settings.HideSinglePaneHeader"), _settings.HideSinglePaneHeader);
@@ -239,8 +310,10 @@ public sealed partial class MainWindow
         d.Actions(async () =>
         {
             if (size.Value is not { } rawSize || rawSize < 9 || rawSize > 32) { throw new ArgumentException(Localization.Strings.T("Settings.FontSizeErr")); }
+            if (lineHeight.Value is not { } rawLineHeight || rawLineHeight < 0.8m || rawLineHeight > 2.5m) { throw new ArgumentException(Localization.Strings.T("Settings.LineHeightErr")); }
             if (terminalOpacity.Value is not { } rawOpacity || rawOpacity < 0 || rawOpacity > 100) { throw new ArgumentException(Localization.Strings.T("Settings.OpacityErr")); }
             var value = (double)rawSize;
+            var lineHeightValue = Math.Round((double)rawLineHeight, 2);
             var opacity = (double)rawOpacity;
             var bg = (terminalBackground.Text ?? "theme").Trim();
             if(bg.Equals("theme",StringComparison.OrdinalIgnoreCase)) bg = "theme";
@@ -255,7 +328,9 @@ public sealed partial class MainWindow
             updated.ColorTheme = ColorThemes.Ids[Math.Clamp(colorTheme.SelectedIndex, 0, ColorThemes.Ids.Count - 1)];
             updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Count - 1)].Id;
             updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? "Cascadia Mono" : font.SelectedText; updated.FontSize = value;
+            updated.TerminalLineHeight = lineHeightValue;
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
+            updated.SymbolFontFamily = symbolFont.SelectedIndex <= 0 ? "" : (symbolFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
             updated.HideSinglePaneHeader = hideSinglePaneHeader.IsChecked == true;
@@ -284,7 +359,9 @@ public sealed partial class MainWindow
                 || _settings.HideSinglePaneHeader != updated.HideSinglePaneHeader;
             var fontChanged = !string.Equals(_settings.FontFamily, updated.FontFamily, StringComparison.Ordinal)
                 || !string.Equals(_settings.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
+                || !string.Equals(_settings.SymbolFontFamily, updated.SymbolFontFamily, StringComparison.Ordinal)
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
+                || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
                 || _settings.CursorBlink != updated.CursorBlink;
             _store.SaveSettings(updated); _settings = updated;
             _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled);
@@ -295,6 +372,7 @@ public sealed partial class MainWindow
                 {
                     term.FontFamily = family;
                     term.FontSize = updated.FontSize;
+                    term.LineHeight = updated.TerminalLineHeight;
                     term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
                 }
             }
@@ -328,7 +406,7 @@ public sealed partial class MainWindow
             shell.SelectedIndex = Math.Max(0, shellChoices.FindIndex(c => string.Equals(c.Id, defaultShellId, StringComparison.OrdinalIgnoreCase)));
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, "Cascadia Mono", StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
-            size.Value = 14m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
+            size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;

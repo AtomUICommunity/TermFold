@@ -1888,6 +1888,12 @@ namespace Iciclecreek.Terminal
                     if (FontManager.Current.TryGetGlyphTypeface(new Typeface(new FontFamily(name), style, weight), out var candidate)
                         && Fallback(candidate) is { } found)
                         return found;
+
+                    // Symbol / Nerd Fonts often only ship a Regular face; retry Normal when a bold/italic segment asks for a PUA glyph.
+                    if ((style != FontStyle.Normal || weight != FontWeight.Normal)
+                        && FontManager.Current.TryGetGlyphTypeface(new Typeface(new FontFamily(name), FontStyle.Normal, FontWeight.Normal), out var normalCandidate)
+                        && Fallback(normalCandidate) is { } normalFound)
+                        return normalFound;
                 }
 
                 if (FontManager.Current.TryMatchCharacter(codePoint, style, weight, FontStretch.Normal, FontFamily,

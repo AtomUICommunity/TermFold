@@ -974,12 +974,14 @@ namespace Iciclecreek.Terminal
                 Brushes.Black);
 
             _charWidth = _measureText.Width;
-            _charHeight = _measureText.Height;
+            var rawHeight = _measureText.Height;
+            var lineHeightMultiplier = double.IsFinite(LineHeight) ? Math.Clamp(LineHeight, 0.8, 2.5) : 1.0;
+            _charHeight = rawHeight * lineHeightMultiplier;
 
             // Where the glyph path puts its baseline. FormattedText draws from a top-left origin and
             // works this out itself; a GlyphRun is positioned BY its baseline, so the difference has
             // to be known explicitly or every glyph sits a fraction of a line off.
-            _baseline = _measureText.Baseline;
+            _baseline = _measureText.Baseline + (_charHeight - rawHeight) / 2.0;
 
             // The typefaces a run can ask for, invalidated with the font. Resolving one goes through
             // the font manager, and doing that per run per rebuild was measurable next to the draw

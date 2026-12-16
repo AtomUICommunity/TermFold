@@ -36,9 +36,13 @@ public sealed class AppSettings
     public string ColorTheme { get; set; } = "termfold";
     public string DefaultShell { get; set; } = OperatingSystem.IsWindows() ? "powershell" : "bash";
     public double FontSize { get; set; } = 14;
+    /// <summary>Terminal line-height multiplier applied to the measured font height (1.0 = default).</summary>
+    public double TerminalLineHeight { get; set; } = 1.0;
     public string FontFamily { get; set; } = "Cascadia Mono";
     /// <summary>Optional CJK fallback font family appended to the terminal font fallback chain.</summary>
     public string CjkFontFamily { get; set; } = "";
+    /// <summary>Optional Nerd/Symbol fallback font family appended after CJK; empty auto-detects installed Nerd Fonts.</summary>
+    public string SymbolFontFamily { get; set; } = "";
     /// <summary>
     /// Terminal cursor blink. Off drops the terminal to a single repaint per output, which measured about
     /// 1% of one core lower idle CPU on a 1440x900 window.

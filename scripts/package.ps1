@@ -1,4 +1,4 @@
-param(
+﻿param(
   [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64','osx-x64','osx-arm64')][string]$Runtime,
   [string]$Version = '',
   [switch]$Aot,
@@ -24,36 +24,57 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 $icon = Join-Path $root 'src/TermFold.Desktop/Assets/app.png'
 $numericVersion = $Version.Split('-')[0]
 if ($Runtime.StartsWith('win-')) {
-  if (-not $IsWindows) { throw 'Build Windows installers on Windows.' }
+  if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { throw 'Build Windows installers on Windows.' }
   # Self-update payload: the published tree as a zip. The app swaps this into its install directory
   # itself, so setup.exe is only needed for the first install and for uninstall.
   $zipPath = Join-Path $dist "TermFold-$Version-$Runtime.zip"
   if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
   Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zipPath -CompressionLevel Optimal
-  # Inno Setup lands in a per-user directory for winget and non-admin installs, and Chocolatey (the CI
-  # job) puts only a shim on PATH - so search the install directories first and treat PATH as a fallback.
-  $innoDirs = @(
-    $(if ($InnoCompiler) { Split-Path $InnoCompiler -Parent }),
-    "${env:ProgramFiles(x86)}\Inno Setup 6",
-    "${env:ProgramFiles}\Inno Setup 6",
-    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6')
-  ) | Where-Object { $_ -and (Test-Path $_) }
-  $compiler = $null
-  foreach ($dir in $innoDirs) {
-    $candidate = Join-Path $dir 'ISCC.exe'
-    if (Test-Path $candidate) { $compiler = $candidate; break }
+
+  # Custom Win32 Native AOT single-file installer: compress published tree into a solid tar.br
+  # stream, publish TermFold.Setup.exe (Native AOT), and append payload + trailer ("TFSETUP2").
+  $setupOut = Join-Path $root "artifacts/TermFold.Setup-$Runtime"
+  $setupProj = Join-Path $root 'src/TermFold.Setup/TermFold.Setup.csproj'
+  $setupArgs = @('publish', $setupProj, '-c', 'Release', '-r', $Runtime, '--self-contained', 'true', '-o', $setupOut, '-v', 'minimal', "-p:Version=$numericVersion", '-p:PublishAot=true', '-p:CopyOutputSymbolsToPublishDirectory=false')
+  & dotnet @setupArgs
+  if ($LASTEXITCODE -ne 0) { throw "TermFold.Setup publish failed for $Runtime." }
+
+  $stubExe = Join-Path $setupOut 'TermFold.Setup.exe'
+  if (-not (Test-Path $stubExe)) { throw "Missing setup stub: $stubExe" }
+  $tarBrPath = Join-Path $setupOut 'payload.tar.br'
+  if (Test-Path $tarBrPath) { Remove-Item $tarBrPath -Force }
+
+  # PowerShell 5.1 runs on .NET Framework 4.8 (no System.Formats.Tar / BrotliStream), so use a tiny
+  # inline .NET 10 helper or dotnet fsi? Even simpler: call a small dotnet build/run or .NET 10 script!
+  # Actually we can use TarFile + BrotliStream via `dotnet fsi`? No, let's check if TermFold.Setup or dotnet can create tar.br, OR add `--pack` mode to TermFold.Setup? Wait: TermFold.Setup is Native AOT! It ALREADY has System.Formats.Tar and BrotliStream!
+  # WAIT A SECOND — `TermFold.Setup.exe --pack <publishDir> <outTarBr>`!!
+  $packProc = Start-Process -FilePath $stubExe -ArgumentList '--pack', $publish, $tarBrPath -Wait -PassThru -NoNewWindow
+  if ($packProc.ExitCode -ne 0 -or -not (Test-Path $tarBrPath)) { throw 'Solid tar.br payload creation failed.' }
+
+  $setupExe = Join-Path $dist "TermFold-$Version-$Runtime-setup.exe"
+  if (Test-Path $setupExe) { Remove-Item $setupExe -Force }
+
+  $stubBytes = [System.IO.File]::ReadAllBytes($stubExe)
+  $payloadBytes = [System.IO.File]::ReadAllBytes($tarBrPath)
+  $verBytes = [System.Text.Encoding]::UTF8.GetBytes($Version)
+  $magicBytes = [System.Text.Encoding]::ASCII.GetBytes('TFSETUP2')
+
+  $fs = [System.IO.File]::Open($setupExe, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+  try {
+    $fs.Write($stubBytes, 0, $stubBytes.Length)
+    $fs.Write($payloadBytes, 0, $payloadBytes.Length)
+    $fs.Write($verBytes, 0, $verBytes.Length)
+    $bw = New-Object System.IO.BinaryWriter($fs)
+    $bw.Write([Int64]$stubBytes.Length)
+    $bw.Write([Int64]$payloadBytes.Length)
+    $bw.Write([Int32]$verBytes.Length)
+    $bw.Write($magicBytes)
+    $bw.Flush()
+  } finally {
+    $fs.Dispose()
   }
-  if (-not $compiler) {
-    $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($iscc) { $compiler = $iscc.Source }
-  }
-  if (-not $compiler) { throw "Install Inno Setup 6 or pass -InnoCompiler. Looked in: $($innoDirs -join '; ') and on PATH." }
-  # installer.iss pulls its Simplified Chinese messages from scripts/languages: no released compiler
-  # ships them - a clean Inno Setup 6.7.4 install has 29 language files and none of them is Chinese.
-  $chineseMessages = Join-Path $PSScriptRoot 'languages\ChineseSimplified.isl'
-  if (-not (Test-Path $chineseMessages)) { throw "The installer needs its vendored translation: $chineseMessages is missing." }
-  & $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$dist" "/DRuntime=$Runtime" "$PSScriptRoot/installer.iss"
-  if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
+  & $setupExe --verify-payload
+  if ($LASTEXITCODE -ne 0) { throw "Setup payload verification failed for $setupExe." }
 } elseif ($Runtime.StartsWith('linux-')) {
   if (-not $IsLinux) { throw 'Build Linux packages on Linux.' }
   $arch = if ($Runtime.EndsWith('arm64')) { 'arm64' } else { 'amd64' }
@@ -241,6 +262,16 @@ depend = zlib
   throw "Unsupported runtime: $Runtime"
 }
 Get-ChildItem $dist -File | Where-Object { $_.Name -like "TermFold-$Version-$Runtime*" -and $_.Extension -in @('.exe', '.deb', '.rpm', '.zst', '.zip', '.dmg', '.gz') } | ForEach-Object {
-  $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($_.FullName)
+    try {
+      $hash = ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+    } finally {
+      $stream.Dispose()
+    }
+  } finally {
+    $sha.Dispose()
+  }
   "$hash  $($_.Name)" | Set-Content ($_.FullName + '.sha256') -Encoding utf8NoBOM
 }

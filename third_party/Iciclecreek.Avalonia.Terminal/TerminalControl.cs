@@ -110,6 +110,13 @@ namespace Iciclecreek.Terminal
                 nameof(Ligatures),
                 defaultValue: false);
 
+        /// <inheritdoc cref="TerminalView.LineHeightProperty"/>
+        public static readonly StyledProperty<double> LineHeightProperty =
+            AvaloniaProperty.Register<TerminalControl, double>(
+                nameof(LineHeight),
+                defaultValue: 1.0,
+                coerce: (_, value) => double.IsFinite(value) ? Math.Clamp(value, 0.8, 2.5) : 1.0);
+
         /// <inheritdoc cref="TerminalView.FaintOpacityProperty"/>
         public static readonly StyledProperty<double> FaintOpacityProperty =
             AvaloniaProperty.Register<TerminalControl, double>(
@@ -415,6 +422,13 @@ namespace Iciclecreek.Terminal
         {
             get => GetValue(LigaturesProperty);
             set => SetValue(LigaturesProperty, value);
+        }
+
+        /// <inheritdoc cref="TerminalView.LineHeightProperty"/>
+        public double LineHeight
+        {
+            get => GetValue(LineHeightProperty);
+            set => SetValue(LineHeightProperty, value);
         }
 
         /// <inheritdoc cref="TerminalView.FaintOpacityProperty"/>

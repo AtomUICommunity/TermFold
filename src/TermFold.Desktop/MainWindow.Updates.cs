@@ -116,7 +116,7 @@ public sealed partial class MainWindow
             var stage = await _updates.CheckAsync(manual: !startup);
             if (!startup)
             {
-                if (stage == UpdateStage.Idle) await ConfirmAsync(Localization.Strings.T("Updates.VersionTitle"), Localization.Strings.F("Updates.NoUpdates", AppVersion.Current));
+                if (stage == UpdateStage.Idle) Notice(Localization.Strings.F("Updates.NoUpdates", AppVersion.Current));
                 else if (stage == UpdateStage.Failed) await ConfirmAsync(Localization.Strings.T("Updates.VersionTitle"), Localization.Strings.F("Updates.CheckFailed", _updates.Error ?? Localization.Strings.T("Updates.UnknownError")));
                 else if (stage == UpdateStage.Available) await ShowUpdatePromptAsync();
                 return;
@@ -190,13 +190,16 @@ public sealed partial class MainWindow
     {
         if (_updates.State.Version is null) { Notice(Localization.Strings.T("Updates.NoUpdateAvailable")); return; }
         if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
-        var version = _updates.State.Version!;
         var running = _sessions.Count(session => session.State == "running");
+        if (running == 0)
+        {
+            await InstallAsync();
+            return;
+        }
+        var version = _updates.State.Version!;
         var dialog = new FormDialog(Localization.Strings.T("Updates.InstallConfirmTitle"));
         dialog.Note(Localization.Strings.F("Updates.InstallConfirmNote", version));
-        dialog.Note(running > 0
-            ? Localization.Strings.F("Updates.InstallRunningNote", running)
-            : Localization.Strings.T("Updates.InstallIdleNote"));
+        dialog.Note(Localization.Strings.F("Updates.InstallRunningNote", running));
         var later = new Button { Content = Localization.Strings.T("Updates.Later"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         later.Click += (_, _) => dialog.Close(false);
         var skip = new Button { Content = Localization.Strings.T("Updates.Skip"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
