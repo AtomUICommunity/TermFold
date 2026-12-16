@@ -283,7 +283,7 @@ internal sealed class SetupWindow
 
     private int HitTest(PointF pt)
     {
-        if (_closeRect.Contains(pt)) return 1;
+        if (_page != PageKind.Progress && _closeRect.Contains(pt)) return 1;
         if (_langRect.Contains(pt)) return 8;
         if (_themeRect.Contains(pt)) return 9;
         switch (_page)
@@ -512,9 +512,12 @@ internal sealed class SetupWindow
             FillRoundRect(g, theme.ControlBg, _themeRect.X, _themeRect.Y, _themeRect.W, _themeRect.H, 6);
         DrawThemeIcon(g, _themeRect, _isDark, _hoverId == 9 ? theme.TextPrimary : theme.TextMuted);
 
-        if (_hoverId == 1)
-            FillRoundRect(g, theme.ControlBg, _closeRect.X, _closeRect.Y, _closeRect.W, _closeRect.H, 6);
-        DrawString(g, "✕", 12f, false, _hoverId == 1 ? theme.TextPrimary : theme.TextMuted, _closeRect.X + 8, _closeRect.Y + 5, 20, 20);
+        if (_page != PageKind.Progress)
+        {
+            if (_hoverId == 1)
+                FillRoundRect(g, theme.ControlBg, _closeRect.X, _closeRect.Y, _closeRect.W, _closeRect.H, 6);
+            DrawString(g, "✕", 12f, false, _hoverId == 1 ? theme.TextPrimary : theme.TextMuted, _closeRect.X + 8, _closeRect.Y + 5, 20, 20);
+        }
 
         // Animated logo header
         var elapsed = _animWatch.Elapsed.TotalSeconds;

@@ -307,6 +307,7 @@ public sealed partial class MainWindow : Window
         if (_quitting) return;
         await _refreshGate.WaitAsync();
         var updateHostWhenIdle = false;
+        var activeCwdChanged = false;
         try
         {
             var previous = _sessions.ToDictionary(s => s.Id);
@@ -318,6 +319,8 @@ public sealed partial class MainWindow : Window
                 case "upsert" when ev.Session is { } session:
                     if (previous.TryGetValue(session.Id, out var prev))
                     {
+                        if (session.Id == _layout.SelectedSessionId && !PathEquals(prev.WorkingDirectory, session.WorkingDirectory))
+                            activeCwdChanged = true;
                         var isBackground = session.Id != _layout.SelectedSessionId || !IsActive;
                         if (prev.AgentState != session.AgentState && session.AgentState is "blocked" or "waiting" or "done")
                         {
@@ -354,6 +357,10 @@ public sealed partial class MainWindow : Window
             Log.Warning(ex, "Applying host session event failed");
         }
         finally { _refreshGate.Release(); }
+        if (activeCwdChanged)
+        {
+            _ = RefreshGitStatusAsync(force: true);
+        }
         if (updateHostWhenIdle)
         {
             await RestartIdleHostAsync();

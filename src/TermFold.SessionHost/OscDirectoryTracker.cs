@@ -107,6 +107,11 @@ internal sealed class OscDirectoryTracker
             // OSC 7 carries the working directory: file://host/path.
             return TryParseLocalDirectory(text[2..], out var directory) ? new OscObservation(Directory: directory) : null;
         }
+        if (text.StartsWith("9;9;", StringComparison.Ordinal))
+        {
+            // OSC 9;9;path (Windows Terminal / PowerShell / Oh My Posh CWD notification).
+            return TryParseLocalPath(text[4..], out var directory) ? new OscObservation(Directory: directory) : null;
+        }
         if (text.StartsWith("0;", StringComparison.Ordinal) || text.StartsWith("2;", StringComparison.Ordinal))
         {
             // OSC 0/2 carry the window title. Keep it short and free of control characters.
@@ -135,6 +140,24 @@ internal sealed class OscDirectoryTracker
             return new OscObservation(Attention: true);
         }
         return null;
+    }
+
+    public static bool TryParseLocalPath(string rawPath, out string directory)
+    {
+        directory = "";
+        var path = rawPath.Trim();
+        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
+            path = path[1..^1].Trim();
+        if (path.Length is 0 or > MaxPayload || path.Contains('\0')) return false;
+        if (!Path.IsPathFullyQualified(path)) return false;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            if (!Directory.Exists(full)) return false;
+            directory = full;
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     /// <summary>Accepts file URIs for this machine whose target is an existing directory.</summary>
