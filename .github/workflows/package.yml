@@ -7,6 +7,8 @@ on:
       os: { required: true, type: string }
       runtime: { required: true, type: string }
       version: { required: true, type: string }
+      # An optional runtime that fails (or never gets a runner) does not fail the release.
+      optional: { required: false, type: boolean, default: false }
 # A called workflow does not inherit the caller's env.
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -17,6 +19,7 @@ permissions:
 jobs:
   package:
     runs-on: ${{ inputs.os }}
+    continue-on-error: ${{ inputs.optional }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5

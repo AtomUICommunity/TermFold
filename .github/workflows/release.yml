@@ -54,6 +54,7 @@ jobs:
       os: macos-latest
       runtime: osx-arm64
       version: ${{ needs.version.outputs.version }}
+      optional: true
   publish:
     needs: [version, package]
     runs-on: ubuntu-24.04
@@ -140,6 +141,8 @@ jobs:
   publish-macos:
     needs: [version, publish, package-macos]
     runs-on: ubuntu-24.04
+    # Without a macOS build there is no artifact to add; the release stays Windows/Linux only.
+    continue-on-error: true
     permissions:
       contents: write
     steps:

@@ -124,9 +124,9 @@ internal sealed class UpdateService
         if (channel is not ("stable" or "preview"))
             throw new UpdateException(UpdateErrorCodes.UnknownChannel, "Unknown update channel.");
 
-        // Ask Gitee and GitHub at the same time and take the newer manifest. The Gitee mirror is
-        // synced by hand and can lag behind GitHub; trusting it alone made clients climb one
-        // mirrored version at a time instead of jumping straight to the latest release.
+        // GitHub is the source of truth; Gitee is only a faster download for the same version. Both are
+        // asked at once so the mirror adds no wait. Trusting a lagging mirror once made clients climb
+        // one mirrored version at a time instead of jumping straight to the latest release.
         var giteeUri = $"https://gitee.com/{GiteeRepository}/releases/download/channel-{channel}/{channel}.json";
         var githubUri = $"https://github.com/{Repository}/releases/download/channel-{channel}/{channel}.json";
         var giteeTask = FetchWithTimeoutAsync(giteeUri, channel, preferGiteeAsset: true, TimeSpan.FromSeconds(5), cancellationToken);
@@ -135,16 +135,24 @@ internal sealed class UpdateService
         catch { /* inspected per task below */ }
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Gitee unavailable, timed out, or not yet synced: GitHub decides, and its errors surface.
-        if (!giteeTask.IsCompletedSuccessfully) return await githubTask;
-        var giteeUpdate = giteeTask.Result;
-        if (!githubTask.IsCompletedSuccessfully) return giteeUpdate;
-        var githubUpdate = githubTask.Result;
-        if (giteeUpdate is null) return githubUpdate;
-        if (githubUpdate is null) return giteeUpdate;
-        // Same version: keep the Gitee download, which is faster in mainland China.
-        return AppVersion.Compare(githubUpdate.Manifest.Version, giteeUpdate.Manifest.Version) > 0 ? githubUpdate : giteeUpdate;
+        if (!githubTask.IsCompletedSuccessfully)
+        {
+            // GitHub unreachable (common on mainland networks): the mirror is the only answer there is.
+            // Without it either, GitHub's error surfaces.
+            if (giteeTask.IsCompletedSuccessfully) return giteeTask.Result;
+            return await githubTask;
+        }
+        return Choose(githubTask.Result, giteeTask.IsCompletedSuccessfully ? giteeTask.Result : null);
     }
+
+    /// <summary>
+    /// GitHub decides whether there is an update and which version it is. The Gitee download is used
+    /// only when the mirror carries exactly that version; a mirror that lags (or claims more) is ignored.
+    /// </summary>
+    internal static AvailableUpdate? Choose(AvailableUpdate? github, AvailableUpdate? gitee) =>
+        github is not null && gitee is not null && AppVersion.Compare(github.Manifest.Version, gitee.Manifest.Version) == 0
+            ? gitee
+            : github;
 
     private async Task<AvailableUpdate?> FetchWithTimeoutAsync(
         string uri, string channel, bool preferGiteeAsset, TimeSpan limit, CancellationToken cancellationToken)

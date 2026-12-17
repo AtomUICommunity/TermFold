@@ -33,6 +33,9 @@ jobs:
           # macos-latest is Apple Silicon.
           - os: macos-latest
             runtime: osx-arm64
+    # macOS (not yet verified on hardware) is informational: GitHub's macOS arm64 runners are often
+    # unavailable for 15 minutes, and that must not turn a healthy Windows/Linux build red.
+    continue-on-error: ${{ matrix.runtime == 'osx-arm64' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.55 - 2026-12-17
+- Context menus and hover in the sidebar no longer close while an agent (Claude Code and others) is running: rows that did not change are kept instead of rebuilt
+- Updates check GitHub first; the Gitee mirror is used for the download only when it has that exact version
+
 ## 0.2.54 - 2026-12-17
 - The About page shows release notes in the interface language instead of always English
 - Updates no longer see an outdated version on the Gitee mirror: old update manifests are removed and the mirror checks what it serves
