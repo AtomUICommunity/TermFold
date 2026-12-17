@@ -4,6 +4,11 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.54 - 2026-12-17
+- The About page shows release notes in the interface language instead of always English
+- Updates no longer see an outdated version on the Gitee mirror: old update manifests are removed and the mirror checks what it serves
+- The Gitee mirror carries only the Windows update package, so it finishes in minutes; other packages download from GitHub
+
 ## 0.2.53 - 2026-12-17
 - New About page: version, system and data folder, recent release notes, and links to GitHub, the Gitee mirror and issues
 - After an update, a notice offers to show what changed
