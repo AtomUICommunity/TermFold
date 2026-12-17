@@ -65,10 +65,12 @@ function Invoke-Gitee {
 $work = Join-Path ([IO.Path]::GetTempPath()) "termfold-gitee-$Version-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 New-Item -ItemType Directory $work | Out-Null
 try {
-    # 1. Packages from the GitHub release: Windows and macOS installers, their checksums and the manifests.
+    # 1. From the GitHub release, only what Windows self-update downloads: the win-x64 zip, its checksum
+    # and the manifests. The setup exe, macOS and Linux packages stay on GitHub only (clients from 0.2.54
+    # fetch only the Windows zip from Gitee); the macOS dmg alone took ~30 minutes to upload.
     # Downloads from GitHub drop mid-file on mainland networks, so fetch each asset with curl, resuming
     # (-C -) from where the last try stopped until the size matches. curl honours HTTPS_PROXY.
-    $patterns = '*win-x64.zip', '*win-x64-setup.exe', '*win-x64*.sha256', '*osx-arm64.dmg', '*osx-arm64.dmg.sha256', '*.json'
+    $patterns = '*win-x64.zip', '*win-x64.zip.sha256', '*.json'
     $packageDir = Join-Path $work 'packages'
     New-Item -ItemType Directory $packageDir | Out-Null
     $assetJson = gh release view $tag --repo $GitHubRepository --json assets
@@ -220,6 +222,17 @@ try {
     $releaseId = Get-GiteeRelease $tag "TermFold $Version" "Mirrored from GitHub release $tag ($channel)." ($channel -eq 'preview')
     foreach ($file in $packages) { Send-GiteeFile $releaseId $file }
     foreach ($file in $manifests) { Send-GiteeFile $releaseId $file }
+    # Gitee keeps only what the patterns allow: drop installers an earlier mirror uploaded.
+    $sink = if ($IsWindows) { 'NUL' } else { '/dev/null' }
+    $curl = if ($IsWindows) { 'curl.exe' } else { 'curl' }
+    $cfg = Join-Path $work 'curl-token-prune.cfg'
+    foreach ($extra in @(@(Invoke-Gitee -Uri "$api/releases/$releaseId/attach_files?per_page=100") | ForEach-Object { $_ } |
+            Where-Object { $n = $_.name; -not $patterns.Where({ $n -like $_ }).Count })) {
+        Set-Content -Path $cfg -Value "url = `"$api/releases/$releaseId/attach_files/$($extra.id)?access_token=$token`"" -NoNewline
+        $code = & $curl -sS -o $sink -w '%{http_code}' -X DELETE -K $cfg 2>&1
+        Write-Host "Removed $($extra.name) from Gitee $tag (not mirrored any more): HTTP $(Hide-Token "$code")"
+    }
+    Remove-Item $cfg -ErrorAction SilentlyContinue
 
     if ($channelAdvanced) {
         $channelId = Get-GiteeRelease "channel-$channel" "$channel update channel" 'Machine-readable update channel mirrored from GitHub.' $true

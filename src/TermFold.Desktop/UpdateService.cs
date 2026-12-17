@@ -180,8 +180,9 @@ internal sealed class UpdateService
                 : null);
         if (asset is null) return null;
         VerifyChannelSignature(manifest, ConfiguredManifestPublicKeyPem);
-        // Linux packages are not mirrored to Gitee (scripts/mirror-gitee.ps1), so keep GitHub there.
-        if (preferGiteeAsset && !OperatingSystem.IsLinux())
+        // Gitee mirrors only the Windows self-update zip (scripts/mirror-gitee.ps1); every other
+        // package -- the setup exe, macOS and Linux -- downloads from GitHub.
+        if (preferGiteeAsset && OperatingSystem.IsWindows() && asset.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
         {
             asset = new UpdateAsset
             {
