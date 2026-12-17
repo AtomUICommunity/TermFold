@@ -111,6 +111,7 @@ public sealed partial class MainWindow
     {
         if (this.FindControl<Button>("GitStatusButton") is not { } button ||
             this.FindControl<TextBlock>("GitStatusLabel") is not { } label) return;
+        Motion.Spin(button as AtomUI.Desktop.Controls.Button, Project is not null && _gitStatus is not { Succeeded: true } && _gitStatusError is null);
 
         if (Project is null)
         {

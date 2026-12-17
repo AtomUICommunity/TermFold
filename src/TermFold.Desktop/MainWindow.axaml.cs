@@ -118,6 +118,14 @@ public sealed partial class MainWindow : Window
         _gitTimer.Tick += async (_, _) => { try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git tick failed"); } };
         InitializeUpdates();
         WindowsImeCompositionGuard.Attach(this);
+        // The host dot fades while TermFold is still connecting to its session host.
+        var hostStatus = C<TextBlock>("HostStatus");
+        Motion.Pulse(hostStatus, true);
+        hostStatus.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBlock.TextProperty)
+                Motion.Pulse(hostStatus, hostStatus.Text == Localization.Strings.T("Status.HostConnecting"));
+        };
     }
     private async Task InitializeAsync()
     {
@@ -418,6 +426,8 @@ public sealed partial class MainWindow : Window
             {
                 var label = DisplayPaneTitle(item);
                 var btn = NavButton(label);
+                // Flashes a few times when the entry first appears; a kept row is reused, so it does not repeat.
+                btn.Classes.Add("attention-flash");
                 btn.Icon = ThemeTokens.Icon(item.AgentState == AgentStates.Blocked ? AntDesignIconKind.BellOutlined : AntDesignIconKind.ExclamationCircleOutlined);
                 ToolTip.SetTip(btn, item.AgentState == AgentStates.Blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1));
                 btn.Click += async (_, _) => { _attention.Acknowledge(item.Id); await Guard(() => JumpToSessionAsync(item)); };
@@ -2012,6 +2022,7 @@ public sealed partial class MainWindow : Window
                 var themeWatch = System.Diagnostics.Stopwatch.StartNew();
                 var result = await manager.ApplyAsync(ColorThemes.Selection(_settings.ColorTheme, _settings.Theme != "light", _settings.EnableAnimations));
                 Classes.Set("no-motion", !_settings.EnableAnimations);
+                Motion.Enabled = _settings.EnableAnimations;
                 Log.Debug("perf theme.apply {Ms}ms preset={Preset} theme={Theme}", themeWatch.ElapsedMilliseconds, _settings.ColorTheme, _settings.Theme);
                 if (result.Status == ThemeTransitionStatus.Failed)
                 {

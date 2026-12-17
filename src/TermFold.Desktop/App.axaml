@@ -53,6 +53,26 @@
       <Setter Property="LetterSpacing" Value="1"/>
     </Style>
 
+    <!-- Status motion (Motion.cs): a slow fade while something waits, and a short flash when an entry first
+         appears. The main window's no-motion class (the "enable animations" setting) turns both off. -->
+    <Style Selector=":is(Window):not(.no-motion) :is(Control).pulsing">
+      <Style.Animations>
+        <Animation Duration="0:0:1.1" IterationCount="INFINITE" PlaybackDirection="Alternate" Easing="SineEaseInOut">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.35"/></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+    <Style Selector=":is(Window):not(.no-motion) :is(Control).attention-flash">
+      <Style.Animations>
+        <Animation Duration="0:0:0.6" IterationCount="3" Easing="SineEaseInOut">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+          <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.4"/></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+
     <!-- Window regions -->
     <Style Selector="Border.pane">
       <Setter Property="Background" Value="{DynamicResource SurfaceContainer}"/>

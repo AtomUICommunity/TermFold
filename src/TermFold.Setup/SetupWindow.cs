@@ -65,6 +65,15 @@ internal sealed class SetupWindow
     private IntPtr _logoBitmap;
     private float _dpiScale = 1.0f;
 
+    // Windows 11 (build 22000+) rounds the window itself through DWM with an 8px radius.
+    // Windows 10 ignores that attribute, so there the window is clipped with a region instead.
+    private static readonly bool DwmRoundsCorners = Environment.OSVersion.Version.Build >= 22000;
+    private static float CornerRadius => DwmRoundsCorners ? 8f : 12f;
+
+    // Honors Windows' "Show animations in Windows" setting (SPI_GETCLIENTAREAANIMATION).
+    private static readonly bool AnimationsEnabled = !SystemParametersInfoW(0x1042, 0, out var on, 0) || on != 0;
+    private double _doneAt = -1;
+
     private readonly Stopwatch _animWatch = Stopwatch.StartNew();
     private int _hoverId;
     private string _pendingDir;
@@ -157,6 +166,12 @@ internal sealed class SetupWindow
         DwmSetWindowAttribute(_hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
         int corner = DwmwcpRound;
         DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+        if (!DwmRoundsCorners)
+        {
+            var d = (int)Math.Round(CornerRadius * 2 * _dpiScale);
+            // The system owns the region after SetWindowRgn, so it is not deleted here.
+            SetWindowRgn(_hwnd, CreateRoundRectRgn(0, 0, scaledW + 1, scaledH + 1, d, d), true);
+        }
 
         CreateEditControl(hInstance);
         UpdateEditVisibility();
@@ -262,6 +277,7 @@ internal sealed class SetupWindow
 
             case WmAppDone:
                 _page = PageKind.Done;
+                _doneAt = _animWatch.Elapsed.TotalSeconds;
                 UpdateEditVisibility();
                 InvalidateRect(hwnd, IntPtr.Zero, false);
                 return IntPtr.Zero;
@@ -498,7 +514,7 @@ internal sealed class SetupWindow
 
         // Background + subtle border
         FillSolidRect(g, theme.WindowBg, 0, 0, LogicalWidth, LogicalHeight);
-        DrawRoundRectOutline(g, theme.WindowBorder, 0.5f, 0.5f, LogicalWidth - 1, LogicalHeight - 1, 12, 1f);
+        DrawRoundRectOutline(g, theme.WindowBorder, 0.5f, 0.5f, LogicalWidth - 1, LogicalHeight - 1, CornerRadius, 1f);
 
         // Top bar title + language/theme toggles + close button
         var ver = _payload is { Version.Length: > 0 } ? $" · v{_payload.Version}" : "";
@@ -575,11 +591,23 @@ internal sealed class SetupWindow
                 FillRoundRect(g, theme.ControlBg, 28, 222, 484, 10, 5);
                 var fillW = Math.Max(10f, (float)(484 * Math.Clamp(_progress, 0, 1)));
                 FillRoundRect(g, theme.Accent, 28, 222, fillW, 10, 5);
+                if (AnimationsEnabled && _progress < 1)
+                {
+                    // A soft highlight sweeps across the filled part, so a pause in progress never looks like a hang.
+                    const float band = 70f;
+                    var phase = (float)(elapsed % 1.6 / 1.6);
+                    var bandX = 28 - band + (fillW + band) * phase;
+                    var x0 = Math.Max(28f, bandX);
+                    var x1 = Math.Min(28 + fillW, bandX + band);
+                    if (x1 - x0 > 1)
+                        FillRoundRect(g, 0x38FFFFFF, x0, 222, x1 - x0, 10, 5);
+                }
                 break;
 
             case PageKind.Done:
                 var doneMsg = _options.IsUninstall ? SetupStrings.T("Step.Uninstalled") : SetupStrings.T("Step.Done");
-                DrawString(g, doneMsg, 15.5f, true, theme.SuccessText, 28, 168, 480, 28);
+                DrawSuccessBadge(g, 28, 170, theme.SuccessText, AnimationsEnabled && _doneAt >= 0 ? elapsed - _doneAt : 10);
+                DrawString(g, doneMsg, 15.5f, true, theme.SuccessText, 62, 168, 446, 28);
                 if (!_options.IsUninstall)
                     DrawCheckbox(g, _launchCheckRect, _launchChecked, SetupStrings.T("Done.Launch"), _hoverId == 7);
                 DrawButton(g, _primaryBtnRect, SetupStrings.T("Done.Finish"), theme.SuccessBtn, theme.SuccessBtnHover, 0xFFFFFFFF, _hoverId == 6);
@@ -631,6 +659,29 @@ internal sealed class SetupWindow
         GdipDrawPath(g, pen, path);
         GdipDeletePen(pen);
         GdipDeletePath(path);
+    }
+
+    /// <summary>A success circle whose check mark draws itself over about 0.4s after <paramref name="t" /> starts at 0.</summary>
+    private static void DrawSuccessBadge(IntPtr g, float x, float y, uint argb, double t)
+    {
+        var ring = (float)Math.Clamp(t / 0.18, 0, 1);
+        var size = 24f * (0.6f + 0.4f * (1 - (1 - ring) * (1 - ring)));
+        var off = (24f - size) / 2f;
+        FillRoundRect(g, (uint)(0x30 * ring) << 24 | (argb & 0x00FFFFFF), x + off, y + off, size, size, size / 2f);
+        var draw = Math.Clamp((t - 0.12) / 0.3, 0, 1);
+        if (draw <= 0) return;
+        draw = 1 - Math.Pow(1 - draw, 3);
+        // The tick is two strokes, 1:2 in length; draw them in order along their combined length.
+        float ax = x + 7f, ay = y + 12.5f, bx = x + 10.5f, by = y + 16f, cx = x + 17.5f, cy = y + 8.5f;
+        GdipCreatePen1(argb, 2.2f, 0, out var pen);
+        GdipSetPenStartCap(pen, 2);
+        GdipSetPenEndCap(pen, 2);
+        var first = Math.Min(1, draw * 3);
+        GdipDrawLine(g, pen, ax, ay, ax + (bx - ax) * (float)first, ay + (by - ay) * (float)first);
+        var second = Math.Clamp((draw * 3 - 1) / 2, 0, 1);
+        if (second > 0)
+            GdipDrawLine(g, pen, bx, by, bx + (cx - bx) * (float)second, by + (cy - by) * (float)second);
+        GdipDeletePen(pen);
     }
 
     private static void DrawThemeIcon(IntPtr g, RectF r, bool isDark, uint argb)
@@ -960,6 +1011,12 @@ internal sealed class SetupWindow
     [DllImport("gdi32.dll")] private static extern uint SetTextColor(IntPtr hdc, uint color);
     [DllImport("gdi32.dll")] private static extern uint SetBkColor(IntPtr hdc, uint color);
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateFontW(int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight, uint bItalic, uint bUnderline, uint bStrikeOut, uint iCharSet, uint iOutPrecision, uint iClipPrecision, uint iQuality, uint iPitchAndFamily, string pszFaceName);
+
+    [DllImport("user32.dll")] private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, out int pvParam, uint fWinIni);
+
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
+
+    [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
 
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     [DllImport("shlwapi.dll")] private static extern IntPtr SHCreateMemStream(byte[] pInit, uint cbInit);

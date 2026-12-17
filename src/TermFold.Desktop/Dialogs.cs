@@ -148,6 +148,18 @@ internal sealed class FormDialog : Window
     /// <summary>Lets a child dialog consume Escape (for example while recording a shortcut).</summary>
     internal Func<bool>? EscapeHook;
 
+    /// <summary>Gives the first text field keyboard focus, unless something inside the dialog already has it.</summary>
+    private void FocusFirstField()
+    {
+        if (FocusManager?.GetFocusedElement() is Control { } focused && focused != this && Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(this, focused)) return;
+        // Searched in the VISUAL tree and by Avalonia's TextBox: a field sits in its FormItem's template, so it is no
+        // logical descendant of the dialog, and AtomUI's LineEdit is not an AtomUI TextBox. Matching neither, the
+        // dialog opened with no focused field at all: typed text still arrived through the IME, but Backspace,
+        // Delete and the arrow keys went to the window and did nothing.
+        Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(this).OfType<Avalonia.Controls.TextBox>()
+            .FirstOrDefault(box => box.IsEffectivelyVisible && box.IsEnabled && box.Focusable)?.Focus();
+    }
+
     public FormDialog(string title, double width = 560)
     {
         Title = title;
@@ -174,7 +186,9 @@ internal sealed class FormDialog : Window
         }, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
-            this.GetLogicalDescendants().OfType<TextBox>().FirstOrDefault()?.Focus();
+            FocusFirstField();
+            // Once more after layout: a field built in a template only exists once that template is applied.
+            Avalonia.Threading.Dispatcher.UIThread.Post(FocusFirstField, Avalonia.Threading.DispatcherPriority.Background);
             // Ant Design's modal entrance: a short zoom from 0.2 opacity, following the EnableMotion token.
             if (Content is Control body) _ = new AtomUI.Animations.ZoomInMotion().PlayAsync(body);
         };

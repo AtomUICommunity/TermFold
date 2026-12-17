@@ -54,6 +54,8 @@ internal sealed class TerminalPaneView : Border
         _restoreTitleItem.IsVisible = session.TitleSource == "manual";
         _marker.Background = new SolidColorBrush(markerColor);
         ToolTip.SetTip(_markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
+        // The pane's dot breathes while a command runs in it, so a busy pane stands out among several.
+        Motion.Pulse(_marker, session.AgentState == AgentStates.Working);
     }
 
     public TerminalPaneView(

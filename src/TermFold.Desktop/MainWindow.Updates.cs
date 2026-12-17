@@ -52,6 +52,7 @@ public sealed partial class MainWindow
 
     internal void UpdateUpdateChip()
     {
+        SetUpdateIconSpinning("CheckUpdatesButton", _checkingUpdates || _updates.Stage == UpdateStage.Downloading);
         if (this.FindControl<Button>("UpdateChip") is not { } chip) return;
         var version = _updates.State.Version;
         switch (_updates.Stage)
@@ -83,6 +84,9 @@ public sealed partial class MainWindow
         chip.IsVisible = true;
     }
 
+    /// <summary>Spins a status-bar button's icon while the work it stands for is running.</summary>
+    private void SetUpdateIconSpinning(string buttonName, bool spinning) => Motion.Spin(this.FindControl<Button>(buttonName), spinning);
+
     private async void UpdateChipClick(object? sender, RoutedEventArgs e) => await Guard(async () =>
     {
         switch (_updates.Stage)
@@ -112,6 +116,7 @@ public sealed partial class MainWindow
         var settings = UpdateSettings.Load();
         if (startup && !settings.CheckOnStartup) return;
         _checkingUpdates = true;
+        SetUpdateIconSpinning("CheckUpdatesButton", true);
         try
         {
             var stage = await _updates.CheckAsync(manual: !startup);
@@ -130,7 +135,7 @@ public sealed partial class MainWindow
             }
         }
         catch when (startup) { /* Startup checks are best-effort. */ }
-        finally { _checkingUpdates = false; }
+        finally { _checkingUpdates = false; SetUpdateIconSpinning("CheckUpdatesButton", _updates.Stage == UpdateStage.Downloading); }
     }
 
     private async Task ShowUpdatePromptAsync()

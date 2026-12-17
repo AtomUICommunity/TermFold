@@ -57,7 +57,9 @@ public sealed partial class MainWindow
             var nerdMatch = PreferredNerdFonts.FirstOrDefault(nf =>
                 !nf.StartsWith("Symbols ", StringComparison.OrdinalIgnoreCase) && installedSet.Contains(nf))
                 ?? installed.FirstOrDefault(IsNerdOrSymbolFont);
-            Add(nerdMatch);
+            // Not every Nerd Font says so in its name (Maple Mono NF CN, Sarasa Term SC Nerd and other
+            // patched CJK fonts): failing the names, use one found by the icons it actually contains.
+            Add(nerdMatch ?? (installedSet.Contains("Symbols Nerd Font Mono") || installedSet.Contains("Symbols Nerd Font") ? null : NerdFontByCoverage()));
 
             if (OperatingSystem.IsWindows() && installedSet.Contains("Segoe UI Symbol"))
                 Add("Segoe UI Symbol");
@@ -83,8 +85,52 @@ public sealed partial class MainWindow
         catch { return candidates[0]; }
     }
 
+    private static string? _nerdFontByCoverage;
+    private static Task? _nerdFontScan;
+
+    /// <summary>
+    /// The installed font that has the Nerd Font icons, found by its glyphs rather than its name. Reading every
+    /// installed font takes a second or more, so the first call starts that scan in the background and returns
+    /// null; when the scan finds one, the open terminals are given the new font chain.
+    /// </summary>
+    private string? NerdFontByCoverage()
+    {
+        if (_nerdFontByCoverage is not null || _nerdFontScan is not null) return _nerdFontByCoverage;
+        _nerdFontScan = Task.Run(() =>
+        {
+            foreach (var font in Avalonia.Media.FontManager.Current.SystemFonts)
+            {
+                try
+                {
+                    // A name the manager cannot find comes back as some other family: only an exact match counts.
+                    if (Avalonia.Media.FontManager.Current.TryGetGlyphTypeface(new Avalonia.Media.Typeface(font), out var face)
+                        && string.Equals(face.FamilyName, font.Name, StringComparison.OrdinalIgnoreCase)
+                        && HasGlyph(face, 0xF07C) && HasGlyph(face, 0xF1D3) && HasGlyph(face, 0xE0A0))
+                        return font.Name;
+                }
+                catch { /* A font that cannot be opened is simply not a candidate. */ }
+            }
+            return null;
+
+            static bool HasGlyph(Avalonia.Media.GlyphTypeface face, int codePoint) =>
+                face.CharacterToGlyphMap.TryGetGlyph(codePoint, out var glyph) && glyph != 0;
+        }).ContinueWith(scan =>
+        {
+            if (scan.Status != TaskStatus.RanToCompletion || scan.Result is not { } found) return;
+            Serilog.Log.Information("Nerd Font found by glyph coverage: {Font}", found);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                _nerdFontByCoverage = found;
+                var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
+                foreach (var term in _terminals.Values) term.FontFamily = family;
+            });
+        }, TaskScheduler.Default);
+        return null;
+    }
+
     private static bool IsNerdOrSymbolFont(string name) =>
         name.Contains("Nerd Font", StringComparison.OrdinalIgnoreCase)
+        || name.Contains(" NF ", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(" NF", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(" NFM", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(" NFP", StringComparison.OrdinalIgnoreCase);
@@ -905,12 +951,17 @@ public sealed partial class MainWindow
     private async void DiagnoseClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {
         var target = C<TextBlock>("DiagnosticText"); target.Text = Localization.Strings.T("Inspector.Diagnosing");
-        var exe = Session?.Executable ?? _tools.FirstOrDefault()?.Executable ?? "pwsh.exe";
-        var cwd = Session?.WorkingDirectory ?? Project?.Directory ?? Environment.CurrentDirectory;
-        var preset = _tools.FirstOrDefault(t => t.Executable == exe) ?? new ToolProfile { Executable = exe };
-        var environment = Session?.Launch.Environment ?? EnvironmentResolver.Resolve(_settings,preset,Project);
-        var result = await new DiagnosticsService().CheckAsync(preset,cwd,environment);
-        target.Text = Localization.Strings.F("Diagnose.ResultFmt", Localization.Strings.T(result.WorkingDirectoryExists ? "Diagnose.Exists" : "Diagnose.Missing"), result.Executable.FullPath ?? result.Executable.Error ?? "", result.Version.Version ?? result.Version.Error ?? "", Localization.Strings.T(string.IsNullOrWhiteSpace(_settings.GlobalProxy) ? "Diagnose.NotConfigured" : "Diagnose.Configured"), _settings.GlobalEnvironment.Count, Project?.Environment.Count ?? 0);
+        Motion.Pulse(target, true);
+        try
+        {
+            var exe = Session?.Executable ?? _tools.FirstOrDefault()?.Executable ?? "pwsh.exe";
+            var cwd = Session?.WorkingDirectory ?? Project?.Directory ?? Environment.CurrentDirectory;
+            var preset = _tools.FirstOrDefault(t => t.Executable == exe) ?? new ToolProfile { Executable = exe };
+            var environment = Session?.Launch.Environment ?? EnvironmentResolver.Resolve(_settings,preset,Project);
+            var result = await new DiagnosticsService().CheckAsync(preset,cwd,environment);
+            target.Text = Localization.Strings.F("Diagnose.ResultFmt", Localization.Strings.T(result.WorkingDirectoryExists ? "Diagnose.Exists" : "Diagnose.Missing"), result.Executable.FullPath ?? result.Executable.Error ?? "", result.Version.Version ?? result.Version.Error ?? "", Localization.Strings.T(string.IsNullOrWhiteSpace(_settings.GlobalProxy) ? "Diagnose.NotConfigured" : "Diagnose.Configured"), _settings.GlobalEnvironment.Count, Project?.Environment.Count ?? 0);
+        }
+        finally { Motion.Pulse(target, false); }
     });
     internal async Task ShowCommandTemplatesDialogAsync()
     {

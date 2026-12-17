@@ -4,6 +4,12 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.57 - 2026-12-17
+- Renaming a project (and every other form dialog) puts the caret in the first field, so Backspace, Delete and the arrow keys work again
+- Nerd Font icons in prompts such as Oh My Posh show up even when the installed Nerd Font's name does not say so (Maple Mono NF CN and other patched fonts)
+- Small status motion: the update and Git icons spin while they work, the host status and a busy pane's dot pulse, and new attention entries flash briefly; all follow the animation setting
+- Installer: rounded window corners on Windows 10, a sweeping highlight on the progress bar and a check mark that draws itself when setup finishes
+
 ## 0.2.56 - 2026-12-17
 - Sidebar context menus also stay open when an agent starts waiting for you and an attention entry appears above them
 - macOS packaging retries when the disk image tool is briefly busy
