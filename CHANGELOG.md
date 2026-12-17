@@ -4,6 +4,14 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.60 - 2026-12-17
+- Less memory: switching and reopening workspaces no longer makes memory climb; with four terminals it settles about 50 MB lower than before
+- Low memory mode (Settings > Appearance, Windows): draws the window without the GPU for about a third less memory, at a little more CPU; applies after reopening TermFold, and window materials are unavailable while it is on
+- The background host no longer stops when it starts slowly: a readiness check that gave up at the wrong moment could end the host and its terminals ("Session host did not become ready")
+- A terminal created while the session list was refreshing could lose its pane and keep running unseen
+- Git status is not polled while the window is minimized and refreshes as soon as it is restored
+- The sidebar's tool menu no longer relies on reflection, which the native build could trim
+
 ## 0.2.59 - 2026-12-17
 - Rename dialogs: clicking into the name field no longer stops the arrow keys, Backspace and Delete from working (project alias, workspace and every other form field)
 - Prompt icons (Oh My Posh, Starship, Powerline) show without installing any font: the Nerd Fonts symbol font now ships with TermFold, and a Nerd Font you installed is still used first
