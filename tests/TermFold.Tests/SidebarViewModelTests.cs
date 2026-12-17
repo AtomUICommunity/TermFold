@@ -158,6 +158,7 @@ public sealed class SidebarViewModelTests
         public Task SelectProjectAsync(string projectId) => Log($"select-project {projectId}");
         public void ToggleProjectCollapsed(string projectId) => Calls.Add($"toggle-project {projectId}");
         public Task NewWorkspaceAsync(string projectId, ToolProfile? tool = null) => Log($"new-workspace {projectId} {tool?.Id}".TrimEnd());
+        public Task NewWorktreeAsync(string projectId) => Log($"new-worktree {projectId}");
         public void OpenProjectFolder(string projectId) => Calls.Add($"open-folder {projectId}");
         public void OpenProjectSettings(string projectId) => Calls.Add($"settings {projectId}");
         public Task RenameProjectAsync(string projectId) => Log($"rename-project {projectId}");
@@ -167,6 +168,7 @@ public sealed class SidebarViewModelTests
         public void ToggleWorkspaceCollapsed(string workspaceId) => Calls.Add($"toggle-workspace {workspaceId}");
         public Task RenameWorkspaceAsync(string workspaceId) => Log($"rename-workspace {workspaceId}");
         public void MoveWorkspace(string workspaceId, int delta) => Calls.Add($"move-workspace {workspaceId} {delta}");
+        public void MoveWorkspaceTo(string workspaceId, string targetWorkspaceId) => Calls.Add($"move-workspace-to {workspaceId} {targetWorkspaceId}");
         public Task RestartWorkspaceAsync(string workspaceId) => Log($"restart {workspaceId}");
         public Task CloseWorkspaceAsync(string workspaceId) => Log($"close {workspaceId}");
         public Task SelectSessionAsync(string sessionId) => Log($"select-session {sessionId}");

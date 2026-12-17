@@ -624,6 +624,17 @@ namespace Iciclecreek.Terminal
             set => SetValue(ShortcutModeProperty, value);
         }
 
+        /// <inheritdoc cref="TerminalView.GesturesProperty"/>
+        public static readonly StyledProperty<TerminalGestureTable?> GesturesProperty =
+            AvaloniaProperty.Register<TerminalControl, TerminalGestureTable?>(nameof(Gestures));
+
+        /// <inheritdoc cref="GesturesProperty"/>
+        public TerminalGestureTable? Gestures
+        {
+            get => GetValue(GesturesProperty);
+            set => SetValue(GesturesProperty, value);
+        }
+
         /// <inheritdoc cref="TerminalView.ClearSelectionOnTypingProperty"/>
         public static readonly StyledProperty<bool> ClearSelectionOnTypingProperty =
             AvaloniaProperty.Register<TerminalControl, bool>(

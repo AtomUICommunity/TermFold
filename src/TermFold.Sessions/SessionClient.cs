@@ -13,6 +13,8 @@ public sealed record SessionClientOptions
     public string? StatePath { get; init; }
     public bool ReplayEnabled { get; set; } = true;
     public bool LogEnabled { get; set; } = true;
+    /// <summary>Keep each terminal's newest output on disk so it comes back after a reboot.</summary>
+    public bool PersistScrollback { get; set; } = true;
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(20);
 }
@@ -35,10 +37,11 @@ public sealed class SessionClient : IDisposable
         _pipeName = Wire.FitPipeName(_options.PipeName);
     }
 
-    public void UpdateHostFlags(bool replayEnabled, bool logEnabled)
+    public void UpdateHostFlags(bool replayEnabled, bool logEnabled, bool? persistScrollback = null)
     {
         _options.ReplayEnabled = replayEnabled;
         _options.LogEnabled = logEnabled;
+        if (persistScrollback.HasValue) _options.PersistScrollback = persistScrollback.Value;
     }
 
     public async Task EnsureHostAsync(CancellationToken cancellationToken = default)
@@ -63,6 +66,7 @@ public sealed class SessionClient : IDisposable
             start.ArgumentList.Add("--state"); start.ArgumentList.Add(_options.StatePath ?? Wire.DefaultStatePath(_pipeName));
             start.ArgumentList.Add("--replay-enabled"); start.ArgumentList.Add(_options.ReplayEnabled.ToString());
             start.ArgumentList.Add("--log-enabled"); start.ArgumentList.Add(_options.LogEnabled.ToString());
+            start.ArgumentList.Add("--persist-scrollback"); start.ArgumentList.Add(_options.PersistScrollback.ToString());
             // Keep the handle: when a later request finds the pipe closed, the exit code is the only
             // evidence of what the host did, and it costs nothing to have it at hand.
             var process = Process.Start(start) ?? throw new SessionException("Host process did not start", ErrorCodes.HostStartFailed);
@@ -149,6 +153,11 @@ public sealed class SessionClient : IDisposable
     public Task<SessionInfo> RestartAsync(string id, string? mode = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("restart", new RestartRequest(id, mode), cancellationToken);
     public Task<SessionInfo> RenameAsync(string id, string name, string? titleSource = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("rename", new RenameRequest(id, name, titleSource), cancellationToken);
     public Task<SessionInfo> SetStateAsync(string id, string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("set-state", new SetStateRequest(id, agentState, stateSource, attentionAt), cancellationToken);
+    /// <summary>Reports an agent's state together with its own session id and an optional message.</summary>
+    public Task<SessionInfo> ReportAgentAsync(SetStateRequest report, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("set-state", report, cancellationToken);
+    public Task<SessionInfo> NotifyAsync(string id, string message, bool attention = false, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("notify", new NotifyRequest(id, message, attention), cancellationToken);
+    /// <summary>The last lines of a session's output as plain text.</summary>
+    public Task<string> ReadAsync(string id, int lines = 50, CancellationToken cancellationToken = default) => RequestAsync<string>("read", new ReadRequest(id, lines), cancellationToken);
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<bool>("delete", new SessionId(id), cancellationToken);
 
     public async Task<IPtyConnection> AttachAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -267,7 +276,7 @@ public sealed class SessionClient : IDisposable
     private async Task<T> RequestAsync<T>(string action, object? payload, CancellationToken cancellationToken)
     {
         try { return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false); }
-        catch (Exception ex) when (action is "ping" or "list" && IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (action is "ping" or "list" or "read" && IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
         {
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false);

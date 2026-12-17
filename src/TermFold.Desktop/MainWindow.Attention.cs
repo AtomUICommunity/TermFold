@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Serilog;
+using TermFold.Protocol;
+
+namespace TermFold.Desktop;
+
+/// <summary>
+/// Telling the user that a terminal needs them: the unread marks, system notifications on every platform,
+/// a flashing taskbar button, and the shortcut that goes to the next terminal waiting for an answer.
+/// </summary>
+public partial class MainWindow
+{
+    /// <summary>The terminal the last notification was about: a click on the notification opens it.</summary>
+    private string? _lastNotifiedSessionId;
+
+    /// <summary>
+    /// Reacts to one change of a session the host reported. Each change notifies once: a new state that needs
+    /// the user, a new message from the agent (OSC 9/99/777, termfold notify, a hook), or an exit.
+    /// </summary>
+    private void OnSessionTransition(SessionInfo prev, SessionInfo session)
+    {
+        var isBackground = session.Id != _layout.SelectedSessionId || !IsActive;
+        var title = DisplayPaneTitle(session);
+        var newNotice = session.NoticeAt is not null && session.NoticeAt != prev.NoticeAt && !string.IsNullOrWhiteSpace(session.Notice);
+        var stateChanged = prev.AgentState != session.AgentState;
+        var nowBlocked = stateChanged && session.AgentState is AgentStates.Blocked or "waiting";
+        var nowDone = stateChanged && (session.AgentState == AgentStates.Done
+            || (prev.AgentState == AgentStates.Working && session.AgentState == AgentStates.Idle));
+
+        if (nowBlocked || (newNotice && session.AgentState == AgentStates.Blocked))
+        {
+            if (isBackground) _unreadSessions[session.Id] = AgentStates.Blocked;
+            NotifyAbout(session, Localization.Strings.F("Notify.NeedsYouTitle", title),
+                newNotice ? session.Notice! : Localization.Strings.F("Notify.AgentReadyBody", title), urgent: true);
+        }
+        else if (nowDone || newNotice)
+        {
+            if (isBackground && !_unreadSessions.ContainsKey(session.Id)) _unreadSessions[session.Id] = "done";
+            NotifyAbout(session, Localization.Strings.F("Notify.DoneTitle", title),
+                newNotice ? session.Notice! : Localization.Strings.F("Notify.AgentReadyBody", title), urgent: false);
+        }
+        else if (prev.State == SessionStates.Running && session.State == SessionStates.Exited)
+        {
+            if (isBackground) _unreadSessions[session.Id] = "done";
+            NotifyAbout(session, Localization.Strings.T("Notify.AgentReadyTitle"),
+                Localization.Strings.F("Notify.SessionExitedBody", title, session.ExitCode?.ToString() ?? "?"), urgent: false);
+        }
+
+        if (session.UsageLimit is { } limit && limit != prev.UsageLimit)
+            NotifyAbout(session, Localization.Strings.F("Notify.UsageLimitTitle", title),
+                Localization.Strings.F("Notify.UsageLimitBody", limit), urgent: false);
+    }
+
+    private void NotifyAbout(SessionInfo session, string title, string body, bool urgent)
+    {
+        if (Program.VerifyMode || (IsVisible && IsActive && session.Id == _layout.SelectedSessionId)) return;
+        _lastNotifiedSessionId = session.Id;
+        if (urgent && _settings.FlashTaskbarOnAttention) FlashTaskbar();
+        NotifyBackground(title, body);
+    }
+
+    private void NotifyBackground(string title, string body)
+    {
+        if (Program.VerifyMode || (IsVisible && IsActive) || !_settings.SystemNotifications) return;
+        if (OperatingSystem.IsWindows()) { _windowsTray?.ShowBalloon(title, body); return; }
+        try
+        {
+            var start = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true };
+            if (OperatingSystem.IsMacOS())
+            {
+                // The texts go in as arguments, never into the script, so nothing in them can be run.
+                start.FileName = "osascript";
+                foreach (var line in new[] { "on run argv", "display notification (item 2 of argv) with title \"TermFold\" subtitle (item 1 of argv)", "end run" })
+                {
+                    start.ArgumentList.Add("-e");
+                    start.ArgumentList.Add(line);
+                }
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                start.FileName = "notify-send";
+                start.ArgumentList.Add("--app-name=TermFold");
+                start.ArgumentList.Add("--");
+            }
+            else return;
+            start.ArgumentList.Add(title);
+            start.ArgumentList.Add(body);
+            using var process = Process.Start(start);
+        }
+        catch (Exception ex) { Log.Debug(ex, "System notification failed"); }
+    }
+
+    /// <summary>Opens the terminal of the last notification.</summary>
+    private void OpenLastNotified()
+    {
+        if (_lastNotifiedSessionId is { } id && _sessions.FirstOrDefault(s => s.Id == id) is { } session)
+        {
+            _attention.Acknowledge(id);
+            _ = Guard(() => JumpToSessionAsync(session));
+        }
+    }
+
+    /// <summary>
+    /// Goes to the next terminal that waits for the user: first those blocked on a question (longest waiting
+    /// first), then those with unread output. Repeating it walks through them; the current one comes last.
+    /// </summary>
+    private async Task JumpToNextAttentionAsync()
+    {
+        var current = _layout.SelectedSessionId;
+        var candidates = NextAttentionOrder(_sessions, _unreadSessions, current);
+        if (candidates.FirstOrDefault() is not { } next)
+        {
+            Notice(Localization.Strings.T("Notice.NothingWaiting"));
+            return;
+        }
+        _attention.Acknowledge(next.Id);
+        await JumpToSessionAsync(next);
+    }
+
+    internal static IReadOnlyList<SessionInfo> NextAttentionOrder(IReadOnlyList<SessionInfo> sessions,
+        IReadOnlyDictionary<string, string> unread, string? current)
+    {
+        var running = sessions.Where(s => s.State == SessionStates.Running).ToList();
+        var blocked = running.Where(s => s.AgentState == AgentStates.Blocked)
+            .OrderBy(s => s.AttentionAt ?? DateTimeOffset.MaxValue).ThenBy(s => s.Id, StringComparer.Ordinal);
+        var waiting = running.Where(s => s.AgentState != AgentStates.Blocked && unread.ContainsKey(s.Id))
+            .OrderBy(s => unread[s.Id] == AgentStates.Blocked ? 0 : 1).ThenBy(s => s.Id, StringComparer.Ordinal);
+        var order = blocked.Concat(waiting).ToList();
+        // Skip the terminal already shown, so pressing again moves on to the next one.
+        if (order.Count > 1) order.RemoveAll(s => s.Id == current);
+        return order;
+    }
+
+    /// <summary>Flashes the taskbar button until the window is activated (Windows only).</summary>
+    private void FlashTaskbar()
+    {
+        if (!OperatingSystem.IsWindows() || IsActive) return;
+        try
+        {
+            if (TryGetPlatformHandle()?.Handle is not { } hwnd || hwnd == IntPtr.Zero) return;
+            const uint FLASHW_TRAY = 0x2, FLASHW_TIMERNOFG = 0xC;
+            var info = new FLASHWINFO
+            {
+                cbSize = (uint)Marshal.SizeOf<FLASHWINFO>(),
+                hwnd = hwnd,
+                dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG,
+                uCount = 3
+            };
+            FlashWindowEx(ref info);
+        }
+        catch (Exception ex) { Log.Debug(ex, "FlashWindowEx failed"); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FLASHWINFO
+    {
+        public uint cbSize;
+        public IntPtr hwnd;
+        public uint dwFlags;
+        public uint uCount;
+        public uint dwTimeout;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+}

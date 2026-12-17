@@ -15,6 +15,8 @@ namespace TermFold.Protocol;
 [JsonSerializable(typeof(RestartRequest))]
 [JsonSerializable(typeof(RenameRequest))]
 [JsonSerializable(typeof(SetStateRequest))]
+[JsonSerializable(typeof(ReadRequest))]
+[JsonSerializable(typeof(NotifyRequest))]
 [JsonSerializable(typeof(ResizeRequest))]
 [JsonSerializable(typeof(InputRequest))]
 [JsonSerializable(typeof(OutputFrame))]

@@ -11,7 +11,17 @@ internal static class LifecycleVerification
         check(defaults.CloseOnExit == "graceful" && defaults.RestoreOnHostRestart == "auto" && defaults.ConfirmCloseRunningSessions && !defaults.ShowSidebarTerminals,
             "lifecycle settings default to graceful/auto/confirm");
         check(!defaults.ShowSidebarTerminals, "sidebar terminal nodes are hidden by default");
-        check(store.LoadTools().All(t => t.ResumeArguments.Count == 0), "default tools never opt into agent resume");
+        check(store.LoadTools().All(t => t.Id is "claude" or "codex"
+                ? t.ResumeArguments.Contains(TermFoldStore.AgentSessionPlaceholder)
+                : t.ResumeArguments.Count == 0),
+            "only the Claude and Codex presets resume, and only their own recorded session");
+        var cleared = store.LoadTools().Single(t => t.Id == "claude");
+        cleared.ResumeArguments = new();
+        store.SaveTool(cleared);
+        check(new TermFoldStore(store.DataDirectory).LoadTools().Single(t => t.Id == "claude").ResumeArguments.Count == 0,
+            "a resume command the user cleared is not seeded again on the next start");
+        cleared.ResumeArguments = TermFoldStore.DefaultResumeArguments("claude")!;
+        store.SaveTool(cleared);
         store.SaveSettings(new() { ShowSidebarTerminals = true });
         check(new TermFoldStore(store.DataDirectory).LoadSettings().ShowSidebarTerminals, "sidebar terminal node setting persists across reopen");        check(!defaults.SidebarCollapsed, "sidebar starts expanded");
         check(Math.Abs(defaults.SidebarWidth - 248) < 0.01, "sidebar starts at its default width");

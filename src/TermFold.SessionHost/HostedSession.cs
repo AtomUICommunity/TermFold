@@ -31,15 +31,31 @@ internal sealed class HostedSession
     private DateTimeOffset? _attentionAt;
     private string? _stateSource;
     private int? _lastCommandExitCode;
+    private string? _agentSessionId;
+    private string? _agentKind;
+    private string? _notice;
+    private DateTimeOffset? _noticeAt;
+    private string? _usageLimit;
+    /// <summary>The end of output that mentioned a limit without the rest of the message: a read may split it.</summary>
+    private byte[] _limitTail = [];
     private readonly Task _pump;
     private int _ptyDisposed;
     private readonly OscDirectoryTracker _directories = new();
     private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
     public LaunchSpec Launch { get; private set; }
 
-    public HostedSession(LaunchSpec launch, IPtyConnection pty, int replayLimit, HostLog log, Action<SessionInfo> changed)
+    /// <param name="previousOutput">
+    /// Output kept from before a restart of the computer or the host. It is shown above the new output, so the
+    /// pane does not come back empty.
+    /// </param>
+    /// <param name="carried">Agent identity carried over from the session this one replaces.</param>
+    public HostedSession(LaunchSpec launch, IPtyConnection pty, int replayLimit, HostLog log, Action<SessionInfo> changed,
+        byte[]? previousOutput = null, SessionInfo? carried = null)
     {
         Launch = launch;
+        _agentSessionId = carried?.AgentSessionId;
+        _agentKind = carried?.AgentKind;
+        if (previousOutput is { Length: > 0 } && replayLimit > 0) SeedReplay(previousOutput, replayLimit);
         _name = launch.Name;
         _columns = launch.Columns;
         _rows = launch.Rows;
@@ -62,21 +78,123 @@ internal sealed class HostedSession
         State = _exitCode.HasValue ? SessionStates.Exited : SessionStates.Running, ExitCode = _exitCode, ExitSignal = _exitSignal,
         Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, TitleSource = _titleSource,
         AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
+        AgentSessionId = _agentSessionId, AgentKind = _agentKind, Notice = _notice, NoticeAt = _noticeAt, UsageLimit = _usageLimit,
         Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
     };
 
-    public SessionInfo SetState(string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null)
+    public SessionInfo SetState(string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null,
+        string? agentSessionId = null, string? agentKind = null, string? notice = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentState);
+        if (agentSessionId is { Length: > 256 } || agentSessionId?.Any(char.IsControl) == true)
+            throw new ArgumentException("Invalid agent session id");
         lock (_gate)
         {
-            _agentState = agentState;
-            _stateSource = stateSource ?? "hook";
-            if (attentionAt.HasValue) _attentionAt = attentionAt;
-            else if (agentState == AgentStates.Blocked) _attentionAt = DateTimeOffset.UtcNow;
-            if (agentState == AgentStates.Working) _lastCommandExitCode = null;
+            // "keep" updates the agent identity or the notice without changing the state.
+            if (agentState != "keep")
+            {
+                _agentState = AgentStates.Parse(agentState) ?? agentState;
+                _stateSource = stateSource ?? "hook";
+                if (attentionAt.HasValue) _attentionAt = attentionAt;
+                else if (_agentState == AgentStates.Blocked) _attentionAt = DateTimeOffset.UtcNow;
+                if (_agentState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
+            }
+            if (!string.IsNullOrWhiteSpace(agentSessionId)) _agentSessionId = agentSessionId.Trim();
+            if (!string.IsNullOrWhiteSpace(agentKind)) _agentKind = agentKind.Trim().ToLowerInvariant();
+            if (OscDirectoryTracker.CleanNotice(notice) is { } text) { _notice = text; _noticeAt = DateTimeOffset.UtcNow; }
             return InfoLocked();
         }
+    }
+
+    /// <summary>Finds a usage-limit message, also one a terminal read split in two. Runs on the pump only.</summary>
+    private string? FindUsageLimit(ReadOnlySpan<byte> chunk)
+    {
+        if (_limitTail.Length == 0 && !TerminalText.MayMentionLimit(chunk)) return null;
+        byte[] combined = [.. _limitTail, .. chunk];
+        var limit = TerminalText.FindUsageLimit(combined);
+        // Keep only a recent mention: one further back is not waiting for its second half, and an old
+        // "ulimit" must not make every later read pay for the check.
+        var recent = combined.AsSpan(Math.Max(0, combined.Length - 256));
+        _limitTail = limit is null && TerminalText.MayMentionLimit(recent) ? recent.ToArray() : [];
+        return limit;
+    }
+
+    /// <summary>A message for the user, from <c>termfold notify</c>; with attention it also marks the session blocked.</summary>
+    public SessionInfo Notify(string message, bool attention)
+    {
+        var text = OscDirectoryTracker.CleanNotice(message) ?? throw new ArgumentException("The notification text is empty");
+        lock (_gate)
+        {
+            _notice = text;
+            _noticeAt = DateTimeOffset.UtcNow;
+            if (attention)
+            {
+                _agentState = AgentStates.Blocked;
+                _stateSource = "notify";
+                _attentionAt = _noticeAt;
+            }
+            return InfoLocked();
+        }
+    }
+
+    /// <summary>The last lines of output as plain text.</summary>
+    public string ReadText(int lines)
+    {
+        byte[] data;
+        lock (_gate) data = CopyReplayLocked(int.MaxValue);
+        return string.Join('\n', TerminalText.Tail(data, lines));
+    }
+
+    /// <summary>The newest output, at most <paramref name="maxBytes"/>, and the offset it reaches.</summary>
+    public (byte[] Data, long Offset) SnapshotOutput(int maxBytes)
+    {
+        lock (_gate) return (CopyReplayLocked(maxBytes), _offset);
+    }
+
+    private byte[] CopyReplayLocked(int maxBytes)
+    {
+        var length = Math.Min(_replayBytes, maxBytes);
+        var result = new byte[length];
+        var skip = _replayBytes - length;
+        var at = 0;
+        foreach (var frame in _replay)
+        {
+            var data = frame.Data.AsSpan();
+            if (skip >= data.Length) { skip -= data.Length; continue; }
+            data = data[skip..];
+            skip = 0;
+            data.CopyTo(result.AsSpan(at));
+            at += data.Length;
+        }
+        return result;
+    }
+
+    /// <summary>Drops the partial line a cut left at the start (it may hold half an escape sequence).</summary>
+    internal static ReadOnlySpan<byte> FromFirstFullLine(ReadOnlySpan<byte> data)
+    {
+        var newline = data.IndexOf((byte)'\n');
+        return newline >= 0 && newline < data.Length - 1 ? data[(newline + 1)..] : data;
+    }
+
+    /// <summary>
+    /// Puts output saved before a restart at the start of the replay, so an attaching pane shows it first. The cut
+    /// may fall inside a line or an escape sequence, so the saved text starts at its first full line, and modes a
+    /// full-screen program left on (alternate screen, mouse reporting, hidden cursor) are reset after it.
+    /// </summary>
+    private void SeedReplay(byte[] previous, int replayLimit)
+    {
+        ReadOnlySpan<byte> span = previous;
+        var marker = System.Text.Encoding.UTF8.GetBytes(
+            "\u001b[0m\u001b[?1049l\u001b[?25h\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?2004l\r\n"
+            + $"\u001b[2m──── ↻ {DateTime.Now:yyyy-MM-dd HH:mm} ────\u001b[0m\r\n");
+        var budget = Math.Max(0, replayLimit / 2 - marker.Length);
+        if (span.Length > budget) span = FromFirstFullLine(span[^budget..]);
+        var seed = new byte[span.Length + marker.Length];
+        span.CopyTo(seed);
+        marker.CopyTo(seed.AsSpan(span.Length));
+        _replay.AddLast(new OutputFrame(0, seed));
+        _replayBytes = seed.Length;
+        _offset = seed.Length;
     }
     public SessionInfo Rename(string name, string? titleSource = "manual")
     {
@@ -228,6 +346,7 @@ internal sealed class HostedSession
                 if (read == 0) break;
                 // OSC 7 is observed before publishing so restart and restore use the latest directory.
                 var reported = _directories.FeedAll(buffer.AsSpan(0, read));
+                var limit = FindUsageLimit(buffer.AsSpan(0, read));
                 lock (_gate)
                 {
                     var frame = new OutputFrame(_offset, buffer.AsSpan(0, read).ToArray());
@@ -261,7 +380,7 @@ internal sealed class HostedSession
                     {
                         _agentState = reported.AgentState;
                         _stateSource = "osc";
-                        if (reported.AgentState == AgentStates.Working) _lastCommandExitCode = null;
+                        if (reported.AgentState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
                     }
                     if (reported.CommandExitCode.HasValue) _lastCommandExitCode = reported.CommandExitCode;
                     if (reported.Attention)
@@ -270,8 +389,11 @@ internal sealed class HostedSession
                         _agentState = AgentStates.Blocked;
                         _stateSource = "osc";
                     }
-                    if (dirChanged || reported.Title is not null || reported.AgentState is not null
-                        || reported.CommandExitCode.HasValue || reported.Attention)
+                    if (reported.Notice is not null) { _notice = reported.Notice; _noticeAt = DateTimeOffset.UtcNow; }
+                    if (reported.AgentKind is not null) _agentKind = reported.AgentKind;
+                    var limitChanged = limit is not null && limit != _usageLimit;
+                    if (limitChanged) _usageLimit = limit;
+                    if (dirChanged || reported.HasAny || limitChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }

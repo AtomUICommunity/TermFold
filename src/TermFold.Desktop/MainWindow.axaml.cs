@@ -54,7 +54,7 @@ public sealed partial class MainWindow : Window
     private readonly List<string> _paneMru = [];
     private bool _opacityApplyScheduled;
     private string _surfaceHintMaterial = "";
-    private Dictionary<string, (Key Key, KeyModifiers Modifiers)> _shortcuts = ShortcutMap.Resolve(null);
+    private Dictionary<string, IReadOnlyList<KeyChord>> _shortcuts = ShortcutMap.Resolve(null);
     private bool _quitting, _hostConnected, _broadcastInput, _initialized;
     private DateTimeOffset _lastHostRetry;
     private readonly HashSet<string> _restorationHandled = [];
@@ -275,7 +275,8 @@ public sealed partial class MainWindow : Window
         var changed = previous.Count != _sessions.Count || _sessions.Any(s => !previous.TryGetValue(s.Id, out var old)
             || old.Name != s.Name || old.State != s.State || old.Pid != s.Pid || old.ExitCode != s.ExitCode
             || old.WorkingDirectory != s.WorkingDirectory || old.RestoredFromState != s.RestoredFromState || old.OscTitle != s.OscTitle
-            || old.AgentState != s.AgentState || old.TitleSource != s.TitleSource || old.LastCommandExitCode != s.LastCommandExitCode || old.AttentionAt != s.AttentionAt);
+            || old.AgentState != s.AgentState || old.TitleSource != s.TitleSource || old.LastCommandExitCode != s.LastCommandExitCode || old.AttentionAt != s.AttentionAt
+            || old.NoticeAt != s.NoticeAt || old.UsageLimit != s.UsageLimit || old.AgentSessionId != s.AgentSessionId);
         if (!IsActive && _sessions.FirstOrDefault(s => s.AttentionAt is not null && (!previous.TryGetValue(s.Id, out var old) || old.AttentionAt < s.AttentionAt)) is { } attentionSession)
         {
             Notice(Localization.Strings.F("Notice.Attention", DisplayPaneTitle(attentionSession)), true);
@@ -340,22 +341,7 @@ public sealed partial class MainWindow : Window
                     {
                         if (session.Id == _layout.SelectedSessionId && !PathEquals(prev.WorkingDirectory, session.WorkingDirectory))
                             activeCwdChanged = true;
-                        var isBackground = session.Id != _layout.SelectedSessionId || !IsActive;
-                        if (prev.AgentState != session.AgentState && session.AgentState is AgentStates.Blocked or "waiting" or "done")
-                        {
-                            if (isBackground) _unreadSessions[session.Id] = session.AgentState is AgentStates.Blocked or "waiting" ? AgentStates.Blocked : "done";
-                            if (session.AgentState is "waiting" or "done" or AgentStates.Blocked)
-                                NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.AgentReadyBody", DisplayPaneTitle(session)));
-                        }
-                        else if (prev.AgentState == AgentStates.Working && session.AgentState == AgentStates.Idle)
-                        {
-                            if (isBackground) _unreadSessions[session.Id] = "done";
-                        }
-                        else if (prev.State == SessionStates.Running && session.State == SessionStates.Exited)
-                        {
-                            if (isBackground) _unreadSessions[session.Id] = "done";
-                            NotifyBackground(Localization.Strings.T("Notify.AgentReadyTitle"), Localization.Strings.F("Notify.SessionExitedBody", DisplayPaneTitle(session), session.ExitCode?.ToString() ?? "?"));
-                        }
+                        OnSessionTransition(prev, session);
                     }
                     var index = _sessions.FindIndex(s => s.Id == session.Id);
                     if (index >= 0) { _sessions[index] = session; }
@@ -448,6 +434,7 @@ public sealed partial class MainWindow : Window
             Background = (Translucent || _bgImageBitmap is not null) ? Brushes.Transparent : TerminalBackgroundBrush(), Foreground = TextBrush,
             Options = BuildTerminalOptions(session.Columns, session.Rows),
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
+            Gestures = _terminalGestures,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
             Padding = TerminalPaddingThickness(_settings.TerminalPadding), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
 
@@ -457,22 +444,8 @@ public sealed partial class MainWindow : Window
             Dispatcher.UIThread.Post(async () => await RefreshAsync());
         };
         term.UrlClicked += (_, e) => OpenExternalUrl(e.Url);
-        term.AddHandler(Iciclecreek.Terminal.TerminalView.NotificationRequestedEvent, (_, e) =>
-        {
-            if (e is Iciclecreek.Terminal.TerminalNotificationEventArgs n)
-            {
-                var body = !string.IsNullOrWhiteSpace(n.Notification.Body) ? n.Notification.Body : n.Notification.Text;
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    if (session.Id != _layout.SelectedSessionId || !IsActive)
-                    {
-                        _unreadSessions[session.Id] = "done";
-                        RenderNavigation();
-                    }
-                    NotifyBackground(string.IsNullOrWhiteSpace(n.Notification.Title) ? Localization.Strings.T("Notify.AgentReadyTitle") : n.Notification.Title, body);
-                }
-            }
-        });
+        // Notification sequences (OSC 9, 99, 777) are read by the host, which reports them as the session's
+        // Notice: that also covers terminals no pane shows, and a pane cannot announce one twice.
         AttachFileDrop(term, session.Id);
         AttachCopyOnSelect(term);
         AttachImeShiftSymbolWorkaround(term, session.Id);
@@ -581,11 +554,6 @@ public sealed partial class MainWindow : Window
     private bool Translucent => MaterialActive && SurfaceAlpha < 0.995;
     private static SolidColorBrush Tinted(Color color, double alpha) =>
         new(Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), color.R, color.G, color.B));
-    private void NotifyBackground(string title, string body)
-    {
-        if (Program.VerifyMode || (IsVisible && IsActive)) return;
-        if (OperatingSystem.IsWindows()) _windowsTray?.ShowBalloon(title, body);
-    }
 
     internal static bool IsSafeExternalUrl(string? url, out Uri? uri)
     {
@@ -1133,19 +1101,8 @@ public sealed partial class MainWindow : Window
             if(orientation is not null && activeId is not null)
                 PaneLayout.Split(System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(panes, DesktopJsonContext.Instance.PaneNode), DesktopJsonContext.Instance.PaneNode), activeId, "new-pane", orientation);
             var preset = explicitTool ?? ResolveDefaultToolProfile();
-            var launch = EnvironmentResolver.ResolveLaunch(_settings, preset, project);
-            var executable = new DiagnosticsService().ResolveExecutable(launch.Executable, launch.WorkingDirectory, launch.Environment).FullPath ?? launch.Executable;
-            if (string.Equals(preset.Id, "powershell", StringComparison.OrdinalIgnoreCase) && !File.Exists(executable))
-                executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-            var arguments = launch.Arguments.ToList();
-            if (Program.VerifyMode && string.Equals(preset.Id, "powershell", StringComparison.OrdinalIgnoreCase) && !arguments.Contains("-NoProfile")) arguments.Add("-NoProfile");
             var displayName = preset.Name;
-            // Persist and stream only explicit overrides: the inherited process environment can contain
-            // tokens and proxies and must not land in the host state file or every list response.
-            var overrides = EnvironmentResolver.Resolve(_settings, preset, project, includeProcessEnvironment: false);
-            await RegionGuard.VerifyLaunchAsync(preset, overrides);
-            var session = await _client.CreateAsync(new LaunchSpec { Name = displayName, ProjectId = project.Id,
-                Executable = executable, Arguments = arguments, ResumeArguments = preset.ResumeArguments.ToList(), WorkingDirectory = launch.WorkingDirectory, Environment = overrides });
+            var session = await _client.CreateAsync(await BuildLaunchSpecAsync(preset, project));
             if(orientation is not null && activeId is not null)
             {
                 SaveWorkspaceSnapshot();
@@ -1165,6 +1122,28 @@ public sealed partial class MainWindow : Window
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
+    /// <summary>
+    /// What starting <paramref name="preset"/> in <paramref name="project"/> runs. A different folder (a worktree,
+    /// a template's subfolder) or arguments (a template's command) may replace the preset's.
+    /// </summary>
+    private async Task<LaunchSpec> BuildLaunchSpecAsync(ToolProfile preset, ProjectProfile project,
+        string? workingDirectory = null, IReadOnlyList<string>? arguments = null, string? name = null)
+    {
+        var launch = EnvironmentResolver.ResolveLaunch(_settings, preset, project);
+        var directory = workingDirectory ?? launch.WorkingDirectory;
+        var executable = new DiagnosticsService().ResolveExecutable(launch.Executable, directory, launch.Environment).FullPath ?? launch.Executable;
+        if (string.Equals(preset.Id, "powershell", StringComparison.OrdinalIgnoreCase) && !File.Exists(executable))
+            executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        var args = (arguments ?? launch.Arguments).ToList();
+        if (Program.VerifyMode && string.Equals(preset.Id, "powershell", StringComparison.OrdinalIgnoreCase) && !args.Contains("-NoProfile")) args.Add("-NoProfile");
+        // Persist and stream only explicit overrides: the inherited process environment can contain
+        // tokens and proxies and must not land in the host state file or every list response.
+        var overrides = EnvironmentResolver.Resolve(_settings, preset, project, includeProcessEnvironment: false);
+        await RegionGuard.VerifyLaunchAsync(preset, overrides);
+        return new LaunchSpec { Name = name ?? preset.Name, ProjectId = project.Id, Executable = executable, Arguments = args,
+            ResumeArguments = preset.ResumeArguments.ToList(), WorkingDirectory = directory, Environment = overrides };
+    }
+
     /// <summary>
     /// Windows Terminal's duplicateTab, adapted to panes: a new pane of the current workspace that repeats
     /// the focused pane's executable, arguments, directory and explicit environment overrides.
@@ -1222,6 +1201,7 @@ public sealed partial class MainWindow : Window
         var arguments = dialog.Text(Localization.Strings.T("ToolSession.Args"), "[]", Localization.Strings.T("ToolSession.ArgsHint"));
         var cwd = dialog.Path(Localization.Strings.T("ToolSession.Cwd"), project.Directory, null, dialog, folder: true);
         var env = dialog.Text(Localization.Strings.T("ToolSession.Env"), "", Localization.Strings.T("Settings.EnvHint"), true);
+        var inWorktree = dialog.Check(Localization.Strings.T("ToolSession.Worktree"), false);
 
         void SetTool() { if(tool.SelectedIndex < 0) { return; } var preset = _tools[tool.SelectedIndex]; name.Text = preset.Name; executable.Text = preset.Executable; arguments.Text = System.Text.Json.JsonSerializer.Serialize(preset.Arguments, DesktopJsonContext.Instance.ListString); }
         tool.SelectionChanged += (_, _) => SetTool(); SetTool();
@@ -1231,6 +1211,12 @@ public sealed partial class MainWindow : Window
             if(string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(executable.Text)) { throw new ArgumentException(Localization.Strings.T("ToolSession.ValidationErr")); }
             if (!Directory.Exists(cwd.Text)) { throw new DirectoryNotFoundException(Localization.Strings.T("ToolSession.CwdMissing")); }
             var preset = tool.SelectedIndex >= 0 ? _tools[tool.SelectedIndex] : null;
+            if (inWorktree.IsChecked == true)
+            {
+                // The new branch starts from the repository's current commit; the terminal opens in the matching folder.
+                var worktree = await CreateWorktreeAsync(project, name.Text);
+                cwd.Text = GitWorktrees.MapDirectory(worktree, cwd.Text!);
+            }
             var environment = EnvironmentResolver.Resolve(_settings,preset,project,new ProjectLaunchPlan { Environment = FormDialog.ParseEnvironment(env.Text) }, includeProcessEnvironment: false);
             await RegionGuard.VerifyLaunchAsync(preset, environment);
             await _refreshGate.WaitAsync();
@@ -1372,6 +1358,7 @@ public sealed partial class MainWindow : Window
     private async Task CloseSessionAsync(string sessionId)
     {
         if (!await ConfirmCloseSessionsAsync([sessionId])) return;
+        SessionInfo? closedSession = null;
         await _refreshGate.WaitAsync();
         try
         {
@@ -1390,8 +1377,10 @@ public sealed partial class MainWindow : Window
             RenderNavigation();
             await RenderWorkspaceAsync();
             C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(item => item.State == SessionStates.Running));
+            closedSession = session;
         }
         finally { _refreshGate.Release(); }
+        if (closedSession is not null) await OfferWorktreeCleanupAsync(closedSession);
     }
     private void ReleaseTerminal(string id)
     {
@@ -1685,6 +1674,8 @@ public sealed partial class MainWindow : Window
                     Entry("Tray.Quit", Quit, separatorBefore: true),
                     Entry("Tray.QuitAll", () => _ = QuitAllAsync())
                 ]);
+                // A click on a notification opens the terminal it was about, not just the window.
+                _windowsTray.BalloonClicked += () => { ShowFromTray(); OpenLastNotified(); };
             }
             catch (Exception ex)
             {
@@ -1876,42 +1867,40 @@ public sealed partial class MainWindow : Window
         _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);
         if (this.FindControl<TextBlock>("CommandPaletteShortcutText") is { } pillShortcut)
         {
-            pillShortcut.Text = _shortcuts.TryGetValue("palette.open", out var g)
-                ? ShortcutMap.Format(g.Key, g.Modifiers)
-                : "Ctrl+Shift+P";
+            pillShortcut.Text = ShortcutMap.Hint(_shortcuts, "palette.open");
+            pillShortcut.IsVisible = pillShortcut.Text.Length > 0;
         }
+        // The terminals act on their own keys (copy, zoom, scrollback) with the user's bindings.
+        var gestures = TerminalGestures.From(_shortcuts);
+        foreach (var terminal in _terminals.Values) terminal.Gestures = gestures;
+        _terminalGestures = gestures;
+        // Every key hint in the interface ("{key:...}" in the strings) follows the new bindings.
+        var map = _shortcuts;
+        Localization.Strings.KeyHint = id => ShortcutMap.Hint(map, id);
+        Localization.Strings.ApplyResources(Application.Current);
     }
+    private Iciclecreek.Terminal.TerminalGestureTable _terminalGestures = TerminalGestures.From(ShortcutMap.Resolve(null));
     internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {
-        if (Session is { } focusedSession && _terminals.TryGetValue(focusedSession.Id, out var focusedTerm) && focusedTerm.IsKeyboardFocusWithin)
-        {
-            var isPasteGesture = e.Key switch
-            {
-                Key.V when e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) => true,
-                Key.V when OperatingSystem.IsWindows() && e.KeyModifiers == KeyModifiers.Control => true,
-                Key.Insert when e.KeyModifiers == KeyModifiers.Shift => true,
-                _ => false
-            };
-            if (isPasteGesture)
-            {
-                e.Handled = true;
-                await Guard(() => PasteIntoSessionAsync(focusedSession.Id));
-                return;
-            }
-        }
         var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
-        if (action is "terminal.copy" or "terminal.paste" &&
-            (Session is not { } selected || !_terminals.TryGetValue(selected.Id, out var focused) || !focused.IsKeyboardFocusWithin)) return;
+        var terminalFocused = Session is { } focusedSession && _terminals.TryGetValue(focusedSession.Id, out var focusedTerm) && focusedTerm.IsKeyboardFocusWithin;
+        if (action == "terminal.paste" && terminalFocused)
+        {
+            // TermFold pastes itself, in every screen mode as it always has: copied files and screenshots become paths.
+            e.Handled = true;
+            await Guard(() => PasteIntoSessionAsync(Session!.Id));
+            return;
+        }
+        // The terminal carries these out with its own rules (a copy without a selection reaches the program).
+        if (action is not null && ShortcutMap.IsTerminalOwned(action) && terminalFocused) return;
+        // Clipboard keys outside a terminal belong to whatever has the focus (a text field, a list).
+        if (action is "terminal.copy" or "terminal.copy-or-interrupt" or "terminal.cut" or "terminal.select-input" or "terminal.paste" && !terminalFocused) return;
         if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox &&
             action is not ("terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset"))
             return;
         if (action is not null)
-        { e.Handled = true; await Guard(() => ExecuteShortcutAsync(action)); return; }
-        // Windows Terminal's ctrl+alt+1..8 activates tab N; workspace count is dynamic, so it is handled here
-        // instead of adding eight entries to the rebindable catalog.
-        if (e.KeyModifiers == ShortcutMap.WorkspaceModifier && DigitIndex(e.Key) is { } workspaceIndex)
-        { e.Handled = true; await Guard(() => ActivateWorkspaceIndexAsync(workspaceIndex)); }
+        { e.Handled = true; await Guard(() => ExecuteShortcutAsync(action)); }
     }
     /// <summary>
     /// Adjusts the window-wide background opacity live; every surface and terminal follows it. The wheel
@@ -2125,20 +2114,10 @@ public sealed partial class MainWindow : Window
         await SelectWorkspaceAsync(workspaces[index]);
     }
 
-    private static int? DigitIndex(Key key)
-    {
-        if (key is >= Key.D1 and <= Key.D8) return (int)key - (int)Key.D1;
-        if (key is >= Key.NumPad1 and <= Key.NumPad8) return (int)key - (int)Key.NumPad1;
-        return null;
-    }
-
     internal async Task ExecuteShortcutAsync(string id)
     {
         switch (id)
         {
-            case "terminal.copy":
-                if (Session is { } copy && _terminals.TryGetValue(copy.Id, out var source)) await source.CopyAsync();
-                break;
             case "terminal.paste":
                 if (Session is { } paste) await PasteIntoSessionAsync(paste.Id);
                 break;
@@ -2150,6 +2129,15 @@ public sealed partial class MainWindow : Window
                     await SelectWorkspaceAsync(lastWorkspace);
                 break;
             case "pane.duplicate": await DuplicateSessionAsync(); break;
+            case "attention.next": await JumpToNextAttentionAsync(); break;
+            case var go when go.StartsWith("workspace.go-", StringComparison.Ordinal) && int.TryParse(go["workspace.go-".Length..], out var number):
+                await ActivateWorkspaceIndexAsync(number - 1); break;
+            case "terminal.copy" or "terminal.copy-or-interrupt":
+                if (Session is { } copyFrom && _terminals.TryGetValue(copyFrom.Id, out var copyTerminal) && copyTerminal.Terminal?.Selection?.HasSelection == true)
+                    await copyTerminal.CopyAsync();
+                break;
+            case "terminal.cut": if (Session is { } cutFrom && _terminals.TryGetValue(cutFrom.Id, out var cutTerminal)) await cutTerminal.CutAsync(); break;
+            case "terminal.select-input": if (Session is { } selectIn && _terminals.TryGetValue(selectIn.Id, out var selectTerminal)) await selectTerminal.SelectInputAsync(); break;
             case "session.reopen": await ReopenLastClosedAsync(); break;
             case "pane.broadcast": ToggleBroadcastInput(); break;
             case "pane.zoom": TogglePaneZoom(); break;

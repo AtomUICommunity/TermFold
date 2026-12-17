@@ -28,6 +28,11 @@ internal static class Program
             return 2;
         }
         if (!replayEnabled) replay = 0;
+        if (!bool.TryParse(Option("--persist-scrollback", "true"), out var persistScrollback))
+        {
+            log.Write("invalid --persist-scrollback; expected true or false");
+            return 2;
+        }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
         using var mutex = new Mutex(true, "TermFold.SessionHost." + hash, out var owned);
         if (!owned) return 0;
@@ -35,7 +40,7 @@ internal static class Program
         {
             log.Write($"host starting pid={System.Environment.ProcessId} pipe={pipe} replay={replay}");
             var state = Option("--state", Wire.DefaultStatePath(pipe));
-            new Server(pipe, replay, log, state).RunAsync().GetAwaiter().GetResult();
+            new Server(pipe, replay, log, state, persistScrollback && replay > 0).RunAsync().GetAwaiter().GetResult();
             return 0;
         }
         catch (Exception ex) { log.Write(ex.ToString()); return 1; }
@@ -68,8 +73,70 @@ internal sealed class HostCodedException(string code, string message) : InvalidO
     public string Code { get; } = code;
 }
 
-internal sealed class Server(string pipeName, int replayLimit, HostLog log, string statePath)
+internal sealed class Server(string pipeName, int replayLimit, HostLog log, string statePath, bool persistScrollback = false)
 {
+    /// <summary>Newest output kept on disk per session, shown again after the computer or the host restarts.</summary>
+    internal const int ScrollbackBytes = 256 * 1024;
+    private readonly ConcurrentDictionary<string, long> _savedScrollback = new(StringComparer.Ordinal);
+    private string ScrollbackDirectory => Path.GetFullPath(statePath) + ".scrollback";
+    private string ScrollbackPath(string id) => Path.Combine(ScrollbackDirectory,
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..32] + ".bin");
+
+    /// <summary>Writes the newest output of every session whose output moved since the last save.</summary>
+    private void SaveScrollback(bool all = false)
+    {
+        if (!persistScrollback) return;
+        foreach (var session in _sessions.Values)
+        {
+            var id = session.Launch.Id!;
+            try
+            {
+                var (data, offset) = session.SnapshotOutput(ScrollbackBytes);
+                if (!all && _savedScrollback.TryGetValue(id, out var saved) && saved == offset) continue;
+                if (data.Length == 0) continue;
+                Directory.CreateDirectory(ScrollbackDirectory);
+                var target = ScrollbackPath(id);
+                File.WriteAllBytes(target + ".tmp", data);
+                File.Move(target + ".tmp", target, overwrite: true);
+                _savedScrollback[id] = offset;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"scrollback save {id}: {ex.GetType().Name}"); }
+        }
+    }
+
+    private byte[]? LoadScrollback(string id)
+    {
+        if (!persistScrollback) return null;
+        try
+        {
+            var data = File.ReadAllBytes(ScrollbackPath(id));
+            // A full file was cut from longer output: start at its first whole line.
+            return data.Length >= ScrollbackBytes ? HostedSession.FromFirstFullLine(data).ToArray() : data;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private void DeleteScrollback(string id)
+    {
+        _savedScrollback.TryRemove(id, out _);
+        try { File.Delete(ScrollbackPath(id)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Removes saved output of sessions the host no longer knows, and all of it when saving is off.</summary>
+    private void PruneScrollback()
+    {
+        try
+        {
+            if (!Directory.Exists(ScrollbackDirectory)) return;
+            var known = persistScrollback
+                ? _history.Keys.Select(ScrollbackPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(ScrollbackDirectory))
+                if (!known.Contains(Path.GetFullPath(file))) File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"scrollback prune: {ex.GetType().Name}"); }
+    }
     private readonly ConcurrentDictionary<string, HostedSession> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, EventMailbox> _eventSubscribers = new(StringComparer.Ordinal);
@@ -206,9 +273,20 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     public async Task RunAsync()
     {
         LoadState();
+        PruneScrollback();
         var persistence = Task.Run(async () =>
         {
-            try { while (true) { await Task.Delay(500, _stopping.Token); SaveState(); } }
+            var ticks = 0;
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(500, _stopping.Token);
+                    SaveState();
+                    // Output is saved every 10 seconds: a reboot does not ask the host to stop first.
+                    if (++ticks % 20 == 0) SaveScrollback();
+                }
+            }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         });
         // Keep a standby listener constructed while accepting so Unix NamedPipeServerStream never drops
@@ -355,6 +433,14 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     {
         if (request.Action == "ping") return new HostInfo(System.Environment.ProcessId, Wire.ProtocolVersion, System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Program).Assembly)?.InformationalVersion?.Split('+' )[0]);
         if (request.Action == "list") return Snapshot();
+        if (request.Action == "read")
+        {
+            var read = request.Get<ReadRequest>();
+            if (_sessions.TryGetValue(read.Id, out var live)) return live.ReadText(read.Lines);
+            if (_history.ContainsKey(read.Id))
+                return LoadScrollback(read.Id) is { } saved ? string.Join('\n', TerminalText.Tail(saved, read.Lines)) : "";
+            throw new KeyNotFoundException($"Session '{read.Id}' does not exist");
+        }
         await _management.WaitAsync();
         try
         {
@@ -363,6 +449,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
             {
                 case "shutdown":
                     SaveState();
+                    SaveScrollback(all: true);
                     // ReleaseAsync does not throw for a stuck session; guard anyway so one failure cannot
                     // leave the remaining sessions running and the host alive after a shutdown request.
                     foreach (var session in _sessions.Values)
@@ -400,6 +487,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         _sessions.TryRemove(id, out _);
                     }
                     _history.TryRemove(id, out _);
+                    DeleteScrollback(id);
                     BroadcastEvent(new SessionEvent("removed", SessionId: id));
                     return true;
                 }
@@ -418,7 +506,14 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 {
                     var req = request.Get<SetStateRequest>();
                     var session = Get(req.Id);
-                    var updated = session.SetState(req.AgentState, req.StateSource, req.AttentionAt);
+                    var updated = session.SetState(req.AgentState, req.StateSource, req.AttentionAt, req.AgentSessionId, req.AgentKind, req.Notice);
+                    BroadcastEvent(new SessionEvent("upsert", Session: updated));
+                    return updated;
+                }
+                case "notify":
+                {
+                    var req = request.Get<NotifyRequest>();
+                    var updated = Get(req.Id).Notify(req.Message, req.Attention);
                     BroadcastEvent(new SessionEvent("upsert", Session: updated));
                     return updated;
                 }
@@ -430,13 +525,17 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     try
                     {
                         _sessions.TryGetValue(id, out var old);
-                        var spec = old?.Info.Launch ?? (_history.TryGetValue(id, out var historic) ? historic.Launch : throw new KeyNotFoundException($"Session '{id}' does not exist"));
-                        var validSpec = Validate(spec);
-                        var useResume = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase) && validSpec.ResumeArguments is { Count: > 0 };
-                        var spawnSpec = useResume ? validSpec with { Arguments = validSpec.ResumeArguments } : validSpec;
+                        _history.TryGetValue(id, out var historic);
+                        var previousInfo = old?.Info ?? historic ?? throw new KeyNotFoundException($"Session '{id}' does not exist");
+                        var validSpec = Validate(previousInfo.Launch);
+                        var resumeArguments = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase)
+                            ? AgentResume.Arguments(validSpec.ResumeArguments, previousInfo.AgentSessionId) : null;
+                        var spawnSpec = resumeArguments is not null ? validSpec with { Arguments = resumeArguments } : validSpec;
                         await ProxyGuard.VerifyAsync(spawnSpec, _stopping.Token);
+                        // Output saved before a reboot or a host restart comes back above the new output.
+                        var previousOutput = old is null && historic?.RestoredFromState == true ? LoadScrollback(id) : null;
                         if (old is not null) await old.ReleaseAsync();
-                        var replacement = await SpawnAsync(spawnSpec, validSpec);
+                        var replacement = await SpawnAsync(spawnSpec, validSpec, previousOutput, previousInfo);
                         _sessions[id] = replacement;
                         _history.TryRemove(id, out _);
                         BroadcastEvent(new SessionEvent("upsert", Session: replacement.Info));
@@ -450,7 +549,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         finally { MarkDirty(); SaveState(); _management.Release(); }
     }
 
-    private async Task<HostedSession> SpawnAsync(LaunchSpec spec, LaunchSpec? persistedSpec = null)
+    private async Task<HostedSession> SpawnAsync(LaunchSpec spec, LaunchSpec? persistedSpec = null, byte[]? previousOutput = null, SessionInfo? carried = null)
     {
         // Unix fork succeeds before exec reports a missing program. Resolve and check before creating a PTY
         // so create/restart return an error rather than a misleading successful session.
@@ -466,7 +565,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         }, default));
         var stored = persistedSpec ?? spec;
         log.Write($"created {stored.Id} pid={pty.Pid} executable={stored.Executable}");
-        return new HostedSession(stored, pty, replayLimit, log, OnSessionChanged);
+        return new HostedSession(stored, pty, replayLimit, log, OnSessionChanged, previousOutput, carried);
     }
 
     private static Dictionary<string, string> BuildSpawnEnvironment(LaunchSpec spec, string pipeName)
@@ -481,7 +580,35 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         {
             env["TERMFOLD_PIPE"] = pipeName;
         }
+        // Agent hooks call "termfold": make the CLI next to this host reachable even where the installer's
+        // PATH entry is missing (portable copies, a PATH change the parent process has not seen yet).
+        if (CliDirectory is { } cli && !env.ContainsKey("PATH"))
+        {
+            var inherited = System.Environment.GetEnvironmentVariable("PATH") ?? "";
+            if (!inherited.Split(Path.PathSeparator).Any(entry => PathEquals(entry, cli)))
+                env["PATH"] = cli + Path.PathSeparator + inherited;
+        }
         return env;
+    }
+
+    private static readonly string? CliDirectory = FindCliDirectory();
+    private static string? FindCliDirectory()
+    {
+        try
+        {
+            var cli = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "cli"));
+            return File.Exists(Path.Combine(cli, OperatingSystem.IsWindows() ? "termfold.exe" : "termfold")) ? cli : null;
+        }
+        catch (Exception) { return null; }
+    }
+    private static bool PathEquals(string a, string b)
+    {
+        try
+        {
+            return string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a.Trim())), Path.TrimEndingDirectorySeparator(b),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception) { return false; }
     }
 
     private async Task ServeEventsAsync(string requestId, StreamReader reader, Func<Message, CancellationToken, Task> send)

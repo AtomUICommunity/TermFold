@@ -87,6 +87,57 @@ public static class PaneLayout
         finally { path.Remove(node); }
     }
 
+    /// <summary>Exchanges the places of two panes; the splits and their sizes stay.</summary>
+    public static PaneNode Swap(PaneNode root, string a, string b)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        var ids = SessionIds(root).ToHashSet(StringComparer.Ordinal);
+        if (!ids.Contains(a) || !ids.Contains(b)) throw new ArgumentException("Both panes must be in the tree.");
+        return Map(root, id => id == a ? b : id == b ? a : id);
+
+        static PaneNode Map(PaneNode node, Func<string, string> map) => IsLeaf(node)
+            ? Single(map(node.SessionId!))
+            : new PaneNode { First = node.First is null ? null : Map(node.First, map), Second = node.Second is null ? null : Map(node.Second, map),
+                Orientation = node.Orientation, Ratio = node.Ratio };
+    }
+
+    /// <summary>
+    /// Moves pane <paramref name="sourceId"/> next to <paramref name="targetId"/>: "left", "right", "top" or
+    /// "bottom" of it, splitting the target in half. The place the source leaves closes up.
+    /// </summary>
+    public static PaneNode Move(PaneNode root, string sourceId, string targetId, string side)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        if (sourceId == targetId) throw new ArgumentException("A pane cannot move next to itself.");
+        var ids = SessionIds(root).ToHashSet(StringComparer.Ordinal);
+        if (!ids.Contains(sourceId) || !ids.Contains(targetId)) throw new ArgumentException("Both panes must be in the tree.");
+        var orientation = side switch
+        {
+            "left" or "right" => "vertical",
+            "top" or "bottom" => "horizontal",
+            _ => throw new ArgumentException("Side must be left, right, top or bottom.", nameof(side))
+        };
+        ids.Remove(sourceId);
+        var rest = Normalize(root, ids)!;
+        var sourceFirst = side is "left" or "top";
+        return Insert(rest);
+
+        PaneNode Insert(PaneNode node)
+        {
+            if (IsLeaf(node))
+            {
+                if (node.SessionId != targetId) return Single(node.SessionId!);
+                return new PaneNode
+                {
+                    First = sourceFirst ? Single(sourceId) : Single(targetId),
+                    Second = sourceFirst ? Single(targetId) : Single(sourceId),
+                    Orientation = orientation, Ratio = 0.5
+                };
+            }
+            return new PaneNode { First = Insert(node.First!), Second = Insert(node.Second!), Orientation = node.Orientation, Ratio = node.Ratio };
+        }
+    }
+
     private static bool IsLeaf(PaneNode node) => !string.IsNullOrWhiteSpace(node.SessionId) && node.First is null && node.Second is null;
 
     private static PaneNode Copy(PaneNode node) => new()

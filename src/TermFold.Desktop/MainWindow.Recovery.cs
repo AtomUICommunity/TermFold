@@ -76,19 +76,39 @@ public sealed partial class MainWindow
         {
             foreach (var session in restored)
             {
-                try { await RestartSessionCoreAsync(session.Id, resume: session.Launch.ResumeArguments.Count > 0); }
+                try { await RestartSessionCoreAsync(session.Id, resume: AgentResume.CanResume(session)); }
                 catch (Exception ex) { ShowError(ex); }
             }
             _sessions = (await _client.ListAsync()).ToList();
         }
         else if (_settings.RestoreOnHostRestart == "ask")
-            Notice(Localization.Strings.F("Recovery.RestoredNotice", restored.Length));
+            Notice(Localization.Strings.F("Recovery.RestoredNotice", restored.Length), Localization.Strings.T("Recovery.RestoreAllBtn"),
+                () => RestoreAllAsync(restored.Select(s => s.Id).ToArray()));
+    }
+
+    /// <summary>Starts every listed terminal again, resuming the agent conversations that can be resumed.</summary>
+    private async Task RestoreAllAsync(IReadOnlyList<string> ids)
+    {
+        await _createLock.WaitAsync();
+        await _refreshGate.WaitAsync();
+        try
+        {
+            foreach (var id in ids)
+            {
+                if (_sessions.FirstOrDefault(s => s.Id == id) is not { State: SessionStates.Exited } session) continue;
+                try { await RestartSessionCoreAsync(id, resume: AgentResume.CanResume(session)); }
+                catch (Exception ex) { ShowError(ex); }
+            }
+            _sessions = (await _client.ListAsync()).ToList();
+            RenderNavigation(); await RenderWorkspaceAsync();
+        }
+        finally { _refreshGate.Release(); _createLock.Release(); }
     }
 
     private async Task RestartSessionCoreAsync(string id, bool resume = false)
     {
         var target = _sessions.FirstOrDefault(s => s.Id == id);
-        if (resume && target is not null && target.Launch.ResumeArguments.Count == 0)
+        if (resume && target is not null && !AgentResume.CanResume(target))
         {
             Notice(Localization.Strings.T("Recovery.NoResumeFallback"));
             resume = false;

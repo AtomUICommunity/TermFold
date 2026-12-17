@@ -18,6 +18,19 @@
     <Style Selector="Border.unread-dot.blocked">
       <Setter Property="Background" Value="{atom:SharedTokenResource ColorWarning}"/>
     </Style>
+    <!-- A workspace dragged over this row will take its place. -->
+    <Style Selector="Border.workspace-row.drop-target">
+      <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorPrimary}"/>
+      <Setter Property="BorderThickness" Value="0,2,0,0"/>
+    </Style>
+    <Style Selector="Border.waiting-pill">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorWarningBg}"/>
+      <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorWarningBorder}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style Selector="Border.waiting-pill > atom|TextBlock">
+      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorWarningText}"/>
+    </Style>
     <!-- The "new workspace with tool" entries come from the project row's ToolChoices. -->
     <Style Selector="Border.session-row">
       <Setter Property="Margin" Value="24,1,0,1"/>
@@ -75,6 +88,7 @@
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Open}" Icon="{antdicons:AntDesignIconProvider Kind=FolderOpenOutlined}" Command="{Binding OpenFolderCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.NewWorkspace}" Icon="{antdicons:AntDesignIconProvider Kind=PlusOutlined}" Command="{Binding NewWorkspaceCommand}"/>
                       <atom:MenuItem Classes="tool-menu" Header="{l10n:Tr Project.Menu.NewWithTool}" Icon="{antdicons:AntDesignIconProvider Kind=CodeOutlined}" ItemsSource="{Binding ToolChoices}"/>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.NewWorktree}" Icon="{antdicons:AntDesignIconProvider Kind=BranchesOutlined}" Command="{Binding NewWorktreeCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Settings}" Icon="{antdicons:AntDesignIconProvider Kind=SettingOutlined}" Command="{Binding SettingsCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Rename}" Icon="{antdicons:AntDesignIconProvider Kind=TagOutlined}" Command="{Binding RenameCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Relocate}" Icon="{antdicons:AntDesignIconProvider Kind=EditOutlined}" Command="{Binding RelocateCommand}"/>
@@ -96,6 +110,12 @@
                                    Icon="{Binding Icon, Converter={x:Static vm:IconKindConverter.Instance}}"
                                    Command="{Binding SelectCommand}" vm:NavGestures.DoubleClickCommand="{Binding NewWorkspaceCommand}">
                         <DockPanel LastChildFill="True">
+                          <Border DockPanel.Dock="Right" Classes="waiting-pill" IsVisible="{Binding HasWaiting}"
+                                  Margin="6,0,0,0" Padding="5,0" MinWidth="16" Height="16" CornerRadius="8" VerticalAlignment="Center"
+                                  atom:ToolTip.Tip="{Binding WaitingTip}">
+                            <atom:TextBlock Text="{Binding WaitingText}" FontSize="10" FontWeight="SemiBold"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          </Border>
                           <atom:TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                         </DockPanel>
                       </atom:Button>
@@ -108,7 +128,7 @@
                 </Border>
               </DataTemplate>
               <DataTemplate DataType="vm:WorkspaceRow" x:DataType="vm:WorkspaceRow">
-                <Border Classes="nav-row" Classes.active="{Binding IsActive}" Margin="12,1,0,1">
+                <Border Classes="nav-row workspace-row" Classes.active="{Binding IsActive}" Classes.drop-target="{Binding IsDropTarget}" Margin="12,1,0,1">
                   <Grid>
                     <Border Classes="nav-indicator"/>
                     <Grid ColumnDefinitions="*,Auto">

@@ -23,6 +23,8 @@ internal sealed class WindowsTrayIcon : IDisposable
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
+    // Sent (with NOTIFYICON_VERSION 0 too) when the user clicks the balloon itself, not its close button.
+    private const int NIN_BALLOONUSERCLICK = 0x0405;
     private const uint WM_NULL = 0x0000;
     private const uint WM_DESTROY = 0x0002;
     private const uint NIF_MESSAGE = 0x1;
@@ -54,6 +56,9 @@ internal sealed class WindowsTrayIcon : IDisposable
     private readonly string _className;
     private bool _added;
     private bool _disposed;
+
+    /// <summary>The user clicked the last balloon. Raised on the UI thread.</summary>
+    public event Action? BalloonClicked;
 
     internal WindowsTrayIcon(string toolTip, string? iconPath, Action show, IEnumerable<TrayEntry> entries)
     {
@@ -146,6 +151,9 @@ internal sealed class WindowsTrayIcon : IDisposable
                 case WM_RBUTTONUP:
                 case WM_CONTEXTMENU:
                     ShowMenu();
+                    return IntPtr.Zero;
+                case NIN_BALLOONUSERCLICK:
+                    Dispatcher.UIThread.Post(() => (BalloonClicked ?? _show)());
                     return IntPtr.Zero;
             }
             return IntPtr.Zero;

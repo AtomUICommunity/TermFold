@@ -111,14 +111,67 @@ public sealed class AppSettings
     public string GlobalProxy { get; set; } = "";
     public List<CommandTemplate> CommandTemplates { get; set; } = new();
     public List<LayoutTemplate> LayoutTemplates { get; set; } = new();
+    /// <summary>Set once the built-in agent presets were given their resume command (see TermFoldStore).</summary>
+    public bool ResumeTemplatesSeeded { get; set; }
+    /// <summary>
+    /// Keep each terminal's newest output (up to 256 KB) on disk, so it is shown again after the computer restarts.
+    /// Stored next to the host state, removed when the terminal is closed. Takes effect when the host restarts.
+    /// </summary>
+    public bool PersistScrollback { get; set; } = true;
+    /// <summary>Flash the taskbar button when a terminal in the background needs an answer (Windows).</summary>
+    public bool FlashTaskbarOnAttention { get; set; } = true;
+    /// <summary>Show system notifications when a background terminal needs attention or finishes.</summary>
+    public bool SystemNotifications { get; set; } = true;
+    /// <summary>Worktrees TermFold created, so closing their last terminal can offer to remove them.</summary>
+    public List<ManagedWorktree> Worktrees { get; set; } = new();
+}
+
+public sealed class ManagedWorktree
+{
+    public string Path { get; set; } = "";
+    public string Repository { get; set; } = "";
+    public string Branch { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public sealed class LayoutTemplate
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
+    /// <summary>Tiling preset of templates saved before <see cref="Tree"/> existed.</summary>
     public string Preset { get; set; } = "grid";
     public int PaneCount { get; set; } = 2;
+    /// <summary>
+    /// The whole pane tree: split directions, sizes and what each pane runs, where. Null in older templates,
+    /// which are applied as <see cref="PaneCount"/> shells tiled by <see cref="Preset"/>.
+    /// </summary>
+    public LayoutTemplateNode? Tree { get; set; }
+}
+
+/// <summary>A pane of a layout template, or a split of two.</summary>
+public sealed class LayoutTemplateNode
+{
+    /// <summary>Split direction: vertical (side by side) or horizontal (one above the other). Splits only.</summary>
+    public string? Orientation { get; set; }
+    public double Ratio { get; set; } = 0.5;
+    public LayoutTemplateNode? First { get; set; }
+    public LayoutTemplateNode? Second { get; set; }
+
+    /// <summary>Tool preset id the pane starts; when it is missing on this computer, <see cref="Executable"/> runs.</summary>
+    public string? ToolId { get; set; }
+    public string? Executable { get; set; }
+    public List<string> Arguments { get; set; } = new();
+    /// <summary>Folder relative to the project ("" is the project folder), so a template works in any project.</summary>
+    public string RelativeDirectory { get; set; } = "";
+    public string? Name { get; set; }
+    public bool IsSplit => First is not null && Second is not null;
+}
+
+/// <summary>The file a layout template export writes: share it, or keep it in a repository.</summary>
+public sealed class LayoutTemplateFile
+{
+    public int SchemaVersion { get; set; } = 1;
+    public List<LayoutTemplate> Templates { get; set; } = new();
 }
 
 public sealed class CommandTemplate

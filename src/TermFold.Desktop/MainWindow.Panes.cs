@@ -9,11 +9,13 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Iciclecreek.Terminal;
 using TermFold.Data;
 using TermFold.Desktop.Controls;
 using TermFold.Protocol;
+using Serilog;
 
 namespace TermFold.Desktop;
 
@@ -74,52 +76,182 @@ public sealed partial class MainWindow
 
     internal async Task SaveLayoutTemplateDialogAsync()
     {
-        var count = Math.Max(1, PaneLayout.SessionIds(_layout.Panes).Count());
-        var d = new FormDialog(Localization.Strings.T("Layout.SaveTitle"), 480);
-        var name = d.Text(Localization.Strings.T("Layout.NameLabel"), Localization.Strings.F("Layout.DefaultName", count));
-        var preset = d.Select(Localization.Strings.T("Layout.PresetLabel"), new[] { "grid", "tall", "fat" }, 0);
+        if (Project is not { } project || _layout.Panes is null) { Notice(Localization.Strings.T("Notice.SelectProjectFirst")); return; }
+        // The template keeps the whole tree: where each split is, how big, and what each pane runs where.
+        var tree = LayoutTemplates.Capture(_layout.Panes, project.Directory, DescribePaneLaunch);
+        var count = LayoutTemplates.Panes(tree).Count();
+        if (tree is null || count == 0) { Notice(Localization.Strings.T("Layout.NothingToSave")); return; }
+        var d = new FormDialog(Localization.Strings.T("Layout.SaveTitle"), 520);
+        var name = d.Text(Localization.Strings.T("Layout.NameLabel"), WorkspaceLayout.Current(_layout)?.Name ?? Localization.Strings.F("Layout.DefaultName", count));
+        d.Note(Localization.Strings.T("Layout.SaveNote") + "\n" + DescribeTemplate(tree));
         d.Actions(() =>
         {
             if (string.IsNullOrWhiteSpace(name.Text)) throw new ArgumentException(Localization.Strings.T("Layout.NameRequired"));
-            var presetName = preset.SelectedIndex switch { 1 => "tall", 2 => "fat", _ => "grid" };
-            _settings.LayoutTemplates.Add(new LayoutTemplate { Name = name.Text.Trim(), Preset = presetName, PaneCount = Math.Clamp(count, 1, 8) });
+            var template = new LayoutTemplate { Name = name.Text.Trim(), Tree = tree, PaneCount = count };
+            // Saving under an existing name replaces that template, so re-saving after a change does not duplicate it.
+            _settings.LayoutTemplates.RemoveAll(t => string.Equals(t.Name, template.Name, StringComparison.CurrentCultureIgnoreCase));
+            _settings.LayoutTemplates.Add(template);
             _store.SaveSettings(_settings);
-            Notice(Localization.Strings.F("Layout.SavedNotice", name.Text.Trim()));
+            Notice(Localization.Strings.F("Layout.SavedNotice", template.Name));
             return Task.CompletedTask;
         });
         await d.ShowDialog<bool>(this);
     }
 
+    private LayoutPaneLaunch? DescribePaneLaunch(string sessionId)
+    {
+        if (_sessions.FirstOrDefault(s => s.Id == sessionId) is not { } session) return null;
+        var launch = session.Launch;
+        var tool = _tools.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Executable)
+            && (string.Equals(t.Executable, launch.Executable, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFileNameWithoutExtension(t.Executable), Path.GetFileNameWithoutExtension(launch.Executable), StringComparison.OrdinalIgnoreCase)));
+        return new LayoutPaneLaunch(tool?.Id, launch.Executable, launch.Arguments, session.WorkingDirectory, session.TitleSource == "manual" ? session.Name : null);
+    }
+
+    private string DescribeTemplate(LayoutTemplateNode? tree) => string.Join("\n", LayoutTemplates.Panes(tree).Select(pane =>
+    {
+        var program = _tools.FirstOrDefault(t => t.Id == pane.ToolId)?.Name ?? Path.GetFileName(pane.Executable ?? "?");
+        var command = string.Join(' ', new[] { program }.Concat(pane.Arguments));
+        return $"• {command}" + (pane.RelativeDirectory.Length > 0 ? $"  ({pane.RelativeDirectory})" : "");
+    }));
+
     internal async Task ApplyLayoutTemplateDialogAsync()
     {
-        if (Project is null) { Notice(Localization.Strings.T("Notice.SelectProjectFirst")); return; }
-        if (_settings.LayoutTemplates.Count == 0) { Notice(Localization.Strings.T("Layout.NoneNotice")); return; }
-        var d = new FormDialog(Localization.Strings.T("Layout.ApplyTitle"), 480);
-        var picker = d.Select(Localization.Strings.T("Layout.SelectLabel"), _settings.LayoutTemplates.Select(t => Localization.Strings.F("Layout.ItemFmt", t.Name, t.PaneCount, t.Preset)), 0);
-        var delete = new Button { Content = Localization.Strings.T("Layout.DeleteBtn"), IsDanger = true, HorizontalAlignment = HorizontalAlignment.Left };
-        delete.Click += (_, _) =>
+        if (Project is not { } project) { Notice(Localization.Strings.T("Notice.SelectProjectFirst")); return; }
+        var d = new FormDialog(Localization.Strings.T("Layout.ApplyTitle"), 560);
+        var templates = _settings.LayoutTemplates;
+        ChoiceField? picker = null;
+        TextBlock? preview = null;
+        if (templates.Count > 0)
         {
-            if (_settings.LayoutTemplates.Count == 0) return;
-            var idx = Math.Clamp(picker.SelectedIndex, 0, _settings.LayoutTemplates.Count - 1);
-            var removed = _settings.LayoutTemplates[idx];
-            _settings.LayoutTemplates.RemoveAt(idx);
-            _store.SaveSettings(_settings);
-            Notice(Localization.Strings.F("Layout.DeletedNotice", removed.Name));
-            d.Close(false);
-        };
-        d.Add(delete);
-        d.Actions(async () =>
-        {
-            var tpl = _settings.LayoutTemplates[Math.Clamp(picker.SelectedIndex, 0, _settings.LayoutTemplates.Count - 1)];
-            await CreateShellAsync(newWorkspace: true);
-            for (var i = 1; i < tpl.PaneCount; i++)
+            picker = d.Select(Localization.Strings.T("Layout.SelectLabel"), templates.Select(t => Localization.Strings.F("Layout.ItemFmt", t.Name, t.PaneCount)), 0);
+            // An imported template starts programs: the list shows which before anything runs.
+            preview = d.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Classes = { "secondary" } });
+            void ShowPreview()
             {
-                await CreateShellAsync("vertical");
+                var t = templates[Math.Clamp(picker.SelectedIndex, 0, templates.Count - 1)];
+                preview.Text = Localization.Strings.T("Layout.WillStart") + "\n" + (t.Tree is null
+                    ? Localization.Strings.F("Layout.LegacyPreview", t.PaneCount, t.Preset)
+                    : DescribeTemplate(t.Tree));
             }
-            if (tpl.PaneCount > 1) await ApplyTilingPresetAsync(tpl.Preset);
-        }, Localization.Strings.T("Layout.ApplyBtn"));
+            picker.SelectionChanged += (_, _) => ShowPreview();
+            ShowPreview();
+        }
+        else d.Note(Localization.Strings.T("Layout.NoneNotice"));
+
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (templates.Count > 0)
+        {
+            var delete = new Button { Content = Localization.Strings.T("Layout.DeleteBtn"), IsDanger = true };
+            delete.Click += (_, _) =>
+            {
+                var idx = Math.Clamp(picker!.SelectedIndex, 0, templates.Count - 1);
+                var removed = templates[idx];
+                templates.RemoveAt(idx);
+                _store.SaveSettings(_settings);
+                Notice(Localization.Strings.F("Layout.DeletedNotice", removed.Name));
+                d.Close(false);
+            };
+            var export = new Button { Content = Localization.Strings.T("Layout.ExportBtn") };
+            export.Click += async (_, _) => await Guard(async () =>
+            {
+                var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = Localization.Strings.T("Layout.ExportBtn"), SuggestedFileName = "termfold-layouts.json", DefaultExtension = "json",
+                    FileTypeChoices = [new FilePickerFileType(Localization.Strings.T("Transfer.FilterJson")) { Patterns = ["*.json"] }]
+                });
+                if (file?.TryGetLocalPath() is not { } path) return;
+                await LayoutTemplates.ExportAsync(path, templates);
+                Notice(Localization.Strings.F("Layout.ExportedNotice", templates.Count));
+            });
+            tools.Children.Add(delete);
+            tools.Children.Add(export);
+        }
+        var import = new Button { Content = Localization.Strings.T("Layout.ImportBtn") };
+        import.Click += async (_, _) => await Guard(async () =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = Localization.Strings.T("Layout.ImportBtn"), AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType(Localization.Strings.T("Transfer.FilterJson")) { Patterns = ["*.json"] }]
+            });
+            if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+            IReadOnlyList<LayoutTemplate> imported;
+            try { imported = await LayoutTemplates.ImportAsync(path); }
+            catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
+            {
+                Notice(Localization.Strings.F("Layout.ImportFailed", ex.Message), true);
+                return;
+            }
+            templates.AddRange(imported);
+            _store.SaveSettings(_settings);
+            Notice(Localization.Strings.F("Layout.ImportedNotice", imported.Count));
+            d.Close(false);
+        });
+        tools.Children.Add(import);
+        d.Add(tools);
+
+        if (templates.Count > 0)
+            d.Actions(async () =>
+            {
+                var tpl = templates[Math.Clamp(picker!.SelectedIndex, 0, templates.Count - 1)];
+                if (tpl.Tree is not null) { await ApplyLayoutTreeAsync(tpl, project); return; }
+                await CreateShellAsync(newWorkspace: true);
+                for (var i = 1; i < tpl.PaneCount; i++) await CreateShellAsync("vertical");
+                if (tpl.PaneCount > 1) await ApplyTilingPresetAsync(tpl.Preset);
+            }, Localization.Strings.T("Layout.ApplyBtn"));
+        else d.Actions(() => Task.CompletedTask, Localization.Strings.T("Dialog.Close"));
         await d.ShowDialog<bool>(this);
     }
+
+    /// <summary>Opens a new workspace laid out as <paramref name="template"/>, starting every pane's program.</summary>
+    private async Task ApplyLayoutTreeAsync(LayoutTemplate template, ProjectProfile project)
+    {
+        var created = new List<string>();
+        await _createLock.WaitAsync();
+        await _refreshGate.WaitAsync();
+        try
+        {
+            NormalizePanes();
+            SaveWorkspaceSnapshot();
+            var root = await StartAsync(template.Tree!);
+            var first = PaneLayout.SessionIds(root).First();
+            BeginWorkspace(project.Id, first, template.Name);
+            _layout.Panes = root;
+            _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = first;
+            _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
+            SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
+        }
+        catch
+        {
+            // A pane that could not start leaves no half-built workspace and no orphan terminals behind.
+            foreach (var id in created)
+            {
+                try { await _client.StopAsync(id); await _client.DeleteAsync(id); }
+                catch (Exception ex) { Log.Debug(ex, "Cleaning up template pane {SessionId} failed", id); }
+            }
+            throw;
+        }
+        finally { _refreshGate.Release(); _createLock.Release(); }
+
+        async Task<PaneNode> StartAsync(LayoutTemplateNode node)
+        {
+            if (node.IsSplit)
+                return new PaneNode
+                {
+                    First = await StartAsync(node.First!), Second = await StartAsync(node.Second!),
+                    Orientation = node.Orientation ?? "vertical", Ratio = node.Ratio
+                };
+            var directory = LayoutTemplates.ResolveDirectory(project.Directory, node.RelativeDirectory);
+            var tool = _tools.FirstOrDefault(t => t.Id == node.ToolId)
+                ?? new ToolProfile { Id = "template", Name = node.Name ?? Path.GetFileNameWithoutExtension(node.Executable ?? "terminal"), Executable = node.Executable ?? "" };
+            var spec = await BuildLaunchSpecAsync(tool, project, directory, node.Arguments, node.Name);
+            var session = await _client.CreateAsync(spec);
+            created.Add(session.Id);
+            return PaneLayout.Single(session.Id);
+        }
+    }
+
     private void NormalizePanes()
     {
         var valid = _sessions.Where(s => s.ProjectId == _layout.SelectedProjectId).Select(s => s.Id).ToHashSet();
@@ -228,10 +360,23 @@ public sealed partial class MainWindow
                 ? (Color.Parse("#6B7280"), Localization.Strings.T("Pane.Status.ExitedOk"))
                 : (Color.Parse("#EF4444"), Localization.Strings.F("Pane.Status.ExitedErr", session.ExitCode ?? -1));
         }
+        var (color, tip) = PaneAgentAppearance(session);
+        // The agent's last message and a usage limit are worth a glance from the header.
+        if (session.UsageLimit is { } limit) tip += "\n" + Localization.Strings.F("Pane.Status.UsageLimit", limit);
+        if (session.Notice is { Length: > 0 } notice) tip += "\n" + notice;
+        return (color, tip);
+    }
+
+    private static (Color Color, string Tip) PaneAgentAppearance(SessionInfo session)
+    {
         if (session.AgentState == AgentStates.Working)
             return (Color.Parse("#3B82F6"), Localization.Strings.T("Pane.Status.Working"));
         if (session.AgentState == AgentStates.Blocked)
             return (Color.Parse("#F59E0B"), Localization.Strings.T("Pane.Status.Blocked"));
+        if (session.UsageLimit is not null)
+            return (Color.Parse("#A855F7"), Localization.Strings.T("Pane.Status.Limited"));
+        if (session.AgentState == AgentStates.Done)
+            return (Color.Parse("#22C55E"), Localization.Strings.T("Pane.Status.Done"));
         if (session.LastCommandExitCode is { } code and not 0)
             return (Color.Parse("#EF4444"), Localization.Strings.F("Pane.Status.FailedCmd", code));
         if (session.AgentState == AgentStates.Idle)
@@ -368,7 +513,8 @@ public sealed partial class MainWindow
                 multiPane,
                 showHeader: !(_settings.HideSinglePaneHeader && !multiPane),
                 _settings.ShowPaneHeaderActions,
-                cmdId => _shortcuts.TryGetValue(cmdId, out var g) ? ShortcutMap.Format(g.Key, g.Modifiers) : "",
+                cmdId => ShortcutMap.Hint(_shortcuts, cmdId),
+                (key, modifiers) => ShortcutMap.ActionFor(_shortcuts, key, modifiers, ShortcutScope.ExitedPane),
                 content,
                 new TerminalPaneActions(
                     Activate: () => ActivatePane(id),
@@ -396,6 +542,7 @@ public sealed partial class MainWindow
             if (session.State != SessionStates.Exited) _shownExits.Remove(id);
             _paneBorders[id] = paneView;
             _paneTitles[id] = paneView.TitleEditor;
+            if (multiPane) AttachPaneDrag(paneView, id);
             if (content is TerminalControl) _terminalHosts[id] = paneView.HostGrid;
             return paneView;
         }

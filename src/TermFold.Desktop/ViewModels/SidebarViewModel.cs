@@ -13,6 +13,7 @@ internal interface ISidebarActions
     Task SelectProjectAsync(string projectId);
     void ToggleProjectCollapsed(string projectId);
     Task NewWorkspaceAsync(string projectId, ToolProfile? tool = null);
+    Task NewWorktreeAsync(string projectId);
     void OpenProjectFolder(string projectId);
     void OpenProjectSettings(string projectId);
     Task RenameProjectAsync(string projectId);
@@ -22,6 +23,8 @@ internal interface ISidebarActions
     void ToggleWorkspaceCollapsed(string workspaceId);
     Task RenameWorkspaceAsync(string workspaceId);
     void MoveWorkspace(string workspaceId, int delta);
+    /// <summary>Puts a workspace where another of the same project is (dragged onto it in the sidebar).</summary>
+    void MoveWorkspaceTo(string workspaceId, string targetWorkspaceId);
     Task RestartWorkspaceAsync(string workspaceId);
     Task CloseWorkspaceAsync(string workspaceId);
     Task SelectSessionAsync(string sessionId);
@@ -92,6 +95,7 @@ internal sealed partial class ProjectRow : SidebarRow
         SelectCommand = new AsyncRelayCommand(() => actions.SelectProjectAsync(projectId));
         ToggleCommand = new RelayCommand(() => actions.ToggleProjectCollapsed(projectId));
         NewWorkspaceCommand = new AsyncRelayCommand(() => actions.NewWorkspaceAsync(projectId));
+        NewWorktreeCommand = new AsyncRelayCommand(() => actions.NewWorktreeAsync(projectId));
         OpenFolderCommand = new RelayCommand(() => actions.OpenProjectFolder(projectId));
         SettingsCommand = new RelayCommand(() => actions.OpenProjectSettings(projectId));
         RenameCommand = new AsyncRelayCommand(() => actions.RenameProjectAsync(projectId));
@@ -108,11 +112,19 @@ internal sealed partial class ProjectRow : SidebarRow
     [ObservableProperty] private bool _isCollapsed;
     /// <summary>Every project row after the first gets a gap above it.</summary>
     [ObservableProperty] private bool _isFirst;
+    /// <summary>Terminals of the project that wait for an answer: a badge that stays visible when the project is collapsed.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWaiting), nameof(WaitingText), nameof(WaitingTip))]
+    private int _waiting;
+    public bool HasWaiting => Waiting > 0;
+    public string WaitingText => Waiting.ToString(System.Globalization.CultureInfo.CurrentCulture);
+    public string WaitingTip => Localization.Strings.F("Sidebar.ProjectWaitingTip", Waiting);
     public ObservableCollection<ToolChoice> ToolChoices { get; } = [];
 
     public IAsyncRelayCommand SelectCommand { get; }
     public IRelayCommand ToggleCommand { get; }
     public IAsyncRelayCommand NewWorkspaceCommand { get; }
+    public IAsyncRelayCommand NewWorktreeCommand { get; }
     public IRelayCommand OpenFolderCommand { get; }
     public IRelayCommand SettingsCommand { get; }
     public IAsyncRelayCommand RenameCommand { get; }
@@ -138,11 +150,17 @@ internal sealed partial class WorkspaceRow : SidebarRow
         RenameCommand = new AsyncRelayCommand(() => actions.RenameWorkspaceAsync(workspaceId));
         MoveUpCommand = new RelayCommand(() => actions.MoveWorkspace(workspaceId, -1));
         MoveDownCommand = new RelayCommand(() => actions.MoveWorkspace(workspaceId, 1));
+        _actions = actions;
         RestartCommand = new AsyncRelayCommand(() => actions.RestartWorkspaceAsync(workspaceId));
         CloseCommand = new AsyncRelayCommand(() => actions.CloseWorkspaceAsync(workspaceId));
     }
 
+    private readonly ISidebarActions _actions;
     public string WorkspaceId { get; }
+    public string ProjectId { get; set; } = "";
+    /// <summary>A workspace row is being dragged over this one.</summary>
+    [ObservableProperty] private bool _isDropTarget;
+    public void MoveOnto(WorkspaceRow target) => _actions.MoveWorkspaceTo(WorkspaceId, target.WorkspaceId);
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private string _tip = "";
     [ObservableProperty] private int _paneCount;
@@ -227,7 +245,9 @@ internal sealed class SidebarViewModel(ISidebarActions actions)
                 var blocked = item.AgentState == AgentStates.Blocked;
                 row.Label = input.PaneTitle(item);
                 row.Icon = blocked ? AntDesignIconKind.BellOutlined : AntDesignIconKind.ExclamationCircleOutlined;
-                row.Tip = blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1);
+                var reason = blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1);
+                // What the agent said ("Claude needs your permission to use Bash") is the most useful line.
+                row.Tip = item.Notice is { Length: > 0 } notice ? $"{notice}\n{reason}" : reason;
             }
             Row("attention-separator", () => new SeparatorRow("attention-separator"));
         }
@@ -256,6 +276,7 @@ internal sealed class SidebarViewModel(ISidebarActions actions)
             project.HasChildren = workspaces.Count > 0 || children.Count > 0;
             project.IsCollapsed = collapsed;
             project.IsFirst = visibleProjects == 1;
+            project.Waiting = children.Count(s => s.State == SessionStates.Running && s.AgentState == AgentStates.Blocked);
             project.IsActive = isSelectedProject && !workspaces.Any(w => w.Id == input.SelectedWorkspaceId);
             project.SetTools(input.Tools);
 
@@ -274,6 +295,7 @@ internal sealed class SidebarViewModel(ISidebarActions actions)
                 var terminalsShown = input.ShowTerminals && !workspaceCollapsed;
                 var row = Row($"workspace:{workspace.Id}", () => new WorkspaceRow($"workspace:{workspace.Id}", workspace.Id, actions));
                 row.Name = workspace.Name;
+                row.ProjectId = p.Id;
                 row.Tip = Localization.Strings.F("Sidebar.WorkspaceTip", p.Name, workspace.Name);
                 row.PaneCount = paneIds.Count;
                 row.Unread = paneIds.Select(id => input.Unread.GetValueOrDefault(id)).FirstOrDefault(k => k == AgentStates.Blocked)

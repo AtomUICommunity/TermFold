@@ -38,11 +38,13 @@ Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · B
 - **Sessions Outlive the UI**  
   Choose **Quit UI** to close the window while builds, dev servers, shells, and AI agents keep running in `TermFold.SessionHost`. Reopen TermFold at any time to reattach with bounded output replay (configurable or disableable). Choose **Quit TermFold** when you want to stop the host and all background PTYs.
 - **Per-Pane Identity & Attention Inbox**  
-  Tracks `OSC 0/2` dynamic titles, `OSC 7` working directories, `OSC 133/633` command boundaries and exit codes, and `OSC 9/99/1337` attention cues. Sessions waiting for input or reporting failed commands surface in the sidebar **Needs Attention** inbox and can be jumped to across projects via `Ctrl+Shift+P` → `!`.
+  Tracks `OSC 0/2` dynamic titles, `OSC 7` working directories, `OSC 133/633` command boundaries and exit codes, `OSC 9/99/777/1337` notifications and `OSC 7501` agent status. Sessions waiting for input or reporting failed commands surface in the sidebar **Needs Attention** inbox (with the agent's own question), each project shows how many terminals wait for you, and `Ctrl+Shift+J` jumps to the next one. Background terminals raise system notifications on Windows, macOS and Linux; clicking one opens that terminal, and the taskbar button flashes when an agent needs an answer. A usage limit an agent prints (Claude Code, Codex) shows on its pane with the time it resets.
 - **Programmable CLI Control Plane (`termfold`)**  
-  Every spawned session receives `TERMFOLD_SESSION_ID` and `TERMFOLD_PIPE`. Scripts and agents can drive or observe panes over Protocol v2 using `termfold list`, `new`, `send`, `stop`, `restart [--resume]`, `wait`, `events`, `state`, `explain`, and `integration install [pwsh|bash|claude] [--preview|--uninstall]`.
+  Every spawned session receives `TERMFOLD_SESSION_ID` and `TERMFOLD_PIPE`. Scripts and agents can drive or observe panes over Protocol v2 using `termfold list`, `new [--split <id> --dir right|down]`, `send`, `read`, `notify`, `stop`, `restart [--resume]`, `wait`, `events`, `state`, `explain`, and `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`. The Claude Code and Codex integrations report each turn (working, needs you, done) together with the agent's conversation id, so **Resume** continues exactly that conversation, also after a reboot.
 - **Structured Multi-Pane Workspaces**  
-  Organize work by project directory and workspace tabs with recursive vertical/horizontal splits, tiling presets (`grid` / `tall` / `fat`), named layout templates, resume-on-restart (`ResumeArguments`), three-scope command templates, and opt-in workspace broadcast input.
+  Organize work by project directory and workspace tabs with recursive vertical/horizontal splits, panes you rearrange by dragging their header, tiling presets (`grid` / `tall` / `fat`), layout templates that keep the whole pane tree with each pane's command and folder (exportable as JSON), resume-on-restart (`ResumeArguments`), terminal output kept across reboots, three-scope command templates, and opt-in workspace broadcast input.
+- **Parallel Agents in Git Worktrees**  
+  Start a task in its own worktree and branch (`<repo>-worktrees/<name>`, `tf/<name>`) from the project menu or the command palette; ignored files listed in `.worktreeinclude` (such as `.env`) are copied in. Closing its last terminal offers to remove the worktree and says first what would be lost; a branch with commits found nowhere else is kept.
 - **Official AtomUI Desktop Experience**  
   Built natively on [AtomUI](https://github.com/AtomUICommunity/AtomUI) with Ant Design design tokens, five colour presets in light/dark compact density, customisable keybindings with Windows Terminal parity, live **English / 简体中文 / 繁體中文** switching, single-instance guard, native Windows system tray (`Shell_NotifyIcon`), and **Native AOT** release builds.
 - **Prompt Themes Work Out of the Box**  
@@ -58,7 +60,7 @@ Download the latest packages from [GitHub Releases](https://github.com/AtomUICom
 | **Linux (x64)** | `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` | Native packages for Debian/Ubuntu, Fedora/RHEL, Arch, or portable tarball (`./TermFold`). |
 | **macOS 12+ (arm64 / x64)** | `TermFold-<ver>-osx-<arch>.dmg` · `.tar.gz` | Use `osx-arm64` for Apple Silicon or `osx-x64` for Intel. Drag **TermFold** into Applications. |
 
-**Mainland China:** the Windows self-update package is mirrored to [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases) within minutes of each release. The built-in updater checks Gitee and GitHub together and downloads from Gitee when both have the same version, so updates stay fast without any setting. Installers for a first install are on GitHub.
+**Mainland China:** the Windows self-update package and the macOS packages (`.dmg`, `.tar.gz`) are mirrored to [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases) shortly after each release. The built-in updater checks Gitee and GitHub together and downloads from Gitee when both have the same version, so updates stay fast without any setting. The Windows installer and the Linux packages are on GitHub.
 
 > **Security note:** Release binaries are currently unsigned; follow your OS security prompt policy. Packages are built with Native AOT and require no separate .NET runtime. Keep `host/`, `cli/`, and native libraries alongside the main executable.
 
@@ -66,7 +68,7 @@ Download the latest packages from [GitHub Releases](https://github.com/AtomUICom
 
 1. **Create a workspace**: Open TermFold, add a project folder, and start a terminal.
 2. **Split & organise**: Use `Alt+Shift++` / `Alt+Shift+-` to split panes, `F2` to rename panes in place, and `Ctrl+Shift+P` for the command palette (type `!` to filter sessions needing attention across all projects).
-3. **Connect shell & agent hooks** *(optional)*: Run `termfold integration install pwsh --preview` (or `bash` / `claude`) to preview and install OSC 133 / agent state hooks.
+3. **Connect shell & agent hooks** *(optional)*: Run `termfold integration install pwsh --preview` (or `bash` / `claude` / `codex`) to preview and install OSC 133 / agent state hooks.
 
 ```powershell
 # Inspect and control live sessions from any shell or AI agent
@@ -75,15 +77,19 @@ termfold explain <session-id>
 termfold send <session-id> "dotnet test" --enter
 termfold wait <session-id> --state idle --timeout 120
 termfold restart <session-id> --resume
+termfold read <session-id> --lines 40          # recent output as plain text
+termfold notify "Deploy finished" --attention  # inside a TermFold terminal
+termfold new --split . --dir down -- npm run dev
 ```
 
 ### Keyboard Shortcuts
 
-Default Windows / Linux bindings (custom bindings in Settings take priority). On macOS, use `⇧⌘P` for the command palette, `⌘T` for a new terminal, and `⌘D` / `⇧⌘D` for splits while `⌃C` remains available to the shell — see [macOS Keyboard Guide](docs/macos-keyboard.md) and [Terminal Keyboard Comparison](docs/terminal-keyboard-comparison.md).
+Default Windows / Linux bindings. **Every key is rebindable** in Settings → Customize Shortcuts: a command can have several keys or none, including copy / paste / select-input inside the terminal, the workspace jumps, and the Enter / Ctrl+Enter / Esc keys of an exited pane; every key hint in the interface follows your bindings. Plain `Ctrl+V` / `Ctrl+A` / `Ctrl+X` are desktop defaults on Windows only and stand aside for full-screen programs such as vim. On macOS, use `⇧⌘P` for the command palette, `⌘T` for a new terminal, and `⌘D` / `⇧⌘D` for splits while `⌃C` remains available to the shell — see [macOS Keyboard Guide](docs/macos-keyboard.md) and [Terminal Keyboard Comparison](docs/terminal-keyboard-comparison.md).
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+Shift+P` | Open Command Palette (type `!` for cross-project attention filter) |
+| `Ctrl+Shift+J` | Go to the next terminal waiting for you (`⇧⌘U` on macOS) |
 | `Ctrl+Shift+Space` | Pick a tool preset for a new terminal |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | New terminal in workspace / new workspace |
 | `Ctrl+Shift+D` | Duplicate focused pane (same directory & program) |
@@ -96,6 +102,7 @@ Default Windows / Linux bindings (custom bindings in Settings take priority). On
 | `Ctrl+Alt+↑` / `↓` / `0` | Step window opacity / reset to opaque |
 | `Ctrl+Alt+I` | Toggle workspace broadcast input |
 | `F11` / `Alt+Enter` | Toggle full screen |
+| `Enter` / `Ctrl+Enter` / `Esc` | On an exited pane: run again / resume the agent session / close |
 
 ### Architecture
 
@@ -155,11 +162,13 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 - **界面退出，任务不停**  
   选择「退出界面」时，构建任务、开发服务器、Shell 与 AI Agent 继续在 `TermFold.SessionHost` 中运行，再次打开即可无损重连（支持有界输出回放或关闭回放）；需要彻底结束后台会话时可选择「退出 TermFold」。
 - **窗格级状态中枢与注意力收件箱**  
-  原生解析 `OSC 0/2` 动态标题、`OSC 7` 工作目录、`OSC 133/633` 命令边界与退出码，以及 `OSC 9/99/1337` 注意力信号。等待输入或命令失败的会话会自动聚合到侧边栏「需要你」收件箱，也可通过 `Ctrl+Shift+P` → `!` 跨项目一键跳转。
+  原生解析 `OSC 0/2` 动态标题、`OSC 7` 工作目录、`OSC 133/633` 命令边界与退出码、`OSC 9/99/777/1337` 通知以及 `OSC 7501` Agent 状态。等待输入或命令失败的会话会自动聚合到侧边栏「需要你」收件箱（附带 Agent 的原话），每个项目显示有几个终端在等你，`Ctrl+Shift+J` 直接跳到下一个。后台终端在 Windows、macOS、Linux 上都会发系统通知，点击通知即打开对应终端；Agent 等你回答时任务栏按钮会闪烁。Agent 打印的用量上限（Claude Code、Codex）会显示在窗格上，并注明恢复时间。
 - **面向脚本与 Agent 的 CLI 控制面（`termfold`）**  
-  每个子进程默认注入 `TERMFOLD_SESSION_ID` 与 `TERMFOLD_PIPE`。通过 Protocol v2 可直接执行 `termfold list`、`new`、`send`、`stop`、`restart [--resume]`、`wait`、`events`、`state`、`explain` 以及 `integration install [pwsh|bash|claude] [--preview|--uninstall]`。
+  每个子进程默认注入 `TERMFOLD_SESSION_ID` 与 `TERMFOLD_PIPE`。通过 Protocol v2 可直接执行 `termfold list`、`new [--split <id> --dir right|down]`、`send`、`read`、`notify`、`stop`、`restart [--resume]`、`wait`、`events`、`state`、`explain` 以及 `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`。Claude Code 与 Codex 集成会上报每一轮的状态（工作中、需要你、已完成）以及 Agent 自己的会话 ID，「续接会话」因此能精确接上那一段对话，重启电脑后也一样。
 - **结构化多窗格工作区**  
-  按项目目录与工作区组织会话，支持递归嵌套分屏、平铺预设（`grid` / `tall` / `fat`）、命名布局模板、退出续接（`ResumeArguments`）、三级作用域命令模板以及按需开启的工作区广播输入。
+  按项目目录与工作区组织会话，支持递归嵌套分屏、拖动窗格标题栏重新排列、平铺预设（`grid` / `tall` / `fat`）、保存整棵分屏树及每个窗格命令与目录的布局模板（可导出为 JSON）、退出续接（`ResumeArguments`）、重启电脑后保留终端输出、三级作用域命令模板以及按需开启的工作区广播输入。
+- **多 Agent 并行：Git worktree**  
+  在项目右键菜单或命令面板中「在新 worktree 中开始任务」，获得独立目录与分支（`<仓库>-worktrees/<名称>`、`tf/<名称>`）；`.worktreeinclude` 中列出的被忽略文件（如 `.env`）会一并复制。关闭该目录最后一个终端时会询问是否删除，并先说明会丢失什么；含有其他分支没有的提交的分支会保留。
 - **原生 AtomUI 桌面体验**  
   采用官方 AtomUI 控件与 5 套 Ant Design Token 配色方案（深色 / 浅色紧凑密度），内置 Windows Terminal 习惯键位与自定义改绑、**简体中文 / 繁体中文 / English** 实时切换、按数据目录单实例唤起、Windows 原生托盘菜单（`Shell_NotifyIcon`）及全平台 **Native AOT** 发布包。
 - **提示符主题开箱即用**  
@@ -175,7 +184,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 | **Linux (x64)** | `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` | 分别对应 Debian/Ubuntu、Fedora/RHEL、Arch 原生包，或便携解压运行 `./TermFold`。 |
 | **macOS 12+ (arm64 / x64)** | `TermFold-<ver>-osx-<arch>.dmg` · `.tar.gz` | Apple Silicon 选 `osx-arm64`，Intel 选 `osx-x64`，拖入「应用程序」即可。 |
 
-**国内用户**：每次发版后几分钟内，Windows 自更新包会同步到 [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases)。内置更新程序同时检查 Gitee 与 GitHub，版本相同时从 Gitee 下载，无需任何设置。首次安装的安装包请从 GitHub 下载。
+**国内用户**：每次发版后不久，Windows 自更新包和 macOS 安装包（`.dmg`、`.tar.gz`）会同步到 [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases)。内置更新程序同时检查 Gitee 与 GitHub，版本相同时从 Gitee 下载，无需任何设置。Windows 安装程序和 Linux 安装包请从 GitHub 下载。
 
 > **安全提示**：当前发布包尚未进行系统级代码签名，请按系统安全策略放行。发布包均以 Native AOT 编译，无需额外安装 .NET 运行时，但请保持 `host/`、`cli/` 及原生库与主程序同目录存放。
 
@@ -183,7 +192,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 1. **创建工作区**：打开 TermFold，添加项目目录并启动终端。
 2. **分屏与导航**：使用 `Alt+Shift++` / `Alt+Shift+-` 拆分窗格，`F2` 就地重命名窗格，`Ctrl+Shift+P` 打开命令面板（输入 `!` 可跨项目筛选等待输入或失败的会话）。
-3. **接入 Shell / Agent Hook**（可选）：运行 `termfold integration install pwsh --preview`（或 `bash` / `claude`）预览并安装 OSC 133 与 Agent 状态钩子。
+3. **接入 Shell / Agent Hook**（可选）：运行 `termfold integration install pwsh --preview`（或 `bash` / `claude` / `codex`）预览并安装 OSC 133 与 Agent 状态钩子。
 
 ```powershell
 # 在任意终端或 AI Agent 中查看与编排会话
@@ -192,15 +201,19 @@ termfold explain <session-id>
 termfold send <session-id> "dotnet test" --enter
 termfold wait <session-id> --state idle --timeout 120
 termfold restart <session-id> --resume
+termfold read <session-id> --lines 40          # 以纯文本读取最近输出
+termfold notify "部署完成" --attention          # 在 TermFold 终端内执行
+termfold new --split . --dir down -- npm run dev
 ```
 
 ### 默认快捷键
 
-下表为 Windows / Linux 默认键位（在设置中自定义的绑定优先级更高）。macOS 默认使用 `⇧⌘P` 命令面板、`⌘T` 新建终端、`⌘D` / `⇧⌘D` 分屏，`⌃C` 完整保留给 Shell，详见 [macOS 键位指南](docs/macos-keyboard.md) 与 [终端键盘对照](docs/terminal-keyboard-comparison.md)。
+下表为 Windows / Linux 默认键位。**所有快捷键都可在「设置 → 自定义快捷键」中修改**：一个命令可以绑定多个键，也可以一个都不绑；终端内的复制 / 粘贴 / 选中命令行、工作区跳转、已退出窗格的 Enter / Ctrl+Enter / Esc 都包括在内，界面上所有按键提示都跟随你的设置。单独的 `Ctrl+V` / `Ctrl+A` / `Ctrl+X` 只在 Windows 上默认启用，并在 vim 等全屏程序中让给程序。macOS 默认使用 `⇧⌘P` 命令面板、`⌘T` 新建终端、`⌘D` / `⇧⌘D` 分屏，`⌃C` 完整保留给 Shell，详见 [macOS 键位指南](docs/macos-keyboard.md) 与 [终端键盘对照](docs/terminal-keyboard-comparison.md)。
 
 | 快捷键 | 功能 |
 | --- | --- |
 | `Ctrl+Shift+P` | 打开命令面板（输入 `!` 跨项目筛选待处理会话） |
+| `Ctrl+Shift+J` | 跳到下一个等你的终端（macOS 为 `⇧⌘U`） |
 | `Ctrl+Shift+Space` | 选择工具预设新建终端 |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | 当前工作区新建终端 / 新建工作区 |
 | `Ctrl+Shift+D` | 复制当前焦点窗格（同目录、同程序） |
@@ -213,6 +226,7 @@ termfold restart <session-id> --resume
 | `Ctrl+Alt+↑` / `↓` / `0` | 调整窗口不透明度 / 重置为不透明 |
 | `Ctrl+Alt+I` | 切换当前工作区广播输入 |
 | `F11` / `Alt+Enter` | 切换全屏 |
+| `Enter` / `Ctrl+Enter` / `Esc` | 已退出的窗格：重新运行 / 续接 Agent 会话 / 关闭 |
 
 ### 项目架构
 

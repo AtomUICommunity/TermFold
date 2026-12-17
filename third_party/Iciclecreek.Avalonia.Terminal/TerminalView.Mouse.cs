@@ -159,6 +159,14 @@ namespace Iciclecreek.Terminal
                 var sequence = _terminal.GenerateMouseEvent(button, col, row, PointerPixelX(point.X), PointerPixelY(point.Y), XT.Input.MouseEventType.Down, modifiers);
                 if (!string.IsNullOrEmpty(sequence))
                 {
+                    // A right-click the program receives is the program's (Claude Code copies or pastes on
+                    // it): the host's context menu must not open on top of that, as in Windows Terminal.
+                    // Set before the await, while the release that raises ContextRequested is still to come.
+                    if (button == XT.Input.MouseButton.Right)
+                    {
+                        e.Handled = true;
+                        _suppressNextContextRequested = true;
+                    }
                     await SendToPtyAsync(sequence).ConfigureAwait(false);
                 }
             }
@@ -178,6 +186,9 @@ namespace Iciclecreek.Terminal
                 // application from seeing an "up" with no matching "down".
                 var pendingUrl = _pendingUrlClick;
                 _pendingUrlClick = null;
+                // base.OnPointerReleased above has already raised ContextRequested (Avalonia does it there),
+                // so the flag has done its job; read it first so the right-button release below is claimed.
+                var suppressedRightClick = _suppressNextContextRequested;
                 _suppressNextContextRequested = false;
                 if (pendingUrl != null)
                 {
@@ -195,7 +206,7 @@ namespace Iciclecreek.Terminal
                     return;
                 }
 
-                if (_suppressNextContextRequested && e.InitialPressMouseButton == MouseButton.Right)
+                if (suppressedRightClick && e.InitialPressMouseButton == MouseButton.Right && ShouldHandleSelection(e.KeyModifiers))
                 {
                     e.Handled = true;
                     return;

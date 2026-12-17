@@ -86,7 +86,8 @@ public sealed class GitService
         return RunAsync(workingDirectory, arguments, cancellationToken);
     }
 
-    private async Task<GitCommandResult> RunAsync(string cwd, IReadOnlyList<string> arguments, CancellationToken cancellationToken, bool trimOutput = false)
+    /// <summary>Runs git with the same isolation as the queries; <see cref="GitWorktrees"/> uses it for its few writes.</summary>
+    internal async Task<GitCommandResult> RunAsync(string cwd, IReadOnlyList<string> arguments, CancellationToken cancellationToken, bool trimOutput = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!System.IO.Directory.Exists(cwd)) return new(false, "", null, false, false, "Working directory does not exist.");

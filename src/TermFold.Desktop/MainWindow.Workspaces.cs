@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using TermFold.Data;
 using TermFold.Protocol;
+using Serilog;
 
 namespace TermFold.Desktop;
 
@@ -53,8 +54,36 @@ public sealed partial class MainWindow
             RestoreWorkspaceSnapshot(_layout.SelectedProjectId ?? _projects.FirstOrDefault()?.Id ?? "");
         var owned = _layout.WorkspaceTabs.SelectMany(w => PaneLayout.SessionIds(w.Panes)).ToHashSet();
         foreach (var session in _sessions.Where(s => !owned.Contains(s.Id) && _projects.Any(p => p.Id == s.ProjectId)))
+        {
+            if (TryPlaceNear(session)) continue;
             _layout.WorkspaceTabs.Add(new WorkspacePaneState { ProjectId = session.ProjectId!, Name = session.Name,
                 Panes = PaneLayout.Single(session.Id), SelectedSessionId = session.Id });
+        }
+    }
+
+    /// <summary>
+    /// A terminal started with "termfold new --split &lt;id&gt;" joins the workspace of that terminal, beside it
+    /// (right) or below it (down), instead of opening a workspace of its own.
+    /// </summary>
+    private bool TryPlaceNear(SessionInfo session)
+    {
+        if (session.Launch.PlaceNear is not { Length: > 0 } anchor) return false;
+        var host = _layout.WorkspaceTabs.FirstOrDefault(w => w.ProjectId == session.ProjectId && PaneLayout.SessionIds(w.Panes).Contains(anchor));
+        if (host is null) return false;
+        var orientation = session.Launch.PlaceDirection == "down" ? "horizontal" : "vertical";
+        try
+        {
+            var current = WorkspaceLayout.Current(_layout) == host;
+            host.Panes = PaneLayout.Split(current ? _layout.Panes ?? host.Panes : host.Panes, anchor, session.Id, orientation);
+            if (current) _layout.Panes = host.Panes;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // The workspace is full (or the anchor moved): a workspace of its own still shows the terminal.
+            Log.Debug(ex, "Could not place {SessionId} next to {Anchor}", session.Id, anchor);
+            return false;
+        }
     }
 
     private async Task RenameWorkspaceAsync(WorkspacePaneState workspace)
@@ -93,6 +122,19 @@ public sealed partial class MainWindow
         if (targetPosition < 0 || targetPosition >= siblings.Count) return;
         var targetIndex = _layout.WorkspaceTabs.IndexOf(siblings[targetPosition]);
         (_layout.WorkspaceTabs[index], _layout.WorkspaceTabs[targetIndex]) = (_layout.WorkspaceTabs[targetIndex], _layout.WorkspaceTabs[index]);
+        _workspaceKey = ""; SaveLayout(); RenderNavigation();
+    }
+
+    /// <summary>Moves a workspace to the place of another of the same project; those between shift by one.</summary>
+    internal void MoveWorkspaceTo(WorkspacePaneState workspace, WorkspacePaneState target)
+    {
+        if (workspace == target || workspace.ProjectId != target.ProjectId) return;
+        var from = _layout.WorkspaceTabs.IndexOf(workspace);
+        var to = _layout.WorkspaceTabs.IndexOf(target);
+        if (from < 0 || to < 0) return;
+        _layout.WorkspaceTabs.RemoveAt(from);
+        // After the removal the target's index already shifted when moving down, so the workspace lands after it.
+        _layout.WorkspaceTabs.Insert(to, workspace);
         _workspaceKey = ""; SaveLayout(); RenderNavigation();
     }
 

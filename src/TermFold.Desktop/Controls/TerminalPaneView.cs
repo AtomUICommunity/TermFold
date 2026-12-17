@@ -43,6 +43,8 @@ internal sealed class TerminalPaneView : Border
     private readonly MenuItem _restoreTitleItem;
     public LineEdit TitleEditor { get; }
     public Control ContentControl { get; }
+    /// <summary>The header bar: dragging it moves the pane (see MainWindow.PaneDrag).</summary>
+    public Border HeaderChrome { get; }
 
     public void UpdateHeader(SessionInfo session, string displayTitle, Color markerColor, string statusTip)
     {
@@ -69,6 +71,7 @@ internal sealed class TerminalPaneView : Border
         bool showHeader,
         bool showHeaderActions,
         Func<string, string> shortcutHint,
+        Func<Key, KeyModifiers, string?> exitedPaneAction,
         Control content,
         TerminalPaneActions actions)
     {
@@ -87,6 +90,7 @@ internal sealed class TerminalPaneView : Border
             IsVisible = showHeader,
             Child = header
         };
+        HeaderChrome = headerChrome;
         headerChrome[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfacePaneHeader");
         headerChrome[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceLine");
         _marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
@@ -164,7 +168,7 @@ internal sealed class TerminalPaneView : Border
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = canZoom || isZoomed
         };
-        ToolTip.SetTip(zoomButton, WithShortcut(Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"), shortcutHint("pane.zoom")));
+        ToolTip.SetTip(zoomButton, Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"));
         zoomButton.Click += (_, _) => { actions.Activate(); actions.ToggleZoom(); };
 
         var menuButton = new Button
@@ -215,7 +219,18 @@ internal sealed class TerminalPaneView : Border
 
         if (session.State == SessionStates.Exited)
         {
-            var exitHint = session.Launch.ResumeArguments.Count > 0 ? Localization.Strings.T("Pane.ExitHintResume") : Localization.Strings.T("Pane.ExitHint");
+            var canResume = AgentResume.CanResume(session);
+            // Built from the keys as they are bound now, and a key the user removed is not offered.
+            var hintParts = new List<string>();
+            void HintFor(string commandId, string labelKey)
+            {
+                var key = shortcutHint(commandId);
+                if (key.Length > 0) hintParts.Add($"{key} {Localization.Strings.T(labelKey)}");
+            }
+            HintFor("pane.exited-restart", canResume ? "Pane.ExitKey.Rerun" : "Pane.ExitKey.Restart");
+            if (canResume) HintFor("pane.exited-resume", "Pane.ExitKey.Resume");
+            HintFor("pane.exited-close", "Pane.ExitKey.Close");
+            var exitHint = string.Join(" · ", hintParts);
             // Says WHY the pane is still here -- a non-zero exit is kept on purpose by the default
             // "close on graceful exit" setting, which otherwise reads as "exit did nothing" -- and
             // offers the two ways out as buttons, not only as keys.
@@ -233,6 +248,13 @@ internal sealed class TerminalPaneView : Border
             var closeExitedButton = new Button { Content = Localization.Strings.T("Pane.Close"), SizeType = CustomizableSizeType.Small, ButtonType = ButtonType.Text };
             closeExitedButton.Click += async (_, _) => await actions.CloseAsync();
             var bannerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            if (canResume)
+            {
+                // Resuming continues the agent's conversation; it is what an agent pane wants most of the time.
+                var resumeButton = new Button { Content = Localization.Strings.T("Pane.Resume"), SizeType = CustomizableSizeType.Small, ButtonType = ButtonType.Primary };
+                resumeButton.Click += async (_, _) => await actions.RestartAsync(true);
+                bannerActions.Children.Add(resumeButton);
+            }
             bannerActions.Children.Add(restartButton);
             bannerActions.Children.Add(closeExitedButton);
             var footer = new DockPanel { Margin = new Thickness(8, 5), LastChildFill = true };
@@ -245,14 +267,16 @@ internal sealed class TerminalPaneView : Border
             Focusable = true;
             AddHandler(KeyDownEvent, async (_, e) =>
             {
-                if (e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Control)) return;
                 // The inline title editor owns Enter/Escape while it is open. Tunneling reaches this
                 // pane handler first, so without the guard Enter restarts the exited session (and
                 // Escape closes it) instead of committing or cancelling the rename.
                 if (TitleEditor.IsFocused) return;
-                if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await actions.RestartAsync(true); }
-                else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; await actions.RestartAsync(false); }
-                else if (e.Key == Key.Escape) { e.Handled = true; await actions.CloseAsync(); }
+                switch (exitedPaneAction(e.Key, e.KeyModifiers))
+                {
+                    case "pane.exited-resume": e.Handled = true; await actions.RestartAsync(true); break;
+                    case "pane.exited-restart": e.Handled = true; await actions.RestartAsync(false); break;
+                    case "pane.exited-close": e.Handled = true; await actions.CloseAsync(); break;
+                }
             }, RoutingStrategies.Tunnel);
         }
 
@@ -312,7 +336,7 @@ internal sealed class TerminalPaneView : Border
         _restoreTitleItem.Click += async (_, _) => await actions.RestoreTitleAsync();
         menuItems.Add(_restoreTitleItem);
         menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, zoomItem, exportItem, new Separator(), restartItem });
-        if (session.Launch.ResumeArguments.Count > 0)
+        if (AgentResume.CanResume(session))
         {
             var resumeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Resume"), Icon = ThemeTokens.Icon(AntDesignIconKind.HistoryOutlined) };
             resumeItem.Click += async (_, _) => await actions.RestartAsync(true);

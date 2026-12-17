@@ -244,7 +244,13 @@ public sealed partial class MainWindow
                 || ShortcutMap.ActionFor(wtDefaults, Key.Add, KeyModifiers.Control) != "terminal.zoom-in"
                 || ShortcutMap.ActionFor(wtDefaults, Key.Subtract, KeyModifiers.Control) != "terminal.zoom-out"
                 || ShortcutMap.ActionFor(wtDefaults, Key.NumPad0, KeyModifiers.Control) != "terminal.zoom-reset"
-                || ShortcutMap.ActionFor(wtDefaults, Key.C, KeyModifiers.Control) is not null
+                || ShortcutMap.ActionFor(wtDefaults, Key.C, KeyModifiers.Control) is not { } ctrlC || !ShortcutMap.IsTerminalOwned(ctrlC)
+                || ShortcutMap.ActionFor(wtDefaults, Key.D3, ctrlAlt) != "workspace.go-3"
+                || ShortcutMap.ActionFor(wtDefaults, Key.NumPad3, ctrlAlt) != "workspace.go-3"
+                || ShortcutMap.ActionFor(wtDefaults, Key.Enter, KeyModifiers.Alt) != "window.fullscreen"
+                || ShortcutMap.ActionFor(wtDefaults, Key.Insert, KeyModifiers.Shift) != "terminal.paste"
+                || ShortcutMap.ActionFor(wtDefaults, Key.Enter, KeyModifiers.None) is not null
+                || ShortcutMap.ActionFor(wtDefaults, Key.Enter, KeyModifiers.None, ShortcutScope.ExitedPane) != "pane.exited-restart"
                 || ShortcutMap.ActionFor(wtDefaults, Key.Space, KeyModifiers.Control) is not null
                 || !ShortcutMap.ExtraPaletteCommands.Any(c => c.Id == "pane.resize-up")
                 || ShortcutMap.ExtraPaletteCommands.Any(c => c.Id == "palette.open"))
@@ -260,7 +266,7 @@ public sealed partial class MainWindow
                 || ShortcutMap.Format("ctrl+alt+t") != "Ctrl+Alt+T"
                 || ShortcutMap.TryParse("Ctrl+", out _, out _)
                 || ShortcutMap.Compact(new Dictionary<string, string> { ["terminal.new"] = "Ctrl+Shift+T", ["workspace.new"] = "F9" }).Count != 1
-                || ShortcutMap.Commands.Any(command => !ShortcutMap.TryParse(command.DefaultGesture, out _, out _)))
+                || ShortcutMap.Commands.Any(command => !ShortcutMap.TryParseChords(command.DefaultGesture, out var chords) || !chords.SequenceEqual(command.DefaultChords)))
                 throw new Exception("Shortcut gestures do not parse, normalize or compact as expected.");
             checks.Add("Shortcut gestures parse, normalize and store only real overrides");
             if (NormalizeVersion("0.1.0-preview.2+abc") != "0.1.0-preview.2"
@@ -411,7 +417,7 @@ public sealed partial class MainWindow
             checks.Add("Native terminal rendered interactive PowerShell output including Chinese");
 
             // TF-P0-4 automated checks: Ctrl+Space is not intercepted by ShortcutMap, and LineEdit accepts CJK + fullwidth + emoji.
-            if (ShortcutMap.Commands.Any(cmd => cmd.Key == Key.Space && cmd.Modifiers == KeyModifiers.Control))
+            if (ShortcutMap.Commands.Any(cmd => cmd.DefaultChords.Contains(new KeyChord(Key.Space, KeyModifiers.Control))))
                 throw new Exception("Ctrl+Space must not be bound by ShortcutMap so IME/terminal receives it.");
             var imeProbe = C<TextBox>("ProjectFilter");
             var savedFilter = imeProbe.Text;

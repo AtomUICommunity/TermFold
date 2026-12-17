@@ -66,8 +66,44 @@ public sealed class TermFoldStore : IProjectStore
             command.CommandText = "PRAGMA user_version=1;";
             command.ExecuteNonQuery();
         }
+        SeedResumeTemplates(db, tx);
         tx.Commit();
     }
+
+    /// <summary>
+    /// Gives the built-in Claude Code and Codex presets their resume command once, also in an existing database.
+    /// A preset the user already gave resume arguments keeps them, and clearing them later sticks: a settings flag
+    /// records that the seeding ran. This needs no schema change, so an older TermFold can still open the file.
+    /// </summary>
+    private static void SeedResumeTemplates(SqliteConnection db, SqliteTransaction tx)
+    {
+        var settings = ReadOne<AppSettings>(db, tx, "settings") ?? new AppSettings();
+        if (settings.ResumeTemplatesSeeded) return;
+        foreach (var tool in ReadAll<ToolProfile>(db, tx, "tool"))
+        {
+            if (tool.ResumeArguments.Count > 0 || DefaultResumeArguments(tool.Id) is not { } template) continue;
+            tool.ResumeArguments = template;
+            Put(db, tx, "tool", tool.Id, tool);
+        }
+        settings.ResumeTemplatesSeeded = true;
+        Put(db, tx, "settings", "default", settings);
+    }
+
+    /// <summary>The placeholder TermFold replaces with the agent's own session id when it resumes a terminal.</summary>
+    /// <remarks>Same text as TermFold.Protocol.AgentResume.Placeholder, which the host fills in.</remarks>
+    public const string AgentSessionPlaceholder = "${agentSessionId}";
+
+    /// <summary>
+    /// Resume arguments of the built-in agent presets. They name the agent's own session, which the agent's hook
+    /// reports (termfold integration install claude|codex); without it a restart starts a new conversation
+    /// rather than guess one, as "--continue" would in a folder with two of them.
+    /// </summary>
+    public static List<string>? DefaultResumeArguments(string toolId) => toolId switch
+    {
+        "claude" => ["--resume", AgentSessionPlaceholder],
+        "codex" => ["resume", AgentSessionPlaceholder],
+        _ => null
+    };
 
     public static IReadOnlyList<ToolProfile> CreateDefaultTools() => new List<ToolProfile>
     {
@@ -77,8 +113,8 @@ public sealed class TermFoldStore : IProjectStore
         OperatingSystem.IsWindows()
             ? new() { Id = "cmd", Name = "CMD", Executable = "cmd", Color = "#B7BEC8" }
             : new() { Id = "sh", Name = "Shell", Executable = "sh", Color = "#B7BEC8" },
-        new() { Id = "claude", Name = "Claude Code", Executable = "claude", Color = "#D69576" },
-        new() { Id = "codex", Name = "Codex", Executable = "codex", Color = "#74C6A4" },
+        new() { Id = "claude", Name = "Claude Code", Executable = "claude", Color = "#D69576", ResumeArguments = DefaultResumeArguments("claude")! },
+        new() { Id = "codex", Name = "Codex", Executable = "codex", Color = "#74C6A4", ResumeArguments = DefaultResumeArguments("codex")! },
         new() { Id = "custom", Name = "Custom", Executable = "", Color = "#AC8BE8" }
     };
 

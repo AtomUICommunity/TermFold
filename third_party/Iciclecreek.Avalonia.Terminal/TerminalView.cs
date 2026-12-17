@@ -1116,6 +1116,23 @@ namespace Iciclecreek.Terminal
         }
 
         /// <summary>
+        /// The keys the view answers to for copy, paste, cut, select-input, zoom and scrollback. Null (the
+        /// default) uses <see cref="TerminalGestureTable.ForMode"/> of <see cref="ShortcutMode"/>. Ignored in
+        /// <see cref="ShortcutMode.None"/>, which hands the whole keyboard to the program.
+        /// </summary>
+        public static readonly StyledProperty<TerminalGestureTable?> GesturesProperty =
+            AvaloniaProperty.Register<TerminalView, TerminalGestureTable?>(nameof(Gestures));
+
+        /// <inheritdoc cref="GesturesProperty"/>
+        public TerminalGestureTable? Gestures
+        {
+            get => GetValue(GesturesProperty);
+            set => SetValue(GesturesProperty, value);
+        }
+
+        private TerminalGestureTable EffectiveGestures => Gestures ?? TerminalGestureTable.ForMode(ShortcutMode);
+
+        /// <summary>
         /// Hold the cursor back even when a process IS attached. Between spawning a shell and
         /// its first byte of output the buffer is still empty, so the cursor paints at (0,0) — which is
         /// wrong wherever the host layers something over the view during that window: an overlay drawing
@@ -3102,19 +3119,20 @@ namespace Iciclecreek.Terminal
         /// </summary>
         private bool TryHandleViewGesture(KeyEventArgs e)
         {
-            if (TerminalKeyGestures.ZoomIn.Matches(e)) { ZoomIn(); return true; }
-            if (TerminalKeyGestures.ZoomOut.Matches(e)) { ZoomOut(); return true; }
-            if (TerminalKeyGestures.ResetZoom.Matches(e)) { ResetZoom(); return true; }
+            var table = EffectiveGestures;
+            if (table.ZoomIn.Matches(e)) { ZoomIn(); return true; }
+            if (table.ZoomOut.Matches(e)) { ZoomOut(); return true; }
+            if (table.ResetZoom.Matches(e)) { ResetZoom(); return true; }
 
             // The alternate buffer has no scrollback, and a full-screen application may well bind these
             // chords itself, so they are the program's there.
             if (_terminal.IsAlternateBufferActive)
                 return false;
 
-            if (TerminalKeyGestures.ScrollPageUp.Matches(e)) { ScrollPageUp(); return true; }
-            if (TerminalKeyGestures.ScrollPageDown.Matches(e)) { ScrollPageDown(); return true; }
-            if (TerminalKeyGestures.ScrollToTop.Matches(e)) { ScrollToTop(); return true; }
-            if (TerminalKeyGestures.ScrollToBottom.Matches(e)) { ScrollToBottom(); return true; }
+            if (table.ScrollPageUp.Matches(e)) { ScrollPageUp(); return true; }
+            if (table.ScrollPageDown.Matches(e)) { ScrollPageDown(); return true; }
+            if (table.ScrollToTop.Matches(e)) { ScrollToTop(); return true; }
+            if (table.ScrollToBottom.Matches(e)) { ScrollToBottom(); return true; }
 
             return false;
         }
@@ -3156,6 +3174,7 @@ namespace Iciclecreek.Terminal
             // ShortcutMode.None hands the whole keyboard to the program: no copy, no paste, and Ctrl+C
             // reaching it as plain SIGINT because nothing intercepts it first.
             bool shortcuts = ShortcutMode != ShortcutMode.None;
+            var table = EffectiveGestures;
 
             if (_processExitHandled != 0)
             {
@@ -3167,9 +3186,7 @@ namespace Iciclecreek.Terminal
                     return;
                 }
 
-                bool isCopy = shortcuts &&
-                              ((e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control) ||
-                               TerminalKeyGestures.Copy.Matches(e));
+                bool isCopy = shortcuts && (table.CopyOrInterrupt.Matches(e) || table.Copy.Matches(e));
                 if (isCopy && _terminal.Selection.HasSelection)
                 {
                     e.Handled = true;
@@ -3198,129 +3215,60 @@ namespace Iciclecreek.Terminal
                     return;
                 }
 
-                // Ctrl+Shift+A (and Cmd+A on macOS): the always-available select-all, uncontested the way
-                // Ctrl+Shift+C and Ctrl+Shift+V are. Plain Ctrl+A is readline's beginning-of-line and
-                // stays with the program unless the host chose ShortcutMode.Desktop below.
-                if (shortcuts && TerminalKeyGestures.SelectAll.Matches(e))
+                // The clipboard and select-input keys, from the gesture table (TerminalGestureTable). The
+                // safety rules are the view's, not the table's: copy and cut only act on something there is
+                // to act on and otherwise leave the key to the program, and a plain Ctrl+letter paste, cut or
+                // select-input stands aside while a full-screen program owns the screen (vim's Ctrl+V is
+                // blockwise visual), so Ctrl+Shift+C still copies out of it.
+                //
+                // Claimed synchronously, before the first await: this handler is async void, and an event
+                // claimed after an await has already finished bubbling -- the key would reach the program too.
+                if (shortcuts)
                 {
-                    e.Handled = true;
-                    await SelectInputAsync().ConfigureAwait(false);
-                    return;
-                }
+                    bool contested = e.KeyModifiers == KeyModifiers.Control && _terminal.IsAlternateBufferActive;
 
-                // macOS clipboard shortcuts use the Command (Meta) key. These don't collide
-                // with terminal control codes (SIGINT is Ctrl+C, not Cmd+C), so we can handle
-                // them directly here. On Windows/Linux this block is skipped and the
-                // Ctrl / Ctrl+Shift shortcuts below are used instead.
-                if (shortcuts && IsMacOS && e.KeyModifiers == KeyModifiers.Meta)
-                {
-                    // Cmd+C - copy the selection (no-op when nothing is selected, matching macOS)
-                    if (e.Key == Key.C)
-                    {
-                        e.Handled = true;
-                        if (_terminal.Selection.HasSelection)
-                        {
-                            // Copy leaves the selection in place, the way every other application does:
-                            // copying is not a destructive act, and a selection you can no longer see is one
-                            // you cannot copy again, extend, or replace.
-                            await TryClipboardGestureAsync(ClipboardOperation.Copy, CopyAsync);
-                            RequestPaint();
-                        }
-                        return;
-                    }
-
-                    // Cmd+V - paste from the clipboard
-                    if (e.Key == Key.V)
-                    {
-                        e.Handled = true;
-                        await TryClipboardGestureAsync(ClipboardOperation.Paste, () => PasteAsync(PasteSource.Keyboard));
-                        return;
-                    }
-                }
-
-                // The macOS clipboard gestures are Cmd-based, and every one of them is unbound in a
-                // terminal — so they are unconditional, like the Cmd+C and Cmd+V above. There is nothing to
-                // take and so nothing to opt into.
-                if (shortcuts && IsMacOS && e.KeyModifiers == KeyModifiers.Meta)
-                {
-                    if (e.Key == Key.X)
-                    {
-                        // Only claimed when it actually cuts. A selection it cannot remove — one made with
-                        // the mouse, or sitting up in the scrollback — is left alone rather than quietly
-                        // copied, so nothing looks like it moved when it did not.
-                        //
-                        // Asked SYNCHRONOUSLY, and claimed before the await rather than after it. This
-                        // handler is async void: the first await returns to the caller and the routed
-                        // event finishes bubbling with Handled still false, so the old placement claimed
-                        // an event that had already gone -- Cmd+X cut the selection and reached the
-                        // program as well. CanCut asks all three of the questions CutAsync asks
-                        // before it does anything, which is what makes it safe to ask them here instead.
-                        if (CanCut)
-                        {
-                            e.Handled = true;
-                            await TryClipboardGestureAsync(ClipboardOperation.Cut, CutAsync).ConfigureAwait(false);
-                            return;
-                        }
-                    }
-
-                    if (e.Key == Key.A)
+                    if (table.SelectAll.Matches(e) && !contested
+                        && !(e.KeyModifiers == KeyModifiers.Control && _terminal.Win32InputMode))
                     {
                         e.Handled = true;
                         await SelectInputAsync().ConfigureAwait(false);
                         return;
                     }
-                }
 
-                // The desktop map. Three things switch it off, each for its own reason.
-                //
-                // ShortcutMode, because these keys are contested and the host has to say which it wants.
-                //
-                // The ALTERNATE SCREEN, because a full-screen application owns its own keys: vim's Ctrl+V is
-                // blockwise-visual, not paste. While one is running the terminal stands aside and behaves as
-                // Terminal mode, so Ctrl+Shift+C still copies text out of it.
-                //
-                // macOS, because there the desktop clipboard lives on Cmd — handled above, in either mode —
-                // while Ctrl+A and Ctrl+E are the system-wide emacs line bindings every macOS text field
-                // honours. Leaving them to the program IS the desktop behaviour on that platform.
-                if (ShortcutMode == ShortcutMode.Desktop && !IsMacOS && !_terminal.IsAlternateBufferActive)
-                {
-                    if (e.KeyModifiers == KeyModifiers.Control)
+                    // Only claimed when it actually cuts. A selection it cannot remove -- one made with the
+                    // mouse, or sitting up in the scrollback -- is left alone rather than quietly copied, and
+                    // the chord goes on to the program, where Ctrl+X is readline's prefix.
+                    if (table.Cut.Matches(e) && !contested && CanCut)
                     {
-                        switch (e.Key)
-                        {
-                            case Key.A:
-                                if (_terminal.Win32InputMode)
-                                    break;
-                                e.Handled = true;
-                                await SelectInputAsync().ConfigureAwait(false);
-                                return;
-
-                            case Key.V:
-                                e.Handled = true;
-                                await TryClipboardGestureAsync(ClipboardOperation.Paste, () => PasteAsync(PasteSource.Keyboard)).ConfigureAwait(false);
-                                return;
-
-                            case Key.X:
-                                // Only when there is something to cut, and only when it can actually be
-                                // removed. Otherwise the chord falls through to the program — where it is
-                                // readline's prefix, and worth more than a cut that silently became a copy.
-                                //
-                                // Same correction as the macOS Cmd+X above: the question is asked
-                                // synchronously so the claim can be made before the first await, which is
-                                // the last moment anything is still listening for it. Here the old
-                                // placement meant Ctrl+X cut the line AND handed readline its prefix.
-                                if (CanCut)
-                                {
-                                    e.Handled = true;
-                                    await TryClipboardGestureAsync(ClipboardOperation.Cut, CutAsync).ConfigureAwait(false);
-                                    return;
-                                }
-                                break;
-                        }
+                        e.Handled = true;
+                        await TryClipboardGestureAsync(ClipboardOperation.Cut, CutAsync).ConfigureAwait(false);
+                        return;
                     }
 
-                    // Shift carries what the unshifted chord used to send: the literal control character.
-                    if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key is Key.V or Key.X)
+                    // Copy leaves the selection in place, the way every other application does: copying is
+                    // not a destructive act, and a selection you can no longer see is one you cannot copy
+                    // again, extend, or replace. Without a selection the key is the program's (Ctrl+C: SIGINT).
+                    if ((table.Copy.Matches(e) || table.CopyOrInterrupt.Matches(e)) && _terminal.Selection.HasSelection)
+                    {
+                        e.Handled = true;
+                        await TryClipboardGestureAsync(ClipboardOperation.Copy, CopyAsync);
+                        RequestPaint();
+                        return;
+                    }
+
+                    // A Cmd copy without a selection is a no-op, as on macOS everywhere: it must not type a "c".
+                    if (IsMacOS && e.KeyModifiers == KeyModifiers.Meta && table.Copy.Matches(e))
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+
+                    // When plain Ctrl+V or Ctrl+X pastes or cuts, Shift carries what the unshifted chord used to
+                    // send: the literal control character -- unless the host gave that chord a job of its own.
+                    if (!_terminal.IsAlternateBufferActive
+                        && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key is Key.V or Key.X
+                        && (e.Key == Key.V ? table.Paste : table.Cut).Any(g => g.Key == e.Key && g.KeyModifiers == KeyModifiers.Control)
+                        && !table.Binds(e.Key, e.KeyModifiers))
                     {
                         var literal = _terminal.GenerateCharInput(
                             e.Key == Key.V ? 'v' : 'x', XT.Input.KeyModifiers.Control);
@@ -3330,38 +3278,6 @@ namespace Iciclecreek.Terminal
                             await SendToPtyAsync(literal).ConfigureAwait(false);
                             return;
                         }
-                    }
-                }
-
-                // Handle Ctrl+C - copy if there's a selection, otherwise send SIGINT
-                if (shortcuts && e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control)
-                {
-                    if (_terminal.Selection.HasSelection)
-                    {
-                        e.Handled = true;
-                        // Copy leaves the selection in place, the way every other application does:
-                        // copying is not a destructive act, and a selection you can no longer see is one
-                        // you cannot copy again, extend, or replace.
-                        await TryClipboardGestureAsync(ClipboardOperation.Copy, CopyAsync);
-                        RequestPaint();
-                        return;
-                    }
-                    // No selection - fall through to send Ctrl+C (SIGINT) to the process
-                }
-
-                // Ctrl+Shift+C and Ctrl+Insert copy without ever being SIGINT. Without a selection they
-                // fall through, like every other key.
-                if (shortcuts && TerminalKeyGestures.Copy.Matches(e))
-                {
-                    if (_terminal.Selection.HasSelection)
-                    {
-                        e.Handled = true;
-                        // Copy leaves the selection in place, the way every other application does:
-                        // copying is not a destructive act, and a selection you can no longer see is one
-                        // you cannot copy again, extend, or replace.
-                        await TryClipboardGestureAsync(ClipboardOperation.Copy, CopyAsync);
-                        RequestPaint();
-                        return;
                     }
                 }
 
@@ -3446,10 +3362,11 @@ namespace Iciclecreek.Terminal
                     }
                 }
 
-                // Ctrl+Shift+V and Shift+Insert paste (the standard terminal chords). Ctrl+V is NOT
-                // intercepted here - it reaches the application, which may use it for literal character
-                // input - unless the host chose ShortcutMode.Desktop above.
-                if (shortcuts && TerminalKeyGestures.Paste.Matches(e))
+                // The paste keys of the gesture table: Ctrl+Shift+V and Shift+Insert (Cmd+V on macOS), with
+                // plain Ctrl+V only in ShortcutMode.Desktop or when the host binds it -- and then not while a
+                // full-screen program owns the screen, where Ctrl+V is its own key.
+                if (shortcuts && table.Paste.Matches(e)
+                    && !(e.KeyModifiers == KeyModifiers.Control && _terminal.IsAlternateBufferActive))
                 {
                     e.Handled = true;
                     await TryClipboardGestureAsync(ClipboardOperation.Paste, () => PasteAsync(PasteSource.Keyboard));

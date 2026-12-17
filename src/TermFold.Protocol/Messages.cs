@@ -18,6 +18,13 @@ public sealed record LaunchSpec
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     public int Columns { get; init; } = 120;
     public int Rows { get; init; } = 32;
+    /// <summary>
+    /// Optional placement hint for a session started outside the desktop (<c>termfold new --split</c>): the desktop
+    /// opens it as a split of this session's pane instead of a workspace of its own.
+    /// </summary>
+    public string? PlaceNear { get; init; }
+    /// <summary>"right" or "down", with <see cref="PlaceNear"/>.</summary>
+    public string? PlaceDirection { get; init; }
 }
 
 public sealed record SessionInfo
@@ -40,6 +47,16 @@ public sealed record SessionInfo
     public DateTimeOffset? AttentionAt { get; init; }
     public string? StateSource { get; init; }
     public int? LastCommandExitCode { get; init; }
+    /// <summary>The agent's own conversation id (Claude session id, Codex thread id), reported by its hook.</summary>
+    public string? AgentSessionId { get; init; }
+    /// <summary>Which agent reported <see cref="AgentSessionId"/>: claude, codex, or a name an OSC 7501 sender gave.</summary>
+    public string? AgentKind { get; init; }
+    /// <summary>The latest message the session asked to show the user (OSC 9/99/777/7501, a hook, <c>termfold notify</c>).</summary>
+    public string? Notice { get; init; }
+    /// <summary>When <see cref="Notice"/> last changed; a newer value is a new notification.</summary>
+    public DateTimeOffset? NoticeAt { get; init; }
+    /// <summary>An agent's usage-limit message seen in the output ("resets 3pm"), until the agent works again.</summary>
+    public string? UsageLimit { get; init; }
     public int Columns { get; init; }
     public int Rows { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
@@ -50,7 +67,11 @@ public sealed record HostInfo(int ProcessId, int ProtocolVersion, string? Progra
 public sealed record SessionId(string Id);
 public sealed record RestartRequest(string Id, string? Mode = null);
 public sealed record RenameRequest(string Id, string Name, string? TitleSource = null);
-public sealed record SetStateRequest(string Id, string AgentState, string? StateSource = "hook", DateTimeOffset? AttentionAt = null);
+public sealed record SetStateRequest(string Id, string AgentState, string? StateSource = "hook", DateTimeOffset? AttentionAt = null,
+    string? AgentSessionId = null, string? AgentKind = null, string? Notice = null);
+/// <summary>Recent output of a session as plain text, escape sequences removed.</summary>
+public sealed record ReadRequest(string Id, int Lines = 50);
+public sealed record NotifyRequest(string Id, string Message, bool Attention = false);
 public sealed record ResizeRequest(int Columns, int Rows);
 public sealed record InputRequest(byte[] Data);
 public sealed record OutputFrame(long Offset, byte[] Data);
@@ -69,12 +90,47 @@ public static class SessionStates
 }
 
 /// <summary>Values of <see cref="SessionInfo.AgentState"/>, as reported by shell integration (OSC 133 and friends).</summary>
+/// <summary>
+/// Resume arguments may name the agent's own conversation with <see cref="Placeholder"/>, which the agent's hook
+/// reports (termfold hook claude|codex). Without a recorded id such arguments are not used: guessing could reopen
+/// another conversation.
+/// </summary>
+public static class AgentResume
+{
+    public const string Placeholder = "${agentSessionId}";
+
+    /// <summary>The resume arguments filled in, or null when the session cannot be resumed.</summary>
+    public static IReadOnlyList<string>? Arguments(IReadOnlyList<string>? template, string? agentSessionId)
+    {
+        if (template is not { Count: > 0 }) return null;
+        if (!template.Any(a => a.Contains(Placeholder, StringComparison.Ordinal))) return template;
+        if (string.IsNullOrWhiteSpace(agentSessionId)) return null;
+        return template.Select(a => a.Replace(Placeholder, agentSessionId, StringComparison.Ordinal)).ToArray();
+    }
+
+    public static bool CanResume(SessionInfo session) => Arguments(session.Launch.ResumeArguments, session.AgentSessionId) is not null;
+}
+
 public static class AgentStates
 {
     public const string Working = "working";
     public const string Idle = "idle";
     /// <summary>Waiting for the user: a prompt, a confirmation, a permission request.</summary>
     public const string Blocked = "blocked";
+    /// <summary>Finished a task and waits for the next one; reported by OSC 7501 and agent hooks.</summary>
+    public const string Done = "done";
+    public const string Unknown = "unknown";
+
+    /// <summary>Normalizes a reported state name; null when it is not one of the known states.</summary>
+    public static string? Parse(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "working" or "busy" or "running" => Working,
+        "idle" => Idle,
+        "blocked" or "waiting" or "needs-input" or "attention" => Blocked,
+        "done" or "finished" or "complete" or "completed" => Done,
+        "unknown" => Unknown,
+        _ => null
+    };
 }
 
 public static class ErrorCodes
@@ -133,6 +189,8 @@ public static class Wire
         RestartRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RestartRequest>()),
         RenameRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RenameRequest>()),
         SetStateRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SetStateRequest>()),
+        ReadRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ReadRequest>()),
+        NotifyRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<NotifyRequest>()),
         ResizeRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ResizeRequest>()),
         InputRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<InputRequest>()),
         OutputFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<OutputFrame>()),

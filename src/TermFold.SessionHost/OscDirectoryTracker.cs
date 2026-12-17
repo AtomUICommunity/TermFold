@@ -11,9 +11,12 @@ internal readonly record struct OscObservation(
     string? Title = null,
     string? AgentState = null,
     int? CommandExitCode = null,
-    bool Attention = false)
+    bool Attention = false,
+    string? Notice = null,
+    string? AgentKind = null)
 {
-    public bool HasAny => Directory is not null || Title is not null || AgentState is not null || CommandExitCode.HasValue || Attention;
+    public bool HasAny => Directory is not null || Title is not null || AgentState is not null || CommandExitCode.HasValue || Attention
+        || Notice is not null || AgentKind is not null;
 }
 
 internal sealed class OscDirectoryTracker
@@ -77,7 +80,9 @@ internal sealed class OscDirectoryTracker
             n.Title ?? current.Title,
             n.AgentState ?? current.AgentState,
             n.CommandExitCode ?? (n.AgentState == AgentStates.Working ? null : current.CommandExitCode),
-            current.Attention || n.Attention);
+            current.Attention || n.Attention,
+            n.Notice ?? current.Notice,
+            n.AgentKind ?? current.AgentKind);
     }
 
     private State BeginOsc()
@@ -133,14 +138,67 @@ internal sealed class OscDirectoryTracker
                 _ => null
             };
         }
-        // OSC 9 (excluding 9;4;... progress bars), OSC 99, and iTerm2 RequestAttention request user attention.
-        if ((text.StartsWith("9;", StringComparison.Ordinal) && !text.StartsWith("9;4;", StringComparison.Ordinal))
-            || text.StartsWith("99;", StringComparison.Ordinal)
-            || text.StartsWith("1337;RequestAttention=", StringComparison.Ordinal))
+        if (text.StartsWith("7501;", StringComparison.Ordinal)) return ParseAgentStatus(text[5..]);
+        // OSC 9 (excluding 9;4;... progress bars), OSC 99 (kitty), OSC 777;notify (rxvt / VTE) and iTerm2
+        // RequestAttention ask for the user. Keep the message, so the attention list can say what is wanted.
+        if (text.StartsWith("9;", StringComparison.Ordinal) && !text.StartsWith("9;4;", StringComparison.Ordinal))
+            return new OscObservation(Attention: true, Notice: CleanNotice(text[2..]));
+        if (text.StartsWith("99;", StringComparison.Ordinal))
         {
-            return new OscObservation(Attention: true);
+            // OSC 99 ; metadata ; payload. A title chunk (p=title) and the body both read well as the notice.
+            var rest = text[3..];
+            var split = rest.IndexOf(';');
+            return new OscObservation(Attention: true, Notice: split >= 0 ? CleanNotice(rest[(split + 1)..]) : null);
         }
+        if (text.StartsWith("777;notify;", StringComparison.Ordinal))
+        {
+            // OSC 777 ; notify ; title ; body
+            var parts = text[11..].Split(';', 2);
+            var body = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : parts[0];
+            return new OscObservation(Attention: true, Notice: CleanNotice(body));
+        }
+        if (text.StartsWith("1337;RequestAttention=", StringComparison.Ordinal))
+            return new OscObservation(Attention: true);
         return null;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex StatusField = new(
+        @"(?<key>[A-Za-z_][A-Za-z0-9_-]*)=(?<value>.*?)(?=[:;][A-Za-z_][A-Za-z0-9_-]*=|$)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// OSC 7501 is an agent status report: <c>ESC ] 7501 ; state=blocked:app=claude:msg=Allow edit? ST</c>.
+    /// Fields are key=value, separated by ':' or ';'. Unknown keys are ignored, so later fields never break it.
+    /// </summary>
+    internal static OscObservation? ParseAgentStatus(string body)
+    {
+        string? state = null, app = null, message = null;
+        foreach (System.Text.RegularExpressions.Match match in StatusField.Matches(body))
+        {
+            var value = match.Groups["value"].Value.Trim();
+            switch (match.Groups["key"].Value.ToLowerInvariant())
+            {
+                case "state" or "status": state = AgentStates.Parse(value); break;
+                case "app" or "agent" or "name": app = value.Length is > 0 and <= 64 && !value.Any(char.IsControl) ? value : null; break;
+                case "msg" or "message" or "text" or "detail": message = CleanNotice(value); break;
+            }
+        }
+        if (state is null && message is null) return null;
+        return new OscObservation(AgentState: state, Attention: state == AgentStates.Blocked, Notice: message, AgentKind: app);
+    }
+
+    /// <summary>One line, no control characters, at most 200 characters; null when nothing is left.</summary>
+    internal static string? CleanNotice(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var builder = new System.Text.StringBuilder(Math.Min(text.Length, 200));
+        foreach (var c in text)
+        {
+            if (builder.Length >= 200) break;
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        }
+        var cleaned = builder.ToString().Trim();
+        return cleaned.Length == 0 ? null : cleaned;
     }
 
     public static bool TryParseLocalPath(string rawPath, out string directory)

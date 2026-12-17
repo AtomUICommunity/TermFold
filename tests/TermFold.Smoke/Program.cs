@@ -47,6 +47,12 @@ static int Child(string[] arguments)
             Console.Write("\u001b]2;" + reported + "\u0007");
             Console.WriteLine("OSC_TITLE_DONE");
         }
+        else if (line.StartsWith("osc-raw ", StringComparison.Ordinal))
+        {
+            Console.Write(Encoding.UTF8.GetString(Convert.FromBase64String(line[8..])));
+            Console.WriteLine("OSC_RAW_DONE");
+        }
+        else if (line == "limit") Console.WriteLine("\u001b[1m5-hour limit reached ∙ resets 3pm\u001b[0m (Asia/Shanghai)");
         else if (line == "exit") { Console.WriteLine("FINAL_OUTPUT_BEFORE_EXIT"); return 37; }
         else Console.WriteLine("ECHO=" + B64(line));
     }
@@ -334,6 +340,85 @@ static async Task<int> SmokeAsync(string[] args)
         await client.DeleteAsync(noResume.Id);
         Check(await client.DeleteAsync(restored.Id) && !(await client.ListAsync()).Any(s => s.Id == restored.Id), "exited session deletion removes persisted host history");
         Check(await client.DeleteAsync(restored.Id), "deleting an already removed session is idempotent");
+        // Resume arguments may name the agent's own session; the host fills in the id the agent's hook reported.
+        var agentResume = await client.CreateAsync(spec with { Id = "agent-resume", Name = "AgentResume", Arguments = ["--child"],
+            ResumeArguments = ["--child", "resume=" + AgentResume.Placeholder] });
+        await client.StopAsync(agentResume.Id);
+        var notYet = await client.RestartAsync(agentResume.Id, "resume");
+        // The child numbers the arguments after "--child": the resume argument would be ARG0.
+        await ReadUntilAsync(client, notYet.Id, "ENV=");
+        await Task.Delay(300);
+        Check(!(await client.ReadAsync(notYet.Id, 500)).Contains("ARG0="), "resume without a recorded agent session starts normally instead of guessing");
+        await client.ReportAgentAsync(new SetStateRequest(agentResume.Id, AgentStates.Idle, "hook", null, "abc-123", "claude"));
+        await client.StopAsync(agentResume.Id);
+        var resumedAgent = await client.RestartAsync(agentResume.Id, "resume");
+        var resumedText = await ReadUntilAsync(client, resumedAgent.Id, "ARG0=" + B64("resume=abc-123"));
+        Check(resumedText.Contains("ARG0=" + B64("resume=abc-123")) && resumedAgent.AgentSessionId == "abc-123",
+            "resume fills in the agent session id the hook reported, and keeps it on the new session");
+        await client.StopAsync(agentResume.Id);
+        await client.DeleteAsync(agentResume.Id);
+
+        // The CLI's agent hooks: Claude Code sends JSON on stdin, Codex passes it as an argument.
+        var cli = Path.Combine(root, "src/TermFold.Cli/bin/" + (AppContext.BaseDirectory.Contains("Release") ? "Release" : "Debug") + "/net10.0/termfold" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        if (File.Exists(cli))
+        {
+            var hooked = await client.CreateAsync(spec with { Id = "hook-check", Name = "HookCheck", Arguments = ["--child"] });
+            var hookEnv = new Dictionary<string, string> { ["TERMFOLD_SESSION_ID"] = hooked.Id, ["TERMFOLD_PIPE"] = options.PipeName! };
+            await RunCliAsync(cli, ["hook", "claude", "UserPromptSubmit"], hookEnv, "{\"session_id\":\"claude-77\",\"hook_event_name\":\"UserPromptSubmit\"}");
+            var afterPrompt = (await client.ListAsync()).Single(s => s.Id == hooked.Id);
+            Check(afterPrompt is { AgentState: "working", AgentSessionId: "claude-77", AgentKind: "claude" }, "claude hook: a submitted prompt marks the terminal working and records the conversation id");
+            await RunCliAsync(cli, ["hook", "claude", "Notification"], hookEnv, "{\"session_id\":\"claude-77\",\"message\":\"Claude needs your permission to use Bash\"}");
+            var afterNotify = (await client.ListAsync()).Single(s => s.Id == hooked.Id);
+            Check(afterNotify is { AgentState: "blocked", Notice: "Claude needs your permission to use Bash", AttentionAt: not null }, "claude hook: a permission prompt marks the terminal blocked with the question");
+            await RunCliAsync(cli, ["hook", "claude", "Stop"], hookEnv, "{\"session_id\":\"claude-77\"}");
+            Check((await client.ListAsync()).Single(s => s.Id == hooked.Id).AgentState == "done", "claude hook: stop marks the task done");
+            var codexExit = await RunCliAsync(cli, ["hook", "codex", "{\"type\":\"agent-turn-complete\",\"thread-id\":\"codex-9\",\"last-assistant-message\":\"Refactor complete\\nDetails\"}"], hookEnv, null);
+            var afterCodex = (await client.ListAsync()).Single(s => s.Id == hooked.Id);
+            Check(codexExit.Code == 0 && afterCodex is { AgentSessionId: "codex-9", AgentKind: "codex", Notice: "Refactor complete" }, "codex notify: a finished turn records the thread id and the first line of the reply");
+            var outside = await RunCliAsync(cli, ["hook", "claude", "Stop"], new Dictionary<string, string> { ["TERMFOLD_SESSION_ID"] = "", ["TERMFOLD_PIPE"] = "nobody-listens" }, "{}");
+            Check(outside.Code == 0, "a hook outside TermFold exits 0 so it never fails the agent");
+            var read = await RunCliAsync(cli, ["read", "--lines", "5"], hookEnv, null);
+            Check(read.Code == 0 && read.Output.Contains("BOOT_READY") && read.Output.Contains("ENV="), "termfold read inside a terminal reads that terminal");
+
+            var codexHome = Path.Combine(temp, "codex-home");
+            Directory.CreateDirectory(codexHome);
+            await File.WriteAllTextAsync(Path.Combine(codexHome, "config.toml"), "model = \"o4\"\n\n[profiles.fast]\nmodel = \"mini\"\n");
+            var codexEnv = new Dictionary<string, string> { ["CODEX_HOME"] = codexHome };
+            await RunCliAsync(cli, ["integration", "install", "codex"], codexEnv, null);
+            await RunCliAsync(cli, ["integration", "install", "codex"], codexEnv, null);
+            var toml = await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"));
+            Check(Regex.Matches(toml, "termfold").Count == 1 && toml.IndexOf("notify", StringComparison.Ordinal) < toml.IndexOf("[profiles", StringComparison.Ordinal),
+                "codex integration adds one top-level notify entry, before the first table, once");
+            await RunCliAsync(cli, ["integration", "install", "codex", "--uninstall"], codexEnv, null);
+            Check(!(await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"))).Contains("termfold"), "codex integration uninstalls cleanly");
+            await File.WriteAllTextAsync(Path.Combine(codexHome, "config.toml"), "notify = [\"other-tool\"]\n");
+            var clash = await RunCliAsync(cli, ["integration", "install", "codex"], codexEnv, null);
+            Check(clash.Code != 0 && (await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"))).Contains("other-tool"), "codex integration never replaces another notify program");
+            await client.StopAsync(hooked.Id);
+            await client.DeleteAsync(hooked.Id);
+        }
+        else Check(true, "CLI hook checks skipped: build src/TermFold.Cli first");
+
+        // Output saved when the host stops comes back above the restarted terminal's new output.
+        var persisted = await client.CreateAsync(spec with { Id = "persist-check", Name = "PersistCheck", Arguments = ["--child"] });
+        current = await client.AttachAsync(persisted.Id); recording = new Recorder(current.ReaderStream);
+        await recording.WaitContains("BOOT_READY");
+        await Send(current, "persist-marker-line");
+        await recording.WaitContains("ECHO=" + B64("persist-marker-line"));
+        await recording.StopAsync(); current.Dispose(); current = null;
+        await client.ShutdownAsync();
+        await client.EnsureHostAsync(); hostPids.Add(client.HostProcessId!.Value);
+        Check((await client.ReadAsync(persisted.Id)).Contains("ECHO=" + B64("persist-marker-line")), "termfold read shows the saved output of a terminal that is not running");
+        var reborn = await client.RestartAsync(persisted.Id);
+        var rebornText = await ReadUntilAsync(client, reborn.Id, "BOOT_READY", occurrences: 2);
+        Check(rebornText.Contains("ECHO=" + B64("persist-marker-line")) && rebornText.Contains("↻"), "output saved at shutdown is shown above the restarted terminal's output");
+        await client.StopAsync(reborn.Id);
+        await client.DeleteAsync(reborn.Id);
+        var scrollbackDir = Path.GetFullPath(options.StatePath!) + ".scrollback";
+        // Only this terminal's file: other sessions still in the host's history keep theirs.
+        var persistedFile = Path.Combine(scrollbackDir, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(persisted.Id)))[..32] + ".bin");
+        Check(!File.Exists(persistedFile), "closing a terminal deletes its saved output");
+
         var info = await client.GetHostInfoAsync();
         Check(!string.IsNullOrWhiteSpace(info.ProgramVersion), "host reports application version");
         using var shutdownProcess = Process.GetProcessById(info.ProcessId);
@@ -535,6 +620,30 @@ static async Task CheckProtocolAsync()
             ? fitted == longName
             : fitted.Length <= 104 - Path.Combine(Path.GetTempPath(), "CoreFxPipe_").Length && fitted == Wire.FitPipeName(longName) && fitted != longName,
         "oversized pipe names are shortened deterministically for unix sockets");
+}
+static async Task<(int Code, string Output)> RunCliAsync(string cli, string[] args, Dictionary<string, string> environment, string? stdin)
+{
+    var start = new ProcessStartInfo(cli) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    foreach (var arg in args) start.ArgumentList.Add(arg);
+    foreach (var (key, value) in environment) start.Environment[key] = value;
+    using var process = Process.Start(start)!;
+    if (stdin is not null) await process.StandardInput.WriteAsync(stdin);
+    process.StandardInput.Close();
+    var output = process.StandardOutput.ReadToEndAsync();
+    var error = process.StandardError.ReadToEndAsync();
+    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+    return (process.ExitCode, await output + await error);
+}
+static async Task<string> ReadUntilAsync(SessionClient client, string id, string marker, int occurrences = 1)
+{
+    var text = "";
+    for (var i = 0; i < 200; i++)
+    {
+        text = await client.ReadAsync(id, 500);
+        if (Regex.Matches(text, Regex.Escape(marker)).Count >= occurrences) return text;
+        await Task.Delay(50);
+    }
+    return text;
 }
 static Task Send(IPtyConnection connection, string text) => connection.WriterStream.WriteAsync(Encoding.UTF8.GetBytes(text + "\r")).AsTask();
 static async Task ExpectError(Func<Task> action, string message)

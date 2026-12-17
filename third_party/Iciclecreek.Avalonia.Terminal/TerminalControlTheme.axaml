@@ -67,6 +67,7 @@
                                        CellPixelSize="{TemplateBinding CellPixelSize}"
                                        DrawBlockGlyphs="{TemplateBinding DrawBlockGlyphs}"
                                        ShortcutMode="{TemplateBinding ShortcutMode}"
+                                       Gestures="{TemplateBinding Gestures}"
                                        ClearSelectionOnTyping="{TemplateBinding ClearSelectionOnTyping}"
                                        LinkClickModifiers="{TemplateBinding LinkClickModifiers}"
                                        LinkHighlightRequiresModifier="{TemplateBinding LinkHighlightRequiresModifier}"

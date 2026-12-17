@@ -17,6 +17,8 @@ internal static class Program
 
         var pipeName = Environment.GetEnvironmentVariable("TERMFOLD_PIPE") ?? Wire.DefaultPipeName;
         var hostPath = FindHostExecutable();
+        // Hooks run inside an agent's turn: they must answer fast and never fail the agent.
+        if (args[0] == "hook") return await AgentHooks.RunAsync(pipeName, args[1..]);
         using var client = new SessionClient(new SessionClientOptions
         {
             PipeName = pipeName,
@@ -35,6 +37,8 @@ internal static class Program
                 "wait" => await WaitAsync(client, args[1..]),
                 "events" => await EventsAsync(client),
                 "state" => await SetStateAsync(client, args[1..]),
+                "read" => await ReadAsync(client, args[1..]),
+                "notify" => await NotifyAsync(client, args[1..]),
                 "explain" => await ExplainAsync(client, args[1..]),
                 "integration" => Integration(args[1..]),
                 "hook-snippet" => PrintHookSnippet(args[1..]),
@@ -62,16 +66,21 @@ internal static class Program
 
             Usage:
               termfold list [--json]
-              termfold new [--name <name>] [--cwd <dir>] [--project <id>] [--] <executable> [args...]
+              termfold new [--name <name>] [--cwd <dir>] [--project <id>] [--split <session-id> [--dir right|down]] [--] <executable> [args...]
               termfold send <session-id> <text> [--enter]
+              termfold read <session-id> [--lines <n>]
+              termfold notify [<session-id>] <message> [--attention]
               termfold stop <session-id>
               termfold restart <session-id> [--resume]
-              termfold wait <session-id> [--timeout <seconds>] [--state <idle|blocked|exited>]
+              termfold wait <session-id> [--timeout <seconds>] [--state <idle|working|blocked|done|exited>]
               termfold events
-              termfold state <session-id> <unknown|idle|working|blocked> [--attention]
+              termfold state <session-id> <unknown|idle|working|blocked|done> [--attention]
               termfold explain <session-id> [--json]
-              termfold integration install [pwsh|bash|claude] [--preview] [--uninstall]
-              termfold hook-snippet [pwsh|bash|claude]
+              termfold integration install [pwsh|bash|claude|codex] [--preview] [--uninstall]
+              termfold hook <claude|codex> [<event>]      (called by agent hooks; reads the agent's JSON)
+              termfold hook-snippet [pwsh|bash|claude|codex]
+
+            Inside a TermFold terminal, <session-id> may be omitted where shown in brackets: $TERMFOLD_SESSION_ID is used.
             """);
     }
 
@@ -103,6 +112,8 @@ internal static class Program
         string? name = null;
         string? cwd = null;
         string? projectId = null;
+        string? splitOf = null;
+        var direction = "right";
         var cmdStart = -1;
         for (var i = 0; i < args.Length; i++)
         {
@@ -110,6 +121,8 @@ internal static class Program
             if (args[i] == "--name" && i + 1 < args.Length) { name = args[++i]; }
             else if (args[i] == "--cwd" && i + 1 < args.Length) { cwd = args[++i]; }
             else if (args[i] == "--project" && i + 1 < args.Length) { projectId = args[++i]; }
+            else if (args[i] == "--split" && i + 1 < args.Length) { splitOf = args[++i]; }
+            else if (args[i] == "--dir" && i + 1 < args.Length) { direction = args[++i].ToLowerInvariant(); }
             else { cmdStart = i; break; }
         }
         if (cmdStart < 0 || cmdStart >= args.Length)
@@ -117,16 +130,35 @@ internal static class Program
             Console.Error.WriteLine("Missing executable.");
             return 2;
         }
+        if (direction is not ("right" or "down"))
+        {
+            Console.Error.WriteLine("--dir must be right or down.");
+            return 2;
+        }
         await client.EnsureHostAsync();
+        SessionInfo? anchor = null;
+        if (splitOf is not null)
+        {
+            if (splitOf == ".") splitOf = Environment.GetEnvironmentVariable("TERMFOLD_SESSION_ID");
+            anchor = (await client.ListAsync()).FirstOrDefault(s => s.Id == splitOf);
+            if (anchor is null)
+            {
+                Console.Error.WriteLine($"Session '{splitOf}' was not found.");
+                return 1;
+            }
+        }
         var exe = args[cmdStart];
         var exeArgs = args[(cmdStart + 1)..];
         var session = await client.CreateAsync(new LaunchSpec
         {
             Name = name ?? Path.GetFileNameWithoutExtension(exe),
-            ProjectId = projectId,
+            // A split joins the anchor's project and starts in its folder unless told otherwise.
+            ProjectId = projectId ?? anchor?.ProjectId,
             Executable = exe,
             Arguments = exeArgs,
-            WorkingDirectory = cwd ?? Environment.CurrentDirectory
+            WorkingDirectory = cwd ?? anchor?.WorkingDirectory ?? Environment.CurrentDirectory,
+            PlaceNear = anchor?.Id,
+            PlaceDirection = anchor is null ? null : direction
         });
         Console.WriteLine(session.Id);
         return 0;
@@ -146,6 +178,45 @@ internal static class Program
         var bytes = Encoding.UTF8.GetBytes(text);
         await conn.WriterStream.WriteAsync(bytes);
         await conn.WriterStream.FlushAsync();
+        return 0;
+    }
+
+    private static async Task<int> ReadAsync(SessionClient client, string[] args)
+    {
+        var lines = 50;
+        string? id = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--lines" && i + 1 < args.Length && int.TryParse(args[++i], out var n) && n > 0) lines = n;
+            else if (!args[i].StartsWith('-')) id ??= args[i];
+        }
+        id ??= Environment.GetEnvironmentVariable("TERMFOLD_SESSION_ID");
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            Console.Error.WriteLine("Usage: termfold read <session-id> [--lines <n>]");
+            return 2;
+        }
+        Console.WriteLine(await client.ReadAsync(id, lines));
+        return 0;
+    }
+
+    private static async Task<int> NotifyAsync(SessionClient client, string[] args)
+    {
+        var attention = args.Contains("--attention");
+        var positional = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        var (id, message) = positional.Length switch
+        {
+            >= 2 => (positional[0], string.Join(' ', positional[1..])),
+            1 => (Environment.GetEnvironmentVariable("TERMFOLD_SESSION_ID"), positional[0]),
+            _ => (null, null)
+        };
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(message))
+        {
+            Console.Error.WriteLine("Usage: termfold notify [<session-id>] <message> [--attention]");
+            return 2;
+        }
+        var updated = await client.NotifyAsync(id, message, attention);
+        Console.WriteLine($"{updated.Id}\t{updated.AgentState}");
         return 0;
     }
 
@@ -200,6 +271,7 @@ internal static class Program
             : session.AgentState switch
             {
                 "blocked" => $"Agent reported blocked/needs-attention via {session.StateSource ?? "osc"}.",
+                "done" => $"Agent finished its task and waits for the next one (source: {session.StateSource ?? "osc"}).",
                 "working" => $"Agent/shell is actively executing a command (source: {session.StateSource ?? "osc"}).",
                 "idle" => $"Prompt/agent is idle (source: {session.StateSource ?? "osc"}, last exit: {session.LastCommandExitCode?.ToString() ?? "none"}).",
                 _ => "No OSC 133/633 or hook state signal received yet."
@@ -208,6 +280,10 @@ internal static class Program
         Console.WriteLine($"Name: {session.Name} (titleSource={session.TitleSource})");
         Console.WriteLine($"State: {session.State} (pid={session.Pid}, restored={session.RestoredFromState})");
         Console.WriteLine($"AgentState: {session.AgentState} (source={session.StateSource ?? "none"}, attentionAt={session.AttentionAt?.ToString("O") ?? "none"})");
+        if (session.AgentSessionId is not null || session.AgentKind is not null)
+            Console.WriteLine($"Agent: {session.AgentKind ?? "unknown"} (session={session.AgentSessionId ?? "not reported"})");
+        if (session.Notice is not null) Console.WriteLine($"Notice: {session.Notice} (at {session.NoticeAt?.ToString("O") ?? "?"})");
+        if (session.UsageLimit is not null) Console.WriteLine($"UsageLimit: resets {session.UsageLimit}");
         Console.WriteLine($"WorkingDirectory: {session.WorkingDirectory}");
         Console.WriteLine($"Reason: {reason}");
         return 0;
@@ -217,7 +293,7 @@ internal static class Program
     {
         if (args.Length < 1)
         {
-            Console.Error.WriteLine("Usage: termfold wait <session-id> [--timeout <seconds>] [--state <idle|blocked|exited>]");
+            Console.Error.WriteLine("Usage: termfold wait <session-id> [--timeout <seconds>] [--state <idle|working|blocked|done|exited>]");
             return 2;
         }
         var id = args[0];
@@ -288,7 +364,7 @@ internal static class Program
     {
         if (args.Length < 2)
         {
-            Console.Error.WriteLine("Usage: termfold state <session-id> <unknown|idle|working|blocked> [--attention]");
+            Console.Error.WriteLine("Usage: termfold state <session-id> <unknown|idle|working|blocked|done> [--attention]");
             return 2;
         }
         var attention = args.Skip(2).Contains("--attention") ? DateTimeOffset.UtcNow : (DateTimeOffset?)null;
@@ -301,7 +377,7 @@ internal static class Program
     {
         if (args.Length == 0 || args[0] != "install")
         {
-            Console.Error.WriteLine("Usage: termfold integration install [pwsh|bash|claude] [--preview] [--uninstall]");
+            Console.Error.WriteLine("Usage: termfold integration install [pwsh|bash|claude|codex] [--preview] [--uninstall]");
             return 2;
         }
         var rest = args[1..];
@@ -309,9 +385,9 @@ internal static class Program
         var uninstall = rest.Contains("--uninstall");
         var kind = rest.FirstOrDefault(a => !a.StartsWith('-'))?.ToLowerInvariant()
             ?? (OperatingSystem.IsWindows() ? "pwsh" : "bash");
-        if (kind is not ("pwsh" or "bash" or "claude"))
+        if (kind is not ("pwsh" or "bash" or "claude" or "codex"))
         {
-            Console.Error.WriteLine("Supported targets: pwsh, bash, claude");
+            Console.Error.WriteLine("Supported targets: pwsh, bash, claude, codex");
             return 2;
         }
 
@@ -322,10 +398,12 @@ internal static class Program
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PowerShell", "Microsoft.PowerShell_profile.ps1")
                 : Path.Combine(home, ".config", "powershell", "Microsoft.PowerShell_profile.ps1"),
             "bash" => Path.Combine(home, ".bashrc"),
+            "codex" => Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } codexHome ? codexHome : Path.Combine(home, ".codex"), "config.toml"),
             _ => Path.Combine(home, ".claude", "settings.json")
         };
 
         if (kind == "claude") return InstallClaudeHook(target, preview, uninstall);
+        if (kind == "codex") return AgentHooks.InstallCodexNotify(target, preview, uninstall);
         return InstallShellBlock(target, kind, preview, uninstall);
     }
 
@@ -380,16 +458,15 @@ internal static class Program
         var hooks = root["hooks"]?.AsObject() ?? new System.Text.Json.Nodes.JsonObject();
         if (!uninstall) root["hooks"] = hooks;
 
-        foreach (var (eventName, command) in new[]
+        foreach (var eventName in AgentHooks.ClaudeEvents)
         {
-            ("Notification", "termfold state \"$TERMFOLD_SESSION_ID\" blocked --attention"),
-            ("Stop", "termfold state \"$TERMFOLD_SESSION_ID\" idle")
-        })
-        {
+            var command = $"termfold hook claude {eventName}";
             var arr = hooks[eventName]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray();
             for (var i = arr.Count - 1; i >= 0; i--)
             {
-                if (arr[i]?.ToJsonString().Contains("termfold state", StringComparison.Ordinal) == true)
+                // Entries from older versions ("termfold state ...") are replaced by the hook command.
+                var text = arr[i]?.ToJsonString() ?? "";
+                if (text.Contains("termfold state", StringComparison.Ordinal) || text.Contains("termfold hook", StringComparison.Ordinal))
                     arr.RemoveAt(i);
             }
             if (!uninstall)
@@ -447,17 +524,14 @@ internal static class Program
                 Console.WriteLine(BashSnippet());
                 return 0;
             case "claude":
-                Console.WriteLine("""
-                    {
-                      "hooks": {
-                        "Notification": [{ "hooks": [{ "type": "command", "command": "termfold state \"$TERMFOLD_SESSION_ID\" blocked --attention" }] }],
-                        "Stop": [{ "hooks": [{ "type": "command", "command": "termfold state \"$TERMFOLD_SESSION_ID\" idle" }] }]
-                      }
-                    }
-                    """);
+                Console.WriteLine("{\n  \"hooks\": {\n" + string.Join(",\n", AgentHooks.ClaudeEvents.Select(e =>
+                    $"    \"{e}\": [{{ \"hooks\": [{{ \"type\": \"command\", \"command\": \"termfold hook claude {e}\" }}] }}]")) + "\n  }\n}");
+                return 0;
+            case "codex":
+                Console.WriteLine("# ~/.codex/config.toml, before any [table]:\n" + AgentHooks.CodexNotifyLine);
                 return 0;
             default:
-                Console.Error.WriteLine("Supported snippets: pwsh, bash, claude");
+                Console.Error.WriteLine("Supported snippets: pwsh, bash, claude, codex");
                 return 2;
         }
     }

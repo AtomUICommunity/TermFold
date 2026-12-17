@@ -312,6 +312,9 @@ public sealed partial class MainWindow
         var sidebarTerminals = sessionTab.Check(Localization.Strings.T("Settings.SidebarTerminals"), _settings.ShowSidebarTerminals);
         var replay = sessionTab.Check(Localization.Strings.T("Settings.Replay"), _settings.ReplayEnabled);
         var logging = sessionTab.Check(Localization.Strings.T("Settings.Logging"), _settings.LogEnabled);
+        var persistScrollback = sessionTab.Check(Localization.Strings.T("Settings.PersistScrollback"), _settings.PersistScrollback);
+        var systemNotifications = sessionTab.Check(Localization.Strings.T("Settings.SystemNotifications"), _settings.SystemNotifications);
+        var flashTaskbar = OperatingSystem.IsWindows() ? sessionTab.Check(Localization.Strings.T("Settings.FlashTaskbar"), _settings.FlashTaskbarOnAttention) : null;
         var proxy = sessionTab.Text(Localization.Strings.T("Settings.Proxy"), _settings.GlobalProxy, "http://127.0.0.1:7890");
         var regionGuardSessionButton = new Button { Content = Localization.Strings.T("Settings.RegionGuardButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         regionGuardSessionButton.Click += (_, _) => { d.Close(true); RegionGuardClick(this, new RoutedEventArgs()); };
@@ -435,6 +438,9 @@ public sealed partial class MainWindow
                 updated.GlobalHotkey = hotkeyIds[Math.Clamp(globalHotkey.SelectedIndex, 0, hotkeyIds.Length - 1)];
             }
             updated.LogEnabled = logging.IsChecked == true; updated.GlobalProxy = proxy.Text?.Trim() ?? "";
+            updated.PersistScrollback = persistScrollback.IsChecked == true;
+            updated.SystemNotifications = systemNotifications.IsChecked == true;
+            if (flashTaskbar is not null) updated.FlashTaskbarOnAttention = flashTaskbar.IsChecked == true;
             updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
             // Live apply runs on every reported change, and controls also report re-templating after a
             // theme switch: a form equal to what is saved is not a change and costs nothing.
@@ -454,12 +460,13 @@ public sealed partial class MainWindow
                 || Math.Abs(_settings.TerminalPadding - updated.TerminalPadding) > 0.01
                 || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
                 || _settings.CursorBlink != updated.CursorBlink;
-            var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled;
+            var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled
+                || _settings.PersistScrollback != updated.PersistScrollback;
             var renderingChanged = _settings.LowMemoryRendering != updated.LowMemoryRendering;
             var saveWatch = System.Diagnostics.Stopwatch.StartNew();
             _store.SaveSettings(updated); _settings = updated;
             Serilog.Log.Debug("perf settings.store {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
-            _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled);
+            _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled, updated.PersistScrollback);
             // Replay and logging are read by the host when it starts: say so at the moment it matters,
             // with the restart one click away, instead of only in the option's label.
             if (hostFlagsChanged)
@@ -802,6 +809,8 @@ public sealed partial class MainWindow
             P("Palette.Shortcuts",ShowShortcutsDialogAsync),
             P("Palette.RestartHost",RestartIdleHostAsync),
             P("Palette.ReopenClosed",ReopenLastClosedAsync),
+            P("Palette.NextAttention",JumpToNextAttentionAsync),
+            P("Palette.NewWorktree",NewWorktreeSessionAsync),
             P("Palette.RunTemplate",ShowRunTemplateDialogAsync),
             P("Palette.ManageTemplates",ShowCommandTemplatesDialogAsync),
             P("Palette.Broadcast",() => { ToggleBroadcastInput(); return Task.CompletedTask; }),

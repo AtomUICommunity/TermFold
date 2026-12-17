@@ -112,7 +112,9 @@ internal static class Program
             PipeName = pipe,
             StatePath = statePath,
             LogPath = Path.Combine(DataDirectory, "logs", VerifyMode ? "verification-host.log" : "session-host.log"),
-            ReplayEnabled = settings.ReplayEnabled, LogEnabled = settings.LogEnabled
+            ReplayEnabled = settings.ReplayEnabled, LogEnabled = settings.LogEnabled,
+            // Verification runs must not leave saved output behind in the data folder.
+            PersistScrollback = settings.PersistScrollback && !VerifyMode
         };
     }
     private static string ResolveDataDirectory()

@@ -60,7 +60,24 @@ internal static class OscVerification
         check(exitObs.AgentState == "idle" && exitObs.CommandExitCode == 2, "OSC 133;D;2 sets idle with exit code 2");
         check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]633;C\u0007")).AgentState == "working", "OSC 633;C sets working");
         check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]9;4;1;50\u0007")).Attention == false, "OSC 9;4 progress does not trigger attention");
-        check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]9;Need input\u0007")).Attention, "OSC 9 notification triggers attention");
+        var osc9 = statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]9;Need input\u0007"));
+        check(osc9.Attention && osc9.Notice == "Need input", "OSC 9 notification triggers attention and carries its text");
+        var osc777 = new OscDirectoryTracker().FeedAll(Encoding.UTF8.GetBytes("\u001b]777;notify;Claude Code;构建完成\u0007"));
+        check(osc777.Notice == "构建完成", "OSC 777 notify carries its body as the notice");
+        var osc99 = new OscDirectoryTracker().FeedAll(Encoding.UTF8.GetBytes("\u001b]99;i=1:d=0;Tests passed\u001b\\"));
+        check(osc99.Notice == "Tests passed", "OSC 99 notification carries its payload as the notice");
+        var agent = new OscDirectoryTracker().FeedAll(Encoding.UTF8.GetBytes("\u001b]7501;state=blocked;app=claude;msg=Allow Bash?\u0007"));
+        check(agent.AgentState == AgentStates.Blocked && agent.Attention && agent.AgentKind == "claude" && agent.Notice == "Allow Bash?",
+            "OSC 7501 agent status reports state, agent and message");
+        check(new OscDirectoryTracker().FeedAll(Encoding.UTF8.GetBytes("\u001b]7501;status=finished\u0007")).AgentState == AgentStates.Done,
+            "OSC 7501 understands synonyms of the agent states");
+        check(new OscDirectoryTracker().FeedAll(Encoding.UTF8.GetBytes("\u001b]9;a\u0001b\nc\u0007")).Notice == "a b c", "notices are one line without control characters");
+
+        check(TerminalText.Tail(Encoding.UTF8.GetBytes("one\r\n\u001b[31mtwo\u001b[0m\r\nprogress 10%\rprogress 99%\r\n\u001b]0;title\u0007three\r\n\r\n"), 3)
+            .SequenceEqual(["two", "progress 99%", "three"]), "read strips colours, OSC and overwritten progress lines");
+        check(TerminalText.FindUsageLimit(Encoding.UTF8.GetBytes("\u001b[1m5-hour limit reached ∙ resets 3pm\u001b[0m (Asia/Shanghai)")) == "3pm", "a Claude usage limit message is recognized");
+        check(TerminalText.FindUsageLimit(Encoding.UTF8.GetBytes("You've hit your usage limit. Try again in 2 hours 3 minutes.")) == "2 hours 3 minutes", "a Codex usage limit message is recognized");
+        check(TerminalText.FindUsageLimit(Encoding.UTF8.GetBytes("ulimit -n 1024")) is null, "ordinary output is not mistaken for a usage limit");
     }
 
     private static async Task LiveChecksAsync(Action<bool, string> check, SessionClient client, string cwd)
@@ -109,6 +126,27 @@ internal static class OscVerification
                 }
                 check(titled is not null, "host publishes the OSC title reported by the shell");
 
+                await SendInput(connection, "osc-raw " + Convert.ToBase64String(Encoding.UTF8.GetBytes("\u001b]7501;state=blocked;app=claude;msg=Allow edit?\u0007")));
+                await recording.WaitContains("OSC_RAW_DONE");
+                var blocked = await WaitForAsync(client, created.Id, s => s.AgentState == AgentStates.Blocked && s.Notice == "Allow edit?");
+                check(blocked is { AgentKind: "claude", AttentionAt: not null, NoticeAt: not null }, "host publishes OSC 7501 state, agent and notice");
+
+                var notified = await client.NotifyAsync(created.Id, "deploy finished");
+                check(notified.Notice == "deploy finished" && notified.NoticeAt > blocked!.NoticeAt, "termfold notify sets a new notice");
+                var hookReport = await client.ReportAgentAsync(new SetStateRequest(created.Id, AgentStates.Done, "hook", null, "sess-42", "codex", "All tests pass"));
+                check(hookReport is { AgentState: "done", AgentSessionId: "sess-42", AgentKind: "codex", Notice: "All tests pass" }, "an agent hook reports state, session id and message together");
+                var kept = await client.ReportAgentAsync(new SetStateRequest(created.Id, "keep", "hook", null, null, null, "Still here"));
+                check(kept.AgentState == "done" && kept.AgentSessionId == "sess-42" && kept.Notice == "Still here", "a keep report changes the notice only");
+
+                await SendInput(connection, "limit");
+                var limited = await WaitForAsync(client, created.Id, s => s.UsageLimit is not null);
+                check(limited?.UsageLimit == "3pm", "host notices an agent's usage limit in the output");
+                var working = await client.ReportAgentAsync(new SetStateRequest(created.Id, AgentStates.Working));
+                check(working.UsageLimit is null, "starting to work again clears the usage limit");
+
+                var text = await client.ReadAsync(created.Id, 20);
+                check(text.Contains("OSC_RAW_DONE") && !text.Contains('\u001b'), "termfold read returns the recent output as plain text");
+
                 var restarted = await client.RestartAsync(created.Id);
                 check(PathsEqual(restarted.WorkingDirectory, target), "restart uses the directory reported by the terminal");
                 using var child = System.Diagnostics.Process.GetProcessById(restarted.Pid);
@@ -121,6 +159,17 @@ internal static class OscVerification
             await client.StopAsync(created.Id);
             await client.DeleteAsync(created.Id);
         }
+    }
+
+    private static async Task<SessionInfo?> WaitForAsync(SessionClient client, string id, Func<SessionInfo, bool> condition)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var info = (await client.ListAsync()).Single(s => s.Id == id);
+            if (condition(info)) return info;
+            await Task.Delay(50);
+        }
+        return null;
     }
 
     private static bool PathsEqual(string? left, string? right) =>

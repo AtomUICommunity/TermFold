@@ -83,6 +83,15 @@ public sealed partial class MainWindow : ISidebarActions
         await CreateShellAsync(newWorkspace: true, explicitTool: tool);
     });
 
+    Task ISidebarActions.NewWorktreeAsync(string projectId) => Guard(async () =>
+    {
+        SaveWorkspaceSnapshot();
+        RestoreWorkspaceSnapshot(projectId);
+        _layout.SelectedProjectId = projectId;
+        _collapsedProjectIds.Remove(projectId);
+        await NewWorktreeSessionAsync();
+    });
+
     void ISidebarActions.OpenProjectFolder(string projectId)
     {
         if (_catalog.Find(projectId) is { } project) OpenProjectDirectory(project.Directory);
@@ -119,6 +128,11 @@ public sealed partial class MainWindow : ISidebarActions
 
     Task ISidebarActions.RenameWorkspaceAsync(string workspaceId) =>
         WorkspaceById(workspaceId) is { } workspace ? Guard(() => RenameWorkspaceAsync(workspace)) : Task.CompletedTask;
+
+    void ISidebarActions.MoveWorkspaceTo(string workspaceId, string targetWorkspaceId)
+    {
+        if (WorkspaceById(workspaceId) is { } workspace && WorkspaceById(targetWorkspaceId) is { } target) MoveWorkspaceTo(workspace, target);
+    }
 
     void ISidebarActions.MoveWorkspace(string workspaceId, int delta)
     {

@@ -99,7 +99,7 @@ public sealed partial class MainWindow
                 await OfferInstallAsync();
                 break;
             case UpdateStage.Available:
-                BeginDownload();
+                StartBackgroundDownload();
                 break;
             case UpdateStage.Failed:
                 if (_updates.State.Version is not null && _updates.State.HasVerifiedPayload(AppVersion.Current)) await OfferInstallAsync();
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
             {
                 if (stage == UpdateStage.Idle) Notice(Localization.Strings.F("Updates.NoUpdates", AppVersion.Current));
                 else if (stage == UpdateStage.Failed) await ConfirmAsync(Localization.Strings.T("Updates.VersionTitle"), Localization.Strings.F("Updates.CheckFailed", _updates.Error ?? Localization.Strings.T("Updates.UnknownError")));
-                else if (stage == UpdateStage.Available) await ShowUpdatePromptAsync();
+                else if (stage == UpdateStage.Available) StartBackgroundDownload();
                 return;
             }
             if (stage == UpdateStage.Available)
@@ -139,18 +139,16 @@ public sealed partial class MainWindow
         finally { _checkingUpdates = false; SetUpdateIconSpinning("CheckUpdatesButton", _updates.Stage == UpdateStage.Downloading); }
     }
 
-    private async Task ShowUpdatePromptAsync()
+    /// <summary>
+    /// A click on the update icon or the status-bar chip already says "update": download in the background
+    /// without asking. The status bar shows the progress; installing still asks first.
+    /// </summary>
+    private void StartBackgroundDownload()
     {
         if (_updates.State.Version is not { } version) return;
-        var dialog = new FormDialog(Localization.Strings.T("Updates.AvailableTitle"));
-        dialog.Note($"TermFold {version}（{_updates.State.Channel}）");
-        dialog.Note(Localization.Strings.F("Updates.DownloadHintNote", UpdateDownloadWindow.Size(_updates.State.Size)));
-        var skip = new Button { Content = Localization.Strings.T("Updates.Skip"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        skip.Click += (_, _) => { _updates.Skip(); dialog.Close(false); };
-        dialog.Add(skip);
-        dialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Updates.DownloadBtn"));
-        // Download only after the dialog is gone: a non-modal window opened from a modal one stays behind it.
-        if (await dialog.ShowDialog<bool>(this)) BeginDownload();
+        BeginDownload(showWindow: false);
+        Notice(Localization.Strings.F("Updates.DownloadingNotice", version, UpdateDownloadWindow.Size(_updates.State.Size)),
+            Localization.Strings.T("Updates.ViewProgressBtn"), () => { ShowDownloadWindow(); return Task.CompletedTask; });
     }
 
     private void BeginDownload(bool showWindow = true)
