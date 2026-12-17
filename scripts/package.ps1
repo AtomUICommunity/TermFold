@@ -256,8 +256,15 @@ depend = zlib
   # Disk image for first-time installs, with the usual drag-to-Applications shortcut.
   try { New-Item -ItemType SymbolicLink -Path (Join-Path $stage 'Applications') -Target '/Applications' | Out-Null }
   catch { Write-Warning "Skipping the Applications shortcut: $_" }
-  & hdiutil create -volname "TermFold $Version" -srcfolder $stage -ov -format UDZO "$dist/TermFold-$Version-$Runtime.dmg"
-  if ($LASTEXITCODE -ne 0) { throw 'hdiutil failed.' }
+  # hdiutil fails now and then with "Resource busy" on hosted macOS runners, while a background scan
+  # still holds the freshly written bundle. It succeeds on a retry, so try a few times before failing.
+  for ($attempt = 1; ; $attempt++) {
+    & hdiutil create -volname "TermFold $Version" -srcfolder $stage -ov -format UDZO "$dist/TermFold-$Version-$Runtime.dmg"
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($attempt -ge 5) { throw 'hdiutil failed.' }
+    Write-Warning "hdiutil failed (attempt $attempt); retrying in $(5 * $attempt)s."
+    Start-Sleep -Seconds (5 * $attempt)
+  }
 } else {
   throw "Unsupported runtime: $Runtime"
 }
