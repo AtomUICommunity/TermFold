@@ -165,8 +165,29 @@ try {
 
     # Uploads one file. Packages already present are skipped (a version's packages never change);
     # a manifest is replaced, new one first, so it is never missing.
+    # Gitee serves the OLDEST of several same-named attachments, so a replaced manifest only takes
+    # effect once every older copy is gone. Keeps the newest (highest id), deletes the rest, and fails
+    # loudly if any copy survives -- a silent failure here once pinned the channel at 0.2.50.
+    function Remove-OlderDuplicates([string]$ReleaseId, [string]$Name) {
+        $all = @(@(Invoke-Gitee -Uri "$api/releases/$ReleaseId/attach_files?per_page=100") | ForEach-Object { $_ } |
+            Where-Object { $_.name -eq $Name } | Sort-Object { [long]$_.id })
+        if ($all.Count -le 1) { return }
+        $curl = if ($IsWindows) { 'curl.exe' } else { 'curl' }
+        $sink = if ($IsWindows) { 'NUL' } else { '/dev/null' }
+        $cfg = Join-Path $work 'curl-token-del.cfg'
+        foreach ($old in $all[0..($all.Count - 2)]) {
+            # The URL, token included, goes through a config file so the token never shows in a process list.
+            Set-Content -Path $cfg -Value "url = `"$api/releases/$ReleaseId/attach_files/$($old.id)?access_token=$token`"" -NoNewline
+            $code = & $curl -sS -o $sink -w '%{http_code}' -X DELETE -K $cfg 2>&1
+            Write-Host "Deleted older $Name (id $($old.id)): HTTP $(Hide-Token "$code")"
+        }
+        Remove-Item $cfg -ErrorAction SilentlyContinue
+        $left = @(@(Invoke-Gitee -Uri "$api/releases/$ReleaseId/attach_files?per_page=100") | ForEach-Object { $_ } | Where-Object { $_.name -eq $Name })
+        if ($left.Count -ne 1) { throw "Gitee still has $($left.Count) copies of $Name in release $ReleaseId." }
+    }
+
     function Send-GiteeFile([string]$ReleaseId, [IO.FileInfo]$File) {
-        $existing = @(Invoke-Gitee -Uri "$api/releases/$ReleaseId/attach_files" | Where-Object name -eq $File.Name)
+        $existing = @(@(Invoke-Gitee -Uri "$api/releases/$ReleaseId/attach_files?per_page=100") | ForEach-Object { $_ } | Where-Object { $_.name -eq $File.Name })
         if ($existing -and $File.Extension -ne '.json') { Write-Host "$($File.Name) already on Gitee; skipping."; return }
         for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
             $size = '{0:N1} MB' -f ($File.Length / 1MB)
@@ -185,7 +206,7 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw "curl exit ${LASTEXITCODE}: $(Hide-Token ($out -join ' '))" }
                 $speed = $File.Length / 1KB / [Math]::Max($watch.Elapsed.TotalSeconds, 0.001)
                 Write-Host ("Uploaded {0} in {1:N0}s ({2:N0} KB/s)." -f $File.Name, $watch.Elapsed.TotalSeconds, $speed)
-                foreach ($old in $existing) { Invoke-Gitee -Method Delete -Uri "$api/releases/$ReleaseId/attach_files/$($old.id)" | Out-Null }
+                Remove-OlderDuplicates $ReleaseId $File.Name
                 return
             } catch {
                 Write-Warning $_.Exception.Message
@@ -203,6 +224,10 @@ try {
     if ($channelAdvanced) {
         $channelId = Get-GiteeRelease "channel-$channel" "$channel update channel" 'Machine-readable update channel mirrored from GitHub.' $true
         Send-GiteeFile $channelId (Get-Item $channelManifest)
+        # What clients actually download must be this version; anything else is a failed mirror.
+        $served = (Invoke-RestMethod "https://gitee.com/$GiteeRepository/releases/download/channel-$channel/$channel.json" -TimeoutSec 60).version
+        if ($served -ne $Version) { throw "Gitee channel-$channel serves $served, expected $Version." }
+        Write-Host "Gitee channel-$channel serves $served."
     }
     Write-Host "Mirrored $tag to https://gitee.com/$GiteeRepository/releases/tag/$tag"
 } finally {
