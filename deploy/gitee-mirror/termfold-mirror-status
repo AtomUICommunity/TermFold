@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Shows the status of the TermFold GitHub -> Gitee release mirror on this machine.
+set -euo pipefail
+
+lines=20
+follow=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -f|--follow) follow=1; shift ;;
+    -n|--lines) lines="${2:?missing line count}"; shift 2 ;;
+    -h|--help)
+      echo "Usage: termfold-mirror-status [-n LINES] [-f|--follow]"
+      exit 0
+      ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+gh_repo="${GITHUB_REPO:-AtomUICommunity/TermFold}"
+gitee_repo="${GITEE_REPO:-}"
+if [ -z "$gitee_repo" ] && [ -r /etc/termfold-mirror/gitee.env ]; then
+  gitee_repo="$(sed -n 's/^GITEE_REPO=//p' /etc/termfold-mirror/gitee.env | tail -n1 | tr -d "\"' \r")"
+fi
+gitee_repo="${gitee_repo:-yuexiaobai/term-fold}"
+
+prop() { systemctl show "$1" -p "$2" --value 2>/dev/null || true; }
+
+svc_state="$(prop termfold-gitee-mirror.service ActiveState)"
+svc_sub="$(prop termfold-gitee-mirror.service SubState)"
+svc_result="$(prop termfold-gitee-mirror.service Result)"
+svc_start="$(prop termfold-gitee-mirror.service ExecMainStartTimestamp)"
+timer_state="$(prop termfold-gitee-mirror.timer ActiveState)"
+timer_next="$(prop termfold-gitee-mirror.timer NextElapseUSecRealtime)"
+
+echo "Service: ${svc_state:-unknown} (${svc_sub:-?}, last result: ${svc_result:-?}, started: ${svc_start:-never})"
+echo "Timer:   ${timer_state:-unknown} (next: ${timer_next:-?})"
+
+fetch_ver() {
+  curl -fsSL --connect-timeout 8 --max-time 20 "$1" 2>/dev/null \
+    | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1
+}
+
+gh_ver="$(fetch_ver "https://github.com/$gh_repo/releases/download/channel-stable/stable.json" || true)"
+gt_ver="$(fetch_ver "https://gitee.com/$gitee_repo/releases/download/channel-stable/stable.json" || true)"
+if [ -n "$gh_ver" ] && [ "$gh_ver" = "$gt_ver" ]; then
+  sync_label="in sync"
+elif [ -n "$gh_ver" ] && [ -n "$gt_ver" ]; then
+  sync_label="behind"
+else
+  sync_label="unknown"
+fi
+echo "Stable:  $sync_label (GitHub: ${gh_ver:-?}, Gitee: ${gt_ver:-?}, repo: $gitee_repo)"
+echo ""
+echo "=== Recent logs ==="
+if [ "$follow" -eq 1 ]; then
+  exec journalctl -u termfold-gitee-mirror.service -n "$lines" -f
+else
+  journalctl -u termfold-gitee-mirror.service --no-pager -n "$lines"
+fi

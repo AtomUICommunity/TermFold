@@ -225,6 +225,65 @@ try {
         if ($left.Count -ne 1) { throw "Gitee still has $($left.Count) copies of $Name in release $ReleaseId." }
     }
 
+    function Invoke-CurlUpload([string]$ReleaseId, [IO.FileInfo]$File, [string]$ConfigPath, [string]$ResponsePath) {
+        $curl = if ($IsWindows) { 'curl.exe' } else { 'curl' }
+        $psi = [Diagnostics.ProcessStartInfo]::new($curl)
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        foreach ($arg in @(
+            '-S', '--fail-with-body', '-o', $ResponsePath,
+            '-X', 'POST', "$api/releases/$ReleaseId/attach_files",
+            '-K', $ConfigPath, '-F', "file=@$($File.FullName)",
+            '--max-time', "$UploadTimeoutSeconds",
+            '--speed-limit', '1024', '--speed-time', '120', '-H', 'Expect:'
+        )) { [void]$psi.ArgumentList.Add($arg) }
+
+        $proc = [Diagnostics.Process]::Start($psi)
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $errLines = [Collections.Generic.List[string]]::new()
+        $buf = [Text.StringBuilder]::new()
+        $lastLog = [Diagnostics.Stopwatch]::StartNew()
+        $lastPct = -1
+
+        $reader = $proc.StandardError
+        $charBuf = New-Object char[] 512
+        while ($true) {
+            $n = $reader.Read($charBuf, 0, $charBuf.Length)
+            if ($n -le 0) { break }
+            for ($i = 0; $i -lt $n; $i++) {
+                $ch = $charBuf[$i]
+                if ($ch -eq "`r" -or $ch -eq "`n") {
+                    if ($buf.Length -gt 0) {
+                        $line = $buf.ToString()
+                        [void]$buf.Clear()
+                        if ($line -match '^\s*(\d{1,3})\s+\S+\s+\d+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+(\S+)\s*$') {
+                            $pct = [int]$Matches[1]
+                            $eta = $Matches[2]
+                            $curSpeed = $Matches[3]
+                            if ($lastLog.Elapsed.TotalSeconds -ge 15 -or ($pct -eq 100 -and $lastPct -lt 100)) {
+                                Write-Host ("  {0}: {1}% (speed {2}/s, ETA {3})" -f $File.Name, $pct, $curSpeed, $eta)
+                                $lastLog.Restart()
+                                $lastPct = $pct
+                            }
+                        } elseif ($line -notmatch '^\s*%\s+Total\s+' -and $line -notmatch '^\s*Dload\s+Upload\s+') {
+                            $errLines.Add($line)
+                        }
+                    }
+                } else {
+                    [void]$buf.Append($ch)
+                }
+            }
+        }
+        $proc.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0) {
+            $body = if (Test-Path $ResponsePath) { Get-Content $ResponsePath -Raw -ErrorAction SilentlyContinue } else { '' }
+            $detail = (($errLines + @($stdout, $body)) | Where-Object { $_ }) -join ' '
+            throw "curl exit $($proc.ExitCode): $(Hide-Token $detail)"
+        }
+    }
+
     function Send-GiteeFile([string]$ReleaseId, [IO.FileInfo]$File) {
         $existing = @(@(Invoke-Gitee -Uri "$api/releases/$ReleaseId/attach_files?per_page=100") | ForEach-Object { $_ } | Where-Object { $_.name -eq $File.Name })
         if ($existing -and $File.Extension -ne '.json') { Write-Host "$($File.Name) already on Gitee; skipping."; return }
@@ -232,17 +291,13 @@ try {
             $size = '{0:N1} MB' -f ($File.Length / 1MB)
             Write-Host "Uploading $($File.Name) ($size), attempt $attempt..."
             $watch = [Diagnostics.Stopwatch]::StartNew()
+            $cfg = Join-Path $work 'curl-token.cfg'
+            $respFile = Join-Path $work 'curl-resp.txt'
             try {
                 # curl, as the bash mirror that worked used: Gitee rejects PowerShell's multipart encoding.
                 # The token is passed through a curl config file so it never shows in a process list.
-                $cfg = Join-Path $work 'curl-token.cfg'
                 Set-Content -Path $cfg -Value "form = `"access_token=$token`"" -NoNewline
-                $curl = if ($IsWindows) { 'curl.exe' } else { 'curl' }
-                $out = & $curl -sS --fail-with-body -X POST "$api/releases/$ReleaseId/attach_files" `
-                    -K $cfg -F "file=@$($File.FullName)" --max-time $UploadTimeoutSeconds `
-                    --speed-limit 1024 --speed-time 120 -H 'Expect:' 2>&1
-                Remove-Item $cfg -ErrorAction SilentlyContinue
-                if ($LASTEXITCODE -ne 0) { throw "curl exit ${LASTEXITCODE}: $(Hide-Token ($out -join ' '))" }
+                Invoke-CurlUpload $ReleaseId $File $cfg $respFile
                 $speed = $File.Length / 1KB / [Math]::Max($watch.Elapsed.TotalSeconds, 0.001)
                 Write-Host ("Uploaded {0} in {1:N0}s ({2:N0} KB/s)." -f $File.Name, $watch.Elapsed.TotalSeconds, $speed)
                 Remove-OlderDuplicates $ReleaseId $File.Name
@@ -250,6 +305,8 @@ try {
             } catch {
                 Write-Warning $_.Exception.Message
                 if ($attempt -lt $Attempts) { Start-Sleep -Seconds (15 * $attempt) }
+            } finally {
+                Remove-Item $cfg, $respFile -ErrorAction SilentlyContinue
             }
         }
         throw "Failed to upload $($File.Name) to Gitee after $Attempts attempts. Re-run to resume."

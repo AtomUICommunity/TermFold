@@ -27,6 +27,7 @@ id termfold-mirror >/dev/null 2>&1 || useradd --system --home-dir /var/lib/termf
 install -d -o termfold-mirror -g termfold-mirror -m 750 /var/lib/termfold-mirror
 install -d -o root -g root -m 755 /opt/termfold-mirror
 install -o root -g root -m 644 "$repo/scripts/mirror-gitee.ps1" "$repo/scripts/mirror-gitee-poll.ps1" /opt/termfold-mirror/
+install -o root -g root -m 755 "$here/termfold-mirror-status" /usr/local/bin/termfold-mirror-status
 
 install -d -o root -g root -m 700 /etc/termfold-mirror
 [ -e /etc/termfold-mirror/gitee.env ] || install -o root -g root -m 600 /dev/null /etc/termfold-mirror/gitee.env
