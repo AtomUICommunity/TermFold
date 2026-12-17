@@ -10,12 +10,16 @@ namespace TermFold.Desktop;
 /// second launch now asks the running instance to surface itself and exits.
 /// </summary>
 /// <remarks>
-/// The identity is derived from <see cref="Program.DataDirectory"/>, so the verification runs (which
-/// point TERMFOLD_DATA at an evidence folder) never collide with a real desktop or with each other.
+/// <para>The identity is derived from <see cref="Program.DataDirectory"/>, so the verification runs (which
+/// point TERMFOLD_DATA at an evidence folder) never collide with a real desktop or with each other.</para>
+/// <para>Windows claims a named mutex. Linux and macOS lock a file in the data directory instead: .NET scopes a
+/// named mutex there to the terminal SESSION, and every terminal tab, the app menu and autostart each run in
+/// their own, so two launches from different places both "owned" the mutex and both opened a window. The
+/// file lock (flock) is per file, whatever the session, and the kernel drops it if the process dies.</para>
 /// </remarks>
 internal static class SingleInstance
 {
-    private static Mutex? _mutex;
+    private static IDisposable? _claim;
     private static string _identity = "";
 
     /// <summary>Set by the main window: brought to front when another launch asks for it.</summary>
@@ -28,44 +32,73 @@ internal static class SingleInstance
     internal static bool TryAcquire()
     {
         _identity = BuildIdentity();
-        var name = OperatingSystem.IsWindows() ? @"Local\" + _identity : _identity;
-        Mutex mutex;
-        bool owned;
+        IDisposable? claim;
         try
         {
-            mutex = new Mutex(initiallyOwned: true, name, out owned);
+            claim = TryClaim();
         }
         catch (UnauthorizedAccessException)
         {
             // Another user already owns this name; their window is not ours to surface.
             return false;
         }
-        if (!owned)
+        if (claim is null)
         {
-            mutex.Dispose();
             // An older updater (<=0.2.6) held SingleInstance during its 8s health check of the new build.
-            // If an updater process is running from Updates/, wait for it to finish and release the mutex
+            // If an updater process is running from Updates/, wait for it to finish and release the claim
             // instead of signalling its dummy pipe and exiting (which triggers a rollback).
             if (!IsUpdaterRunning() && SignalRunningInstance()) return false;
             var attempts = IsUpdaterRunning() ? 80 : 20;
-            for (var attempt = 0; attempt < attempts && !owned; attempt++)
+            for (var attempt = 0; attempt < attempts && claim is null; attempt++)
             {
                 Thread.Sleep(150);
-                mutex = new Mutex(initiallyOwned: true, name, out owned);
-                if (!owned) mutex.Dispose();
+                claim = TryClaim();
             }
-            if (!owned) return false;
+            if (claim is null) return false;
         }
-        _mutex = mutex;
+        _claim = claim;
         _ = Task.Run(ListenAsync);
         return true;
+    }
+
+    /// <summary>The ownership claim for this data directory, or null when another process holds it.</summary>
+    private static IDisposable? TryClaim()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var mutex = new Mutex(initiallyOwned: true, @"Local\" + _identity, out var owned);
+            if (owned) return mutex;
+            mutex.Dispose();
+            return null;
+        }
+        return TryLockFile(LockFilePath);
+    }
+
+    /// <summary>The lock file Linux and macOS claim; it lives in the data directory it guards.</summary>
+    internal static string LockFilePath => Path.Combine(Program.DataDirectory, "ui.lock");
+
+    /// <summary>
+    /// An exclusive lock on <paramref name="path"/>, or null when another process holds it. FileShare.None is
+    /// flock(LOCK_EX | LOCK_NB) on Unix: the kernel releases it when the process exits, even after a crash, so
+    /// a stale file never blocks a start.
+    /// </summary>
+    internal static FileStream? TryLockFile(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Drops the ownership claim as the process exits so the next launch can take it.</summary>
     internal static void Release()
     {
-        _mutex?.Dispose();
-        _mutex = null;
+        _claim?.Dispose();
+        _claim = null;
     }
 
     private static bool IsUpdaterRunning()

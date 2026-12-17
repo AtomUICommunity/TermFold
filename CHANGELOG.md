@@ -4,6 +4,9 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.62 - 2026-12-18
+- Launching TermFold from another terminal tab, the app menu or autostart on Linux and macOS now brings the existing window to the front instead of opening a second one
+
 ## 0.2.61 - 2026-12-18
 - Every shortcut can be changed: a command can have several keys or none, including copy and paste inside the terminal, Ctrl+Alt+1..8, Alt+Enter and the Enter / Ctrl+Enter / Esc keys of an exited pane; key hints across the app follow your bindings, and the shortcut editor adds, removes, filters and resets per row
 - Right-clicking in a program that uses the mouse (Claude Code) leaves the click to the program: copy or paste happens there without TermFold's pane menu also opening
