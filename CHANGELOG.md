@@ -4,6 +4,20 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.61 - 2026-12-18
+- Every shortcut can be changed: a command can have several keys or none, including copy and paste inside the terminal, Ctrl+Alt+1..8, Alt+Enter and the Enter / Ctrl+Enter / Esc keys of an exited pane; key hints across the app follow your bindings, and the shortcut editor adds, removes, filters and resets per row
+- Right-clicking in a program that uses the mouse (Claude Code) leaves the click to the program: copy or paste happens there without TermFold's pane menu also opening
+- Jump to the next terminal waiting for you with Ctrl+Shift+J (⇧⌘U on macOS); projects show how many terminals wait, and the inbox shows the agent's own question
+- Notifications on Windows, macOS and Linux; clicking one opens that terminal, and the taskbar button flashes when an agent needs an answer (both can be turned off in Settings)
+- Resume an agent's conversation after it exits or after a restart: Claude Code and Codex panes get a Resume button and Ctrl+Enter
+- Terminal output survives a reboot: recent output is restored above the new session (on by default, can be turned off)
+- A usage limit an agent prints (Claude Code, Codex) shows on its pane with the time it resets
+- `termfold integration install claude` / `codex` reports agent state through hooks; new `termfold read`, `termfold notify` and `termfold new --split`; OSC 777 and OSC 7501 are understood
+- New terminal in a Git worktree, with a prompt to clean it up after the last terminal closes; uncommitted files and unmerged commits are kept
+- Layout templates keep the whole split tree with each pane's tool and folder, and can be imported and exported
+- Drag a pane's title bar to swap panes or split beside another one; drag workspaces in the sidebar to reorder them
+- Clicking the update icon downloads the update in the background without a dialog
+
 ## 0.2.60 - 2026-12-17
 - Less memory: switching and reopening workspaces no longer makes memory climb; with four terminals it settles about 50 MB lower than before
 - Low memory mode (Settings > Appearance, Windows): draws the window without the GPU for about a third less memory, at a little more CPU; applies after reopening TermFold, and window materials are unavailable while it is on
