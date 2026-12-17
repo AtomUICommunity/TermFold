@@ -26,9 +26,9 @@ foreach ($required in @(
   "TermFold-$Version-linux-x64.deb",
   "TermFold-$Version-linux-x64.rpm",
   "TermFold-$Version-linux-x64.pkg.tar.zst",
-  "TermFold-$Version-linux-x64.tar.gz",
-  "TermFold-$Version-osx-arm64.dmg",
-  "TermFold-$Version-osx-arm64.tar.gz"
+  "TermFold-$Version-linux-x64.tar.gz"
+  # macOS packages are optional: they build in a separate job (release.yml package-macos) that may
+  # fail or finish later without holding up the Windows/Linux release.
 )) {
   if ($required -notin $assets.fileName) { throw "Missing required package: $required" }
 }

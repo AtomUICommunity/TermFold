@@ -1,0 +1,86 @@
+name: Package one runtime
+# Called by release.yml once per runtime, so a runtime whose runners are scarce (macOS arm64) can
+# fail or wait without holding up the others.
+on:
+  workflow_call:
+    inputs:
+      os: { required: true, type: string }
+      runtime: { required: true, type: string }
+      version: { required: true, type: string }
+# A called workflow does not inherit the caller's env.
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ inputs.runtime }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-${{ inputs.runtime }}-
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          # rpmbuild builds the Fedora/RHEL package, zstd compresses the Arch package and
+          # libarchive-tools supplies the bsdtar that writes its .MTREE index.
+          sudo apt-get install -y --no-install-recommends rpm zstd libarchive-tools clang zlib1g-dev
+      - name: Warm up and restore
+        shell: pwsh
+        run: |
+          dotnet --info
+          # Restore with the target RID. The desktop publish drives the CLI and the session host through
+          # raw MSBuild tasks that never restore, so a RID-less restore only shows up as NETSDK1047 in the
+          # middle of packaging. Restoring per RID here turns that into a failure after ten seconds.
+          dotnet restore TermFold.slnx -r ${{ inputs.runtime }}
+      - name: Publish Native AOT desktop, session host and CLI
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: ./scripts/publish.ps1 -Runtime ${{ inputs.runtime }} -Aot -Version $env:RELEASE_VERSION
+      - name: Smoke test published Native AOT session host
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $hostPath = Join-Path $PWD "artifacts/TermFold-${{ inputs.runtime }}-aot/host/TermFold.SessionHost$suffix"
+          # The suite chains dozens of timing-sensitive PTY checks; a loaded shared runner can stall past a
+          # wait even when the product is healthy. Three attempts keep a congested runner from failing the build.
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- $hostPath
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw 'Session smoke tests failed three times.' }
+            Write-Host "Smoke attempt $attempt failed; retrying."
+            Start-Sleep -Seconds 10
+          }
+      - name: Verify Windows Native AOT session lifecycle and slow readers
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $hostPath = (Resolve-Path 'artifacts/TermFold-${{ inputs.runtime }}-aot/host/TermFold.SessionHost.exe').Path
+          $before = (Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash
+          dotnet run --project tests/HostRace -c Release --artifacts-path tests/HostRace/obj/race -- $hostPath
+          if ($LASTEXITCODE -ne 0) { throw 'Native AOT session regression failed.' }
+          if ((Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash -ne $before) { throw 'Published host changed during verification.' }
+      - name: Build installer and checksums
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: ./scripts/package.ps1 -Runtime ${{ inputs.runtime }} -Aot -SkipPublish -Version $env:RELEASE_VERSION
+      - uses: actions/upload-artifact@v6
+        with:
+          name: packages-${{ inputs.runtime }}
+          path: artifacts/releases/${{ inputs.version }}/packages/*
+          if-no-files-found: error

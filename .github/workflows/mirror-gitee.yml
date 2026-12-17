@@ -27,9 +27,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mirror:
+    # 'failure' too: a macOS-only failure leaves the Windows/Linux release published. The script
+    # checks the GitHub release and channel itself and does nothing harmful when publish failed.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ${{ inputs.runner || vars.GITEE_MIRROR_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60

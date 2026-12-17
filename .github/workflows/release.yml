@@ -27,6 +27,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: ./scripts/get-version.ps1 -Tag $env:RELEASE_TAG -GithubOutput
+  # Windows and Linux are what the release and the update channel wait for.
   package:
     needs: version
     strategy:
@@ -38,77 +39,21 @@ jobs:
           # One linux-x64 build feeds the deb, rpm, pacman and portable tarball packages.
           - os: ubuntu-24.04
             runtime: linux-x64
-          # macos-latest is Apple Silicon.
-          - os: macos-latest
-            runtime: osx-arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
-      - name: Cache NuGet packages
-        uses: actions/cache@v5
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ matrix.runtime }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-${{ matrix.runtime }}-
-      - name: Install Linux packaging tools
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          # rpmbuild builds the Fedora/RHEL package, zstd compresses the Arch package and
-          # libarchive-tools supplies the bsdtar that writes its .MTREE index.
-          sudo apt-get install -y --no-install-recommends rpm zstd libarchive-tools clang zlib1g-dev
-      - name: Warm up and restore
-        shell: pwsh
-        run: |
-          dotnet --info
-          # Restore with the target RID. The desktop publish drives the CLI and the session host through
-          # raw MSBuild tasks that never restore, so a RID-less restore only shows up as NETSDK1047 in the
-          # middle of packaging. Restoring per RID here turns that into a failure after ten seconds.
-          dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
-      - name: Publish Native AOT desktop, session host and CLI
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: ./scripts/publish.ps1 -Runtime ${{ matrix.runtime }} -Aot -Version $env:RELEASE_VERSION
-      - name: Smoke test published Native AOT session host
-        shell: pwsh
-        run: |
-          $suffix = if ($IsWindows) { '.exe' } else { '' }
-          $hostPath = Join-Path $PWD "artifacts/TermFold-${{ matrix.runtime }}-aot/host/TermFold.SessionHost$suffix"
-          # The suite chains dozens of timing-sensitive PTY checks; a loaded shared runner can stall past a
-          # wait even when the product is healthy. Three attempts keep a congested runner from failing the build.
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- $hostPath
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 3) { throw 'Session smoke tests failed three times.' }
-            Write-Host "Smoke attempt $attempt failed; retrying."
-            Start-Sleep -Seconds 10
-          }
-      - name: Verify Windows Native AOT session lifecycle and slow readers
-        if: runner.os == 'Windows'
-        timeout-minutes: 10
-        shell: pwsh
-        run: |
-          $hostPath = (Resolve-Path 'artifacts/TermFold-${{ matrix.runtime }}-aot/host/TermFold.SessionHost.exe').Path
-          $before = (Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash
-          dotnet run --project tests/HostRace -c Release --artifacts-path tests/HostRace/obj/race -- $hostPath
-          if ($LASTEXITCODE -ne 0) { throw 'Native AOT session regression failed.' }
-          if ((Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash -ne $before) { throw 'Published host changed during verification.' }
-      - name: Build installer and checksums
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: ./scripts/package.ps1 -Runtime ${{ matrix.runtime }} -Aot -SkipPublish -Version $env:RELEASE_VERSION
-      - uses: actions/upload-artifact@v6
-        with:
-          name: packages-${{ matrix.runtime }}
-          path: artifacts/releases/${{ needs.version.outputs.version }}/packages/*
-          if-no-files-found: error
+    uses: ./.github/workflows/package.yml
+    with:
+      os: ${{ matrix.os }}
+      runtime: ${{ matrix.runtime }}
+      version: ${{ needs.version.outputs.version }}
+  # macOS (Apple Silicon; not yet verified on hardware) builds on its own: GitHub's macOS arm64 runners
+  # are often unavailable for 15 minutes, and that must not hold up or fail the Windows/Linux release.
+  # Its packages are added to the release afterwards (publish-macos) and are not in the update manifest.
+  package-macos:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with:
+      os: macos-latest
+      runtime: osx-arm64
+      version: ${{ needs.version.outputs.version }}
   publish:
     needs: [version, package]
     runs-on: ubuntu-24.04
@@ -119,7 +64,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
-          pattern: packages-*
+          # Windows and Linux only: macOS packages join the release later, in publish-macos.
+          pattern: packages-{win,linux}-*
           path: artifacts/releases/${{ needs.version.outputs.version }}/packages
           merge-multiple: true
       - name: Generate channel manifest
@@ -191,3 +137,22 @@ jobs:
             gh release edit $tag --repo $env:GITHUB_REPOSITORY --latest
             if ($LASTEXITCODE -ne 0) { throw 'Latest stable release update failed.' }
           }
+  publish-macos:
+    needs: [version, publish, package-macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: packages-osx-arm64
+          path: macos
+      - name: Add macOS packages to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $files = @(Get-ChildItem macos -File | ForEach-Object FullName)
+          gh release upload "v$env:RELEASE_VERSION" @files --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'macOS package upload failed.' }
