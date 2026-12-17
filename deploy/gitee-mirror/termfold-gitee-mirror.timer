@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for new TermFold releases to mirror to Gitee every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

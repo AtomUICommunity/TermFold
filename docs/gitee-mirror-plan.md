@@ -13,6 +13,17 @@ v0.2.51 的实测结果说明，这条路在 GitHub 托管的 runner 上走不�
 
 GitHub 上的发布不受影响。下面两个方案的共同点是：**上传这一步要在国内网络里做。**
 
+## 现状：阿里云服务器定时轮询（已部署）
+
+已在国内的阿里云服务器（Ubuntu）上部署，取代下面两个方案。GitHub 不向服务器推送任何东西，服务器只主动拉取，所以不涉及公开仓库自托管 runner 的风险。
+
+- systemd 定时器 `termfold-gitee-mirror.timer` 每 10 分钟运行一次 `scripts/mirror-gitee-poll.ps1`：比较 GitHub 与 Gitee 上 `channel-stable/stable.json` 的版本，不一致时运行 `scripts/mirror-gitee.ps1` 同步该版本。失败了下一轮会重试，已传的文件会跳过。
+- 读 GitHub 走公开 API 和下载地址，不需要 GitHub 令牌。服务器到 GitHub 的单连接下载只有约 10 KB/s，脚本有 `aria2c` 时用 16 个并发连接，实测约 135 KB/s。
+- Gitee 令牌只存在服务器的 `/etc/termfold-mirror/gitee.env`（root 600），由 systemd 读入后交给专用的 `termfold-mirror` 用户运行；服务在令牌写入前不会启动。
+- 安装或更新：把仓库（至少 `scripts/` 和 `deploy/gitee-mirror/`）放到服务器上，以 root 运行 `bash deploy/gitee-mirror/install.sh`。改了镜像脚本后重新运行它即可部署新版本。
+- 查看运行情况：`systemctl list-timers termfold-gitee-mirror.timer`、`journalctl -u termfold-gitee-mirror -n 100`；立即运行：`systemctl start termfold-gitee-mirror.service`。
+- `.github/workflows/mirror-gitee.yml` 改为只能手动触发，用于补传某个版本，避免与服务器同时上传。
+
 ## 方案一：国内机器手动运行镜像脚本
 
 发版后，维护者在国内的电脑上运行一个本地脚本（计划为 `scripts/mirror-gitee.ps1`，尚未实现），完成和 `mirror-gitee` job 相同的工作。

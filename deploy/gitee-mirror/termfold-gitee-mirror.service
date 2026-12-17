@@ -1,0 +1,24 @@
+[Unit]
+Description=Mirror TermFold releases from GitHub to Gitee
+Wants=network-online.target
+After=network-online.target
+# Does nothing until the Gitee token is written (see install.sh).
+ConditionFileNotEmpty=/etc/termfold-mirror/gitee.env
+
+[Service]
+Type=oneshot
+User=termfold-mirror
+Group=termfold-mirror
+# GITEE_TOKEN=..., and optionally GITEE_REPO=owner/repo. systemd reads it as root; the file is root-only.
+EnvironmentFile=/etc/termfold-mirror/gitee.env
+WorkingDirectory=/var/lib/termfold-mirror
+Environment=HOME=/var/lib/termfold-mirror
+Environment=POWERSHELL_TELEMETRY_OPTOUT=1
+ExecStart=/opt/microsoft/powershell/7/pwsh -NoProfile -NonInteractive -File /opt/termfold-mirror/mirror-gitee-poll.ps1
+# A Windows package is ~50 MB; give a slow upload time, but never let a run hang forever.
+TimeoutStartSec=2h
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/termfold-mirror

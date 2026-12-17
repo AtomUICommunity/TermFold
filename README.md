@@ -6,7 +6,7 @@
 
 **A cross-platform, multi-agent terminal workspace where every pane is an isolated persistent session.**
 
-Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · Built with **.NET 10**, **Avalonia 12**, **AtomUI 6.3.3** (Ant Design tokens, zero FluentTheme), and an isolated PTY session host.
+Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · Built with **.NET 10**, **Avalonia 12**, **AtomUI 6.3.5** (Ant Design tokens, zero FluentTheme), and an isolated PTY session host.
 
 [![Validate](https://github.com/AtomUICommunity/TermFold/actions/workflows/ci.yml/badge.svg)](https://github.com/AtomUICommunity/TermFold/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/AtomUICommunity/TermFold?label=release)](https://github.com/AtomUICommunity/TermFold/releases/latest)
@@ -45,6 +45,8 @@ Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · B
   Organize work by project directory and workspace tabs with recursive vertical/horizontal splits, tiling presets (`grid` / `tall` / `fat`), named layout templates, resume-on-restart (`ResumeArguments`), three-scope command templates, and opt-in workspace broadcast input.
 - **Official AtomUI Desktop Experience**  
   Built natively on [AtomUI](https://github.com/AtomUICommunity/AtomUI) with Ant Design design tokens, five colour presets in light/dark compact density, customisable keybindings with Windows Terminal parity, live **English / 简体中文 / 繁體中文** switching, single-instance guard, native Windows system tray (`Shell_NotifyIcon`), and **Native AOT** release builds.
+- **Prompt Themes Work Out of the Box**  
+  Ships the Nerd Fonts symbol font, so Oh My Posh, Starship and Powerline prompts draw their icons with no font installed. A Nerd Font you install yourself is used first, and every font can be overridden in Settings.
 
 ### Installation
 
@@ -55,6 +57,8 @@ Download the latest packages from [GitHub Releases](https://github.com/AtomUICom
 | **Windows 10/11 (x64)** | `TermFold-<ver>-win-x64-setup.exe` | Per-user installer (English & Simplified Chinese). The `.zip` asset is used by the built-in self-updater. |
 | **Linux (x64)** | `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` | Native packages for Debian/Ubuntu, Fedora/RHEL, Arch, or portable tarball (`./TermFold`). |
 | **macOS 12+ (arm64 / x64)** | `TermFold-<ver>-osx-<arch>.dmg` · `.tar.gz` | Use `osx-arm64` for Apple Silicon or `osx-x64` for Intel. Drag **TermFold** into Applications. |
+
+**Mainland China:** the Windows self-update package is mirrored to [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases) within minutes of each release. The built-in updater checks Gitee and GitHub together and downloads from Gitee when both have the same version, so updates stay fast without any setting. Installers for a first install are on GitHub.
 
 > **Security note:** Release binaries are currently unsigned; follow your OS security prompt policy. Packages are built with Native AOT and require no separate .NET runtime. Keep `host/`, `cli/`, and native libraries alongside the main executable.
 
@@ -97,13 +101,15 @@ Default Windows / Linux bindings (custom bindings in Settings take priority). On
 
 | Component | Responsibility |
 | --- | --- |
-| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.3.3 desktop UI, standalone controls (`SidebarPanel`, `TerminalPaneView`), settings, localization, updater |
+| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.3.5 desktop UI, standalone controls (`SidebarPanel`, `TerminalPaneView`), view models (CommunityToolkit.Mvvm, compiled bindings), settings, localization, updater |
 | `src/TermFold.SessionHost` | Isolated persistent PTY host, bounded replay buffer, OSC parser, event mailbox, optional `ProxyGuard` |
 | `src/TermFold.Sessions` | Named-pipe / Unix-socket client, Protocol v2 event subscription, PTY stream adapter |
 | `src/TermFold.Protocol` | Versioned (v2) JSON-lines protocol, structured error codes, AOT source-generated JSON context |
 | `src/TermFold.Data` | SQLite configuration/layout store, environment inheritance, Git status service, update installer primitives |
 | `src/TermFold.Cli` | `termfold` CLI control plane & hook integration installer |
+| `tests/TermFold.Tests` | xUnit unit tests: project catalog, sidebar view model, command palette, update sources, session policy, localization and themes |
 | `tests/TermFold.Smoke` | End-to-end PTY lifecycle, reconnect, OSC tracking, and protocol regression runner |
+| `deploy/gitee-mirror` | Server-side GitHub → Gitee release mirror (systemd timer) |
 
 ### Build & Verification
 
@@ -115,13 +121,13 @@ Requires **PowerShell 7** and **.NET 10 SDK** (`10.0.403+` for Native AOT). For 
 
 # Build solution & run verification suites
 dotnet build TermFold.slnx -c Release
+dotnet test tests/TermFold.Tests -c Release
 dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
 dotnet run --project tests/GitChecks -c Release
 dotnet run --project tests/ProxyChecks -c Release
-dotnet run --project tests/PaletteChecks -c Release
 dotnet run --project tests/MacShortcutChecks -c Release
 dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$PWD/src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost.exe"
-./scripts/verify-ui.ps1 -Configuration Release
+./scripts/verify-ui.ps1 -Configuration Release   # add -RealInput to also drive the real mouse and keyboard (hands off meanwhile)
 
 # Native AOT publish & package (Windows x64 example)
 ./scripts/publish.ps1 -Runtime win-x64 -Aot
@@ -132,7 +138,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 - **Session recovery**: Reopening the UI reattaches to running sessions. After a reboot or host crash, TermFold restores launch specs and layout geometry, not process memory. Damaged history files are backed up locally as `*.invalid-<id>` before replacement (treat backups as private).
 - **Platform notes**: Windows desktop acceptance runs in CI; macOS Command mappings pass automated key-map tests, while physical Mac title bar / gesture verification is tracked in [macOS Keyboard Guide](docs/macos-keyboard.md).
-- **Documentation**: [Architecture Review](docs/architecture-review.md) · [AtomUI Migration](docs/atomui-migration.md) · [Optimization Backlog](docs/optimization-backlog.md) · [Roadmap](docs/roadmap.md) · [Proxy Guard](docs/proxy-guard.md) · [i18n Plan](docs/i18n-plan.md) · [Release Process](scripts/RELEASING.md)
+- **Documentation**: [Architecture Review](docs/architecture-review.md) · [AtomUI Migration](docs/atomui-migration.md) · [Optimization Backlog](docs/optimization-backlog.md) · [Roadmap](docs/roadmap.md) · [Proxy Guard](docs/proxy-guard.md) · [i18n Plan](docs/i18n-plan.md) · [Release Process](scripts/RELEASING.md) · [Gitee Mirror](docs/gitee-mirror-plan.md)
 
 ---
 
@@ -140,7 +146,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 ### 项目简介
 
-**TermFold** 是 [AtomUICommunity](https://github.com/AtomUICommunity) 生态下的跨平台多 Agent 终端工作台，基于 **.NET 10**、**Avalonia 12** 与官方 **AtomUI 6.3.3**（Ant Design Design Tokens，零 FluentTheme）构建。
+**TermFold** 是 [AtomUICommunity](https://github.com/AtomUICommunity) 生态下的跨平台多 Agent 终端工作台，基于 **.NET 10**、**Avalonia 12** 与官方 **AtomUI 6.3.5**（Ant Design Design Tokens，零 FluentTheme）构建。
 
 与传统标签页终端不同，TermFold 通过独立的后台会话宿主（`TermFold.SessionHost`）将界面与 PTY 进程解耦，借助标准 OSC 转义序列感知每个窗格的命令与 Agent 状态，并提供可编程的 `termfold` CLI 控制面，让脚本与 AI Agent 无需截屏即可观测和编排终端会话。
 
@@ -156,6 +162,8 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
   按项目目录与工作区组织会话，支持递归嵌套分屏、平铺预设（`grid` / `tall` / `fat`）、命名布局模板、退出续接（`ResumeArguments`）、三级作用域命令模板以及按需开启的工作区广播输入。
 - **原生 AtomUI 桌面体验**  
   采用官方 AtomUI 控件与 5 套 Ant Design Token 配色方案（深色 / 浅色紧凑密度），内置 Windows Terminal 习惯键位与自定义改绑、**简体中文 / 繁体中文 / English** 实时切换、按数据目录单实例唤起、Windows 原生托盘菜单（`Shell_NotifyIcon`）及全平台 **Native AOT** 发布包。
+- **提示符主题开箱即用**  
+  内置 Nerd Fonts 图标字体，Oh My Posh、Starship、Powerline 提示符无需另装字体即可正常显示图标；已自行安装的 Nerd Font 优先使用，所有字体均可在设置中更换。
 
 ### 安装方式
 
@@ -166,6 +174,8 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 | **Windows 10/11 (x64)** | `TermFold-<ver>-win-x64-setup.exe` | 按当前用户安装（支持简体中文与英语）；`.zip` 包用于内置自更新。 |
 | **Linux (x64)** | `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` | 分别对应 Debian/Ubuntu、Fedora/RHEL、Arch 原生包，或便携解压运行 `./TermFold`。 |
 | **macOS 12+ (arm64 / x64)** | `TermFold-<ver>-osx-<arch>.dmg` · `.tar.gz` | Apple Silicon 选 `osx-arm64`，Intel 选 `osx-x64`，拖入「应用程序」即可。 |
+
+**国内用户**：每次发版后几分钟内，Windows 自更新包会同步到 [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases)。内置更新程序同时检查 Gitee 与 GitHub，版本相同时从 Gitee 下载，无需任何设置。首次安装的安装包请从 GitHub 下载。
 
 > **安全提示**：当前发布包尚未进行系统级代码签名，请按系统安全策略放行。发布包均以 Native AOT 编译，无需额外安装 .NET 运行时，但请保持 `host/`、`cli/` 及原生库与主程序同目录存放。
 
@@ -208,13 +218,15 @@ termfold restart <session-id> --resume
 
 | 模块 | 职责 |
 | --- | --- |
-| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.3.3 桌面主程序、独立控件（`SidebarPanel`、`TerminalPaneView`）、设置、三语本地化与自更新 |
+| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.3.5 桌面主程序、独立控件（`SidebarPanel`、`TerminalPaneView`）、视图模型（CommunityToolkit.Mvvm，编译期绑定）、设置、三语本地化与自更新 |
 | `src/TermFold.SessionHost` | 独立持久化 PTY 宿主、有界回放缓冲、OSC 解析、事件队列与可选 `ProxyGuard` |
 | `src/TermFold.Sessions` | 命名管道 / Unix Socket 客户端、Protocol v2 事件订阅、PTY 流适配 |
 | `src/TermFold.Protocol` | Protocol v2 JSON-lines 协议、结构化错误码与 Native AOT 源生成序列化上下文 |
 | `src/TermFold.Data` | SQLite 配置与布局存储、环境变量继承解析、Git 状态服务与更新文件替换原语 |
 | `src/TermFold.Cli` | `termfold` CLI 控制面与 Shell / Agent Hook 安装器 |
+| `tests/TermFold.Tests` | xUnit 单元测试：项目目录、侧边栏视图模型、命令面板、更新源、会话策略、本地化与主题 |
 | `tests/TermFold.Smoke` | 真实 PTY 生命周期、断线重连、OSC 解析与协议回归验证套件 |
+| `deploy/gitee-mirror` | 服务器端 GitHub → Gitee 发布包镜像（systemd 定时器） |
 
 ### 本地构建与验证
 
@@ -226,13 +238,13 @@ termfold restart <session-id> --resume
 
 # 编译解决方案并运行回归验证
 dotnet build TermFold.slnx -c Release
+dotnet test tests/TermFold.Tests -c Release
 dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
 dotnet run --project tests/GitChecks -c Release
 dotnet run --project tests/ProxyChecks -c Release
-dotnet run --project tests/PaletteChecks -c Release
 dotnet run --project tests/MacShortcutChecks -c Release
 dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$PWD/src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost.exe"
-./scripts/verify-ui.ps1 -Configuration Release
+./scripts/verify-ui.ps1 -Configuration Release   # 加 -RealInput 会同时用真实鼠标键盘验证（期间请勿操作电脑）
 
 # Native AOT 发布与打包（以 Windows x64 为例）
 ./scripts/publish.ps1 -Runtime win-x64 -Aot
@@ -243,7 +255,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 - **会话恢复与限制**：连接中断时重开界面即可重连运行中的会话；系统重启或宿主异常退出后可恢复启动配置与分屏布局，无法恢复进程内存。若历史文件包含损坏记录，替换前会自动备份为同目录 `*.invalid-<id>`（包含路径/环境信息，请勿公开）。
 - **平台验证说明**：Windows 桌面验收已接入 CI；macOS Command 键位已通过自动化映射测试，真机标题栏与手势验收进度见 [macOS 键位指南](docs/macos-keyboard.md)。
-- **文档导航**：[架构评审](docs/architecture-review.md) · [AtomUI 迁移](docs/atomui-migration.md) · [优化清单](docs/optimization-backlog.md) · [版本规划](docs/roadmap.md) · [代理预检说明](docs/proxy-guard.md) · [多语言方案](docs/i18n-plan.md) · [发布流程](scripts/RELEASING.md)
+- **文档导航**：[架构评审](docs/architecture-review.md) · [AtomUI 迁移](docs/atomui-migration.md) · [优化清单](docs/optimization-backlog.md) · [版本规划](docs/roadmap.md) · [代理预检说明](docs/proxy-guard.md) · [多语言方案](docs/i18n-plan.md) · [发布流程](scripts/RELEASING.md) · [Gitee 镜像](docs/gitee-mirror-plan.md)
 
 ---
 

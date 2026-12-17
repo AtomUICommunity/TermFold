@@ -255,6 +255,12 @@ public sealed partial class MainWindow
             if (session is null) return;
             var name = editor.Text?.Trim();
             var shown = DisplayPaneTitle(session);
+            if (name is { Length: > DisplayNames.MaxLength })
+            {
+                Notice(Localization.Strings.F("Name.TooLongErr", DisplayNames.MaxLength), true);
+                editor.Text = shown;
+                return;
+            }
             if (string.IsNullOrWhiteSpace(name) || name == shown)
             {
                 editor.Text = shown;

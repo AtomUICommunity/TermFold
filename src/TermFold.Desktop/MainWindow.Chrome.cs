@@ -112,9 +112,11 @@ public sealed partial class MainWindow
         {
             e.Handled = true;
             RenderNavigation();
-            if (TryFind<StackPanel>("ProjectList") is { } list)
+            if (TryFind<ItemsControl>("ProjectList") is { } list)
             {
-                var first = list.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsVisible);
+                // Rows are created on the next layout pass; run it so the first one can take focus now.
+                list.UpdateLayout();
+                var first = list.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible);
                 first?.Focus();
             }
         }

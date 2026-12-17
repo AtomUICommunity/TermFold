@@ -3,7 +3,7 @@ using AtomUI.Desktop.Controls;
 using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
-using TermFold.Data;
+using TermFold.Data;
 using TermFold.Protocol;
 
 namespace TermFold.Desktop;
@@ -65,9 +65,8 @@ public sealed partial class MainWindow
         dialog.Note(Localization.Strings.T("Workspace.RenameNote"));
         dialog.Actions(async () =>
         {
-            var value = (name.Text ?? "").Trim();
+            var value = DisplayNames.Check(name.Text);
             if (value.Length == 0) throw new ArgumentException(Localization.Strings.T("Workspace.NameEmptyErr"));
-            if (value.Length > 60) throw new ArgumentException(Localization.Strings.T("Workspace.NameTooLongErr"));
             await ApplyWorkspaceRenameAsync(workspace, value);
         });
         await dialog.ShowDialog<bool>(this);
@@ -76,9 +75,10 @@ public sealed partial class MainWindow
     /// <summary>Renames a workspace in the tab bar, the sidebar and the persisted layout.</summary>
     internal async Task ApplyWorkspaceRenameAsync(WorkspacePaneState workspace, string name)
     {
+        name = DisplayNames.Check(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (!_layout.WorkspaceTabs.Contains(workspace)) return;
-        workspace.Name = name.Trim();
+        workspace.Name = name;
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
     }
 
@@ -130,71 +130,16 @@ public sealed partial class MainWindow
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
 
-    private ContextMenu CreateProjectContextMenu(ProjectProfile project)
-    {
-        var open = new MenuItem { Header = Localization.Strings.T("Project.Menu.Open"), Icon = ThemeTokens.Icon(AntDesignIconKind.FolderOpenOutlined) };
-        open.Click += (_, _) => OpenProjectDirectory(project.Directory);
-        var create = new MenuItem { Header = Localization.Strings.T("Project.Menu.NewWorkspace"), Icon = ThemeTokens.Icon(AntDesignIconKind.PlusOutlined) };
-        create.Click += async (_, _) => await Guard(async () => { SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); await CreateShellAsync(newWorkspace: true); });
-        var newWithTool = new MenuItem { Header = Localization.Strings.T("Project.Menu.NewWithTool"), Icon = ThemeTokens.Icon(AntDesignIconKind.CodeOutlined) };
-        foreach (var (_, label, preset) in BuildDefaultShellChoices())
-        {
-            var captured = preset;
-            var item = new MenuItem { Header = label };
-            item.Click += async (_, _) => await Guard(async () =>
-            {
-                SaveWorkspaceSnapshot();
-                RestoreWorkspaceSnapshot(project.Id);
-                await CreateShellAsync(newWorkspace: true, explicitTool: captured);
-            });
-            newWithTool.Items.Add(item);
-        }
-        var settings = new MenuItem { Header = Localization.Strings.T("Project.Menu.Settings"), Icon = ThemeTokens.Icon(AntDesignIconKind.SettingOutlined) };
-        settings.Click += (_, _) =>
-        {
-            if (_layout.SelectedProjectId != project.Id)
-            {
-                SaveWorkspaceSnapshot();
-                RestoreWorkspaceSnapshot(project.Id);
-                SaveLayout(); RenderNavigation(); _ = RenderWorkspaceAsync();
-            }
-            ProjectSettingsClick(this, new Avalonia.Interactivity.RoutedEventArgs());
-        };
-        var rename = new MenuItem { Header = Localization.Strings.T("Project.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.TagOutlined) };
-        rename.Click += async (_, _) => await Guard(() => RenameProjectAsync(project));
-        var relocate = new MenuItem { Header = Localization.Strings.T("Project.Menu.Relocate"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
-        relocate.Click += async (_, _) => await Guard(() => RelocateProjectDirectoryAsync(project));
-        var remove = new MenuItem { Header = Localization.Strings.T("Project.Menu.Remove"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.DeleteOutlined) };
-        remove.Click += async (_, _) => await Guard(() => RemoveProjectFromListAsync(project));
-        return new ContextMenu { ItemsSource = new object[] { open, create, newWithTool, settings, rename, relocate, new Separator(), remove } };
-    }
-
     private async Task RenameProjectAsync(ProjectProfile project)
     {
         var dialog = new FormDialog(Localization.Strings.T("Project.RenameTitle"));
         var nameInput = dialog.Text(Localization.Strings.T("Project.RenameLabel"), project.Name);
         dialog.Note(Localization.Strings.F("Project.RenameNote", project.Directory));
-        dialog.Actions(async () =>
+        dialog.Actions(() =>
         {
-            var raw = (nameInput.Text ?? "").Trim();
-            if (raw.Length > 80) throw new ArgumentException(Localization.Strings.T("Project.NameTooLongErr"));
-            var nextName = raw.Length > 0
-                ? raw
-                : Path.GetFileName(Path.TrimEndingDirectorySeparator(project.Directory));
-            if (string.IsNullOrWhiteSpace(nextName)) nextName = project.Directory;
-            var updated = new ProjectProfile
-            {
-                Id = project.Id,
-                Name = nextName,
-                Directory = project.Directory,
-                IsFavorite = project.IsFavorite,
-                Environment = project.Environment
-            };
-            _store.SaveProject(updated);
-            var idx = _projects.FindIndex(p => p.Id == project.Id);
-            if (idx >= 0) _projects[idx] = updated;
+            _catalog.Rename(project.Id, nameInput.Text);
             RenderNavigation();
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         });
         await dialog.ShowDialog<bool>(this);
     }
@@ -208,16 +153,8 @@ public sealed partial class MainWindow
         });
         var folder = picked.FirstOrDefault()?.Path.LocalPath;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
-        var updated = new ProjectProfile
-        {
-            Id = project.Id, Name = project.Name, Directory = folder,
-            IsFavorite = project.IsFavorite, Environment = project.Environment
-        };
-        _store.SaveProject(updated);
-        var idx = _projects.FindIndex(p => p.Id == project.Id);
-        if (idx >= 0) _projects[idx] = updated;
+        _catalog.Relocate(project.Id, folder);
         RenderNavigation(); await RefreshGitStatusAsync(force: true);
-
     }
 
     private static void OpenProjectDirectory(string path)
@@ -226,11 +163,12 @@ public sealed partial class MainWindow
         start.ArgumentList.Add(path); Process.Start(start);
     }
 
-    private async Task RemoveProjectFromListAsync(ProjectProfile project)
+    /// <summary>Removes a project after one confirmation, asked over <paramref name="confirmOwner"/> (the main window by default).</summary>
+    private async Task RemoveProjectFromListAsync(ProjectProfile project, TopLevel? confirmOwner = null)
     {
-        if (!await ConfirmAsync(Localization.Strings.T("Project.RemoveTitle"), Localization.Strings.F("Project.RemoveConfirm", project.Name))) return;
+        if (!await ConfirmAsync(Localization.Strings.T("Project.RemoveTitle"), Localization.Strings.F("Project.RemoveConfirm", project.Name), confirmOwner)) return;
         foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == project.Id).ToArray()) await CloseWorkspaceAsync(workspace);
-        _store.DeleteProject(project.Id); _projects.RemoveAll(p => p.Id == project.Id);
+        _catalog.Remove(project.Id);
         WorkspaceLayout.RemoveProject(_layout, project.Id);
         if (_layout.SelectedProjectId is null && _projects.FirstOrDefault() is { } next) RestoreWorkspaceSnapshot(next.Id);
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); await RefreshGitStatusAsync(force: true);

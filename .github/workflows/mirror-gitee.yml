@@ -3,14 +3,13 @@ name: Mirror release to Gitee
 # runner in mainland China, or run scripts/mirror-gitee.ps1 from a machine there.
 # See docs/gitee-mirror-plan.md.
 #
-# Runs by itself after every successful "Release installers" run. It uses the runner named by the
-# repository variable GITEE_MIRROR_RUNNER when one is set (e.g. a self-hosted runner in mainland
-# China) and GitHub's ubuntu-24.04 otherwise, which is slower but works. Clients compare the Gitee
-# and GitHub channels and take the newer, so a late mirror only slows downloads, never updates.
+# Releases are mirrored by a server in mainland China that polls GitHub (deploy/gitee-mirror), so this
+# workflow only runs by hand, e.g. to re-mirror one version. Running both at once would have two
+# uploaders on one Gitee release. It uses the runner named by the repository variable
+# GITEE_MIRROR_RUNNER when one is set and GitHub's ubuntu-24.04 otherwise, which is slow but works.
+# GitHub decides the version clients update to; they download from Gitee only when it carries that
+# exact version, so a late mirror only slows downloads, never updates.
 on:
-  workflow_run:
-    workflows: ['Release installers']
-    types: [completed]
   workflow_dispatch:
     inputs:
       version:
@@ -27,24 +26,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mirror:
-    # 'failure' too: a macOS-only failure leaves the Windows/Linux release published. The script
-    # checks the GitHub release and channel itself and does nothing harmful when publish failed.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ${{ inputs.runner || vars.GITEE_MIRROR_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Mirror packages to Gitee
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_REPO: ${{ secrets.GITEE_REPO }}
-          # A tag push reports the tag (vX.Y.Z) as the run's head_branch.
-          MIRROR_VERSION: ${{ inputs.version || github.event.workflow_run.head_branch }}
+          MIRROR_VERSION: ${{ inputs.version }}
         run: ./scripts/mirror-gitee.ps1 -Version $env:MIRROR_VERSION -GitHubRepository $env:GITHUB_REPOSITORY

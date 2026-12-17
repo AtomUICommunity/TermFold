@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 namespace TermFold.Data;
 
 /// <summary>SQLite-backed configuration. Each operation owns its connection; instances may be shared by UI callers.</summary>
-public sealed class TermFoldStore
+public sealed class TermFoldStore : IProjectStore
 {
     private const int SchemaVersion = 1;
     private static readonly JsonSerializerOptions Json = new()

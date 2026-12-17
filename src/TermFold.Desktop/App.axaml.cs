@@ -15,6 +15,7 @@ public sealed partial class App : Application
             Serilog.Log.Error(e.Exception, "Unhandled UI exception");
             e.Handled = true;
         };
+        TextFieldFocus.Attach();
         base.OnFrameworkInitializationCompleted();
     }
 }

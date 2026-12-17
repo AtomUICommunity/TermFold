@@ -22,6 +22,8 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <ProjectReference Include="../../third_party/Iciclecreek.Avalonia.Terminal/Iciclecreek.Avalonia.Terminal.csproj" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <!-- Observable view models and commands from source generators: no reflection, so they stay AOT-safe. -->
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="AtomUI.Desktop.Controls" Version="6.3.5" />
     <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.3.5" />
     <ProjectReference Include="../TermFold.Data/TermFold.Data.csproj" />
@@ -48,6 +50,9 @@
   <ItemGroup>
     <Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <AvaloniaResource Include="Assets/app.png" />
+    <!-- Nerd Font icons (MIT, see Assets/Fonts/SymbolsNerdFont-LICENSE.txt): prompt themes draw with no Nerd Font installed. -->
+    <AvaloniaResource Include="Assets/Fonts/SymbolsNerdFontMono-Regular.ttf" />
+    <Content Include="Assets/Fonts/SymbolsNerdFont-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets/app.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopySessionHost" AfterTargets="Build">

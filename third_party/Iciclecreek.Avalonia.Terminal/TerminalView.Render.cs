@@ -1881,19 +1881,37 @@ namespace Iciclecreek.Terminal
                                 baselineOrigin: new Point(0, _baseline));
         }
 
+        private static readonly Dictionary<string, FontFamily> s_bundledFonts = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Makes a font the app ships (an <c>avares://</c> family) usable by its plain name in the font chain.
+        /// A comma-separated <see cref="FontFamily"/> cannot carry a resource URI past its first name, so the
+        /// fallback looks such names up here, in place of the installed fonts. Call it before terminals render.
+        /// </summary>
+        public static void RegisterBundledFont(FontFamily family)
+        {
+            lock (s_bundledFonts) s_bundledFonts[family.FamilyNames[0]] = family;
+        }
+
+        /// <summary>The family one name of the font chain stands for: a registered bundled font, else the installed font.</summary>
+        public static FontFamily ResolveChainFamily(string name)
+        {
+            lock (s_bundledFonts) return s_bundledFonts.TryGetValue(name, out var bundled) ? bundled : new FontFamily(name);
+        }
+
         private FallbackGlyph? ResolveFallbackGlyph(int codePoint, FontStyle style, FontWeight weight)
         {
             try
             {
                 foreach (var name in FontFamily.FamilyNames)
                 {
-                    if (FontManager.Current.TryGetGlyphTypeface(new Typeface(new FontFamily(name), style, weight), out var candidate)
+                    if (FontManager.Current.TryGetGlyphTypeface(new Typeface(ResolveChainFamily(name), style, weight), out var candidate)
                         && Fallback(candidate) is { } found)
                         return found;
 
                     // Symbol / Nerd Fonts often only ship a Regular face; retry Normal when a bold/italic segment asks for a PUA glyph.
                     if ((style != FontStyle.Normal || weight != FontWeight.Normal)
-                        && FontManager.Current.TryGetGlyphTypeface(new Typeface(new FontFamily(name), FontStyle.Normal, FontWeight.Normal), out var normalCandidate)
+                        && FontManager.Current.TryGetGlyphTypeface(new Typeface(ResolveChainFamily(name), FontStyle.Normal, FontWeight.Normal), out var normalCandidate)
                         && Fallback(normalCandidate) is { } normalFound)
                         return normalFound;
                 }

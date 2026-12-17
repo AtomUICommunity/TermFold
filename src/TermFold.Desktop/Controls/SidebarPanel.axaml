@@ -3,7 +3,33 @@
              xmlns:atom="https://atomui.net"
              xmlns:antdicons="https://atomui.net/icons/antdesign"
              xmlns:l10n="clr-namespace:TermFold.Desktop.Localization"
+             xmlns:vm="clr-namespace:TermFold.Desktop.ViewModels"
              x:Class="TermFold.Desktop.Controls.SidebarPanel">
+  <UserControl.Styles>
+    <Style Selector="Border.project-row">
+      <Setter Property="Margin" Value="0,6,0,1"/>
+    </Style>
+    <Style Selector="Border.project-row.first">
+      <Setter Property="Margin" Value="0,0,0,1"/>
+    </Style>
+    <Style Selector="Border.unread-dot">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorPrimary}"/>
+    </Style>
+    <Style Selector="Border.unread-dot.blocked">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorWarning}"/>
+    </Style>
+    <!-- The "new workspace with tool" entries come from the project row's ToolChoices. -->
+    <Style Selector="Border.session-row">
+      <Setter Property="Margin" Value="24,1,0,1"/>
+    </Style>
+    <Style Selector="Border.session-row.orphan">
+      <Setter Property="Margin" Value="12,1,0,1"/>
+    </Style>
+    <Style Selector="atom|MenuItem.tool-menu > atom|MenuItem" x:DataType="vm:ToolChoice">
+      <Setter Property="Header" Value="{Binding Label}"/>
+      <Setter Property="Command" Value="{Binding Command}"/>
+    </Style>
+  </UserControl.Styles>
   <Border Name="SidebarPane" Background="{DynamicResource SurfaceContainer}">
     <Grid RowDefinitions="Auto,*">
       <Grid Margin="14,8,8,6">
@@ -20,7 +46,122 @@
                        TextChanged="OnFilterTextChanged" KeyDown="OnFilterKeyDown"/>
       </Grid>
       <Grid Grid.Row="1">
-        <atom:ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Name="ProjectList" Spacing="1" Margin="6,0,6,10"/></atom:ScrollViewer>
+        <atom:ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <!-- One template per row type of SidebarViewModel.Rows. Rows are updated in place, so a row whose
+               content did not change keeps its container, with its open menu, hover and focus. -->
+          <ItemsControl Name="ProjectList" Margin="6,0,6,10" x:CompileBindings="True">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Spacing="1"/></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.DataTemplates>
+              <DataTemplate DataType="vm:AttentionHeaderRow" x:DataType="vm:AttentionHeaderRow">
+                <atom:TextBlock Text="{Binding Text}" Classes="eyebrow" Margin="8,4,8,2"/>
+              </DataTemplate>
+              <DataTemplate DataType="vm:SeparatorRow" x:DataType="vm:SeparatorRow">
+                <Separator Margin="4,4"/>
+              </DataTemplate>
+              <DataTemplate DataType="vm:AttentionRow" x:DataType="vm:AttentionRow">
+                <!-- Flashes when the entry first appears; a kept row keeps its button, so it does not repeat. -->
+                <atom:Button Classes="nav attention-flash" ButtonType="Text" SizeType="Small"
+                             Content="{Binding Label}" Command="{Binding OpenCommand}"
+                             Icon="{Binding Icon, Converter={x:Static vm:IconKindConverter.Instance}}"
+                             atom:ToolTip.Tip="{Binding Tip}"/>
+              </DataTemplate>
+              <DataTemplate DataType="vm:ProjectRow" x:DataType="vm:ProjectRow">
+                <Border Classes="nav-row project-row" Classes.first="{Binding IsFirst}" Classes.active="{Binding IsActive}"
+                        atom:ToolTip.Tip="{Binding Tip}">
+                  <Border.ContextMenu>
+                    <atom:ContextMenu>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.Open}" Icon="{antdicons:AntDesignIconProvider Kind=FolderOpenOutlined}" Command="{Binding OpenFolderCommand}"/>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.NewWorkspace}" Icon="{antdicons:AntDesignIconProvider Kind=PlusOutlined}" Command="{Binding NewWorkspaceCommand}"/>
+                      <atom:MenuItem Classes="tool-menu" Header="{l10n:Tr Project.Menu.NewWithTool}" Icon="{antdicons:AntDesignIconProvider Kind=CodeOutlined}" ItemsSource="{Binding ToolChoices}"/>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.Settings}" Icon="{antdicons:AntDesignIconProvider Kind=SettingOutlined}" Command="{Binding SettingsCommand}"/>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.Rename}" Icon="{antdicons:AntDesignIconProvider Kind=TagOutlined}" Command="{Binding RenameCommand}"/>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.Relocate}" Icon="{antdicons:AntDesignIconProvider Kind=EditOutlined}" Command="{Binding RelocateCommand}"/>
+                      <Separator/>
+                      <atom:MenuItem Header="{l10n:Tr Project.Menu.Remove}" IsDanger="True" Icon="{antdicons:AntDesignIconProvider Kind=DeleteOutlined}" Command="{Binding RemoveCommand}"/>
+                    </atom:ContextMenu>
+                  </Border.ContextMenu>
+                  <Grid>
+                    <Border Classes="nav-indicator"/>
+                    <Grid ColumnDefinitions="24,*,Auto">
+                      <atom:Button Classes="nav" ButtonType="Text" SizeType="Small" IsVisible="{Binding HasChildren}"
+                                   Width="24" Padding="0" HorizontalContentAlignment="Center"
+                                   Icon="{Binding IsCollapsed, Converter={x:Static vm:ChevronConverter.Instance}}"
+                                   atom:ToolTip.Tip="{Binding IsCollapsed, Converter={x:Static vm:ChevronTipConverter.Project}}"
+                                   Command="{Binding ToggleCommand}"/>
+                      <Border Width="24" IsVisible="{Binding !HasChildren}"/>
+                      <atom:Button Grid.Column="1" Classes="nav" ButtonType="Text" SizeType="Small" FontWeight="SemiBold"
+                                   Padding="4,0,4,0" HorizontalContentAlignment="Stretch"
+                                   Icon="{Binding Icon, Converter={x:Static vm:IconKindConverter.Instance}}"
+                                   Command="{Binding SelectCommand}" vm:NavGestures.DoubleClickCommand="{Binding NewWorkspaceCommand}">
+                        <DockPanel LastChildFill="True">
+                          <atom:TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+                      </atom:Button>
+                      <atom:Button Grid.Column="2" Classes="nav-hover-action" ButtonType="Text" SizeType="Small"
+                                   Icon="{antdicons:AntDesignIconProvider Kind=PlusOutlined}" Padding="4,0" Margin="2,0,4,0"
+                                   VerticalAlignment="Center" atom:ToolTip.Tip="{l10n:Tr Sidebar.NewWorkspaceInProjectTip}"
+                                   Command="{Binding NewWorkspaceCommand}"/>
+                    </Grid>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+              <DataTemplate DataType="vm:WorkspaceRow" x:DataType="vm:WorkspaceRow">
+                <Border Classes="nav-row" Classes.active="{Binding IsActive}" Margin="12,1,0,1">
+                  <Grid>
+                    <Border Classes="nav-indicator"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                      <atom:Button Classes="nav" ButtonType="Text" SizeType="Small" Padding="10,0,8,0" HorizontalContentAlignment="Stretch"
+                                   Icon="{Binding Icon, Converter={x:Static vm:IconKindConverter.Instance}}"
+                                   atom:ToolTip.Tip="{Binding Tip}" Command="{Binding SelectCommand}">
+                        <atom:Button.ContextMenu>
+                          <atom:ContextMenu>
+                            <atom:MenuItem Header="{l10n:Tr Workspace.Menu.Rename}" Command="{Binding RenameCommand}"/>
+                            <atom:MenuItem Header="{l10n:Tr Workspace.Menu.MoveUp}" Command="{Binding MoveUpCommand}"/>
+                            <atom:MenuItem Header="{l10n:Tr Workspace.Menu.MoveDown}" Command="{Binding MoveDownCommand}"/>
+                            <Separator/>
+                            <atom:MenuItem Header="{l10n:Tr Workspace.Menu.RestartAll}" Command="{Binding RestartCommand}"/>
+                            <atom:MenuItem Header="{l10n:Tr Workspace.Menu.Close}" Command="{Binding CloseCommand}"/>
+                          </atom:ContextMenu>
+                        </atom:Button.ContextMenu>
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                          <atom:TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                          <Border Grid.Column="1" Classes="unread-dot" Classes.blocked="{Binding UnreadIsBlocked}" IsVisible="{Binding HasUnread}"
+                                  Width="7" Height="7" CornerRadius="3.5" VerticalAlignment="Center" Margin="6,0,0,0"
+                                  atom:ToolTip.Tip="{Binding UnreadTip}"/>
+                          <Border Grid.Column="2" Classes="pane-count-pill" Margin="6,0,0,0" IsVisible="{Binding HasManyPanes}">
+                            <atom:TextBlock Text="{Binding PaneCount}" FontSize="10" Classes="secondary"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          </Border>
+                        </Grid>
+                      </atom:Button>
+                      <!-- The collapse chevron only appears with terminal rows, at the trailing edge so the name keeps
+                           the same left alignment as every other row. -->
+                      <atom:Button Grid.Column="1" Classes="nav workspace-toggle" ButtonType="Text" SizeType="Small"
+                                   HorizontalAlignment="Right" IsVisible="{Binding ShowToggle}"
+                                   Icon="{Binding IsCollapsed, Converter={x:Static vm:ChevronConverter.Instance}}"
+                                   atom:ToolTip.Tip="{Binding IsCollapsed, Converter={x:Static vm:ChevronTipConverter.Workspace}}"
+                                   Command="{Binding ToggleCommand}"/>
+                    </Grid>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+              <DataTemplate DataType="vm:SessionRow" x:DataType="vm:SessionRow">
+                <Border Classes="nav-row session-row" Classes.orphan="{Binding IsOrphan}" Classes.active="{Binding IsActive}">
+                  <Grid>
+                    <Border Classes="nav-indicator"/>
+                    <atom:Button Classes="nav" ButtonType="Text" SizeType="Small" Padding="10,0,8,0"
+                                 atom:ToolTip.Tip="{Binding Tip}" Command="{Binding SelectCommand}"
+                                 vm:NavGestures.DoubleClickCommand="{Binding RenameCommand}">
+                      <atom:TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis"/>
+                    </atom:Button>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.DataTemplates>
+          </ItemsControl>
+        </atom:ScrollViewer>
         <StackPanel Name="ProjectEmptyState" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" Spacing="12">
           <atom:Empty Name="ProjectEmpty" SizeType="Small" PresetImage="Simple"/>
           <atom:Button Name="ClearProjectFilterButton" Content="{l10n:Tr Sidebar.ClearFilter}" IsVisible="False" HorizontalAlignment="Center" Click="OnClearFilterClick"/>

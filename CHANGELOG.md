@@ -4,6 +4,16 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.59 - 2026-12-17
+- Rename dialogs: clicking into the name field no longer stops the arrow keys, Backspace and Delete from working (project alias, workspace and every other form field)
+- Prompt icons (Oh My Posh, Starship, Powerline) show without installing any font: the Nerd Fonts symbol font now ships with TermFold, and a Nerd Font you installed is still used first
+- The title bar shows the project's alias, with its folder in the tooltip
+- A folder that is already a project cannot be added, moved to or saved again under another project; the message names the project that has it
+- Project, workspace and terminal names share one limit of 80 characters
+- The sidebar keeps the same project order while running as after a restart (favorites first, then by name), and removing a project from its settings asks only once
+- New "Apply Windows Terminal look" button in terminal settings (Cascadia Mono 12pt, Campbell colors, 8px padding), and the terminal padding is now a setting
+- Chinese wording: the sidebar section is called Projects (项目 / 專案) throughout
+
 ## 0.2.58 - 2026-12-17
 - The check-updates and Git icons return upright when their spin stops, instead of staying tilted
 

@@ -11,6 +11,17 @@ public sealed class ProjectProfile
     public ProjectProfile() { }
     public ProjectProfile(string id, string name, string directory, bool isFavorite = false)
         => (Id, Name, Directory, IsFavorite) = (id, name, directory, isFavorite);
+
+    /// <summary>
+    /// A separate copy to edit and save in place of this one. Every field is copied, including any added
+    /// later, so an edit of one field never drops the others.
+    /// </summary>
+    public ProjectProfile Clone()
+    {
+        var copy = (ProjectProfile)MemberwiseClone();
+        copy.Environment = new Dictionary<string, string>(Environment);
+        return copy;
+    }
 }
 
 public sealed class ToolProfile

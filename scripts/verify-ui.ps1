@@ -1,4 +1,5 @@
-param([string]$Configuration = 'Debug')
+# -RealInput also runs the checks that drive the real mouse and keyboard: leave the machine alone meanwhile.
+param([string]$Configuration = 'Debug', [switch]$RealInput)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 & dotnet build (Join-Path $root 'src/TermFold.Desktop/TermFold.Desktop.csproj') -c $Configuration -p:VerifyUi=true -v minimal
@@ -7,9 +8,11 @@ $evidence = Join-Path $root ('artifacts/ui-' + (Get-Date -Format 'yyyyMMdd-HHmms
 New-Item -ItemType Directory -Force $evidence | Out-Null
 $previousData = $env:GROUPWORKBENCH_DATA
 $previousTermFoldData = $env:TERMFOLD_DATA
+$previousRealInput = $env:TERMFOLD_VERIFY_REAL_INPUT
 try {
     $env:TERMFOLD_DATA = $evidence
     $env:GROUPWORKBENCH_DATA = $evidence
+    $env:TERMFOLD_VERIFY_REAL_INPUT = if ($RealInput) { '1' } else { $null }
     $exe = Join-Path $root "src/TermFold.Desktop/bin/$Configuration/net10.0/TermFold.exe"
     $process = Start-Process -FilePath $exe -ArgumentList '--verify-ui' -WorkingDirectory $root -PassThru
     $resultPath = Join-Path $evidence 'verification/ui-result.json'
@@ -43,4 +46,4 @@ try {
         throw 'UI verification failed.'
     }
     Write-Host "Evidence: $evidence"
-} finally { $env:GROUPWORKBENCH_DATA = $previousData; $env:TERMFOLD_DATA = $previousTermFoldData }
+} finally { $env:GROUPWORKBENCH_DATA = $previousData; $env:TERMFOLD_DATA = $previousTermFoldData; $env:TERMFOLD_VERIFY_REAL_INPUT = $previousRealInput }

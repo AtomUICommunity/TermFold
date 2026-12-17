@@ -23,8 +23,26 @@ public sealed partial class MainWindow
         "Hack Nerd Font", "Hack NF"
     ];
 
+    /// <summary>The Nerd Font icon font shipped in the app, named in the chain like an installed one.</summary>
+    internal const string BundledSymbolFont = "Symbols Nerd Font Mono";
+    private static readonly Lazy<bool> _bundledSymbolFontRegistered = new(() =>
+    {
+        try
+        {
+            var family = new Avalonia.Media.FontFamily(new Uri("avares://TermFold/"), $"avares://TermFold/Assets/Fonts#{BundledSymbolFont}");
+            Iciclecreek.Terminal.TerminalView.RegisterBundledFont(family);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "The bundled Nerd Font could not be registered");
+            return false;
+        }
+    });
+
     private string EffectiveTerminalFontFamily()
     {
+        _ = _bundledSymbolFontRegistered.Value;
         var chain = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(string? name)
@@ -42,6 +60,8 @@ public sealed partial class MainWindow
         if (!string.IsNullOrWhiteSpace(_settings.SymbolFontFamily))
         {
             Add(_settings.SymbolFontFamily);
+            // A chosen font that lacks an icon still leaves it to the bundled one rather than a box.
+            Add(BundledSymbolFont);
         }
         else
         {
@@ -51,15 +71,13 @@ public sealed partial class MainWindow
                 .ToList();
             var installedSet = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase);
 
-            if (installedSet.Contains("Symbols Nerd Font Mono")) Add("Symbols Nerd Font Mono");
-            else if (installedSet.Contains("Symbols Nerd Font")) Add("Symbols Nerd Font");
-
-            var nerdMatch = PreferredNerdFonts.FirstOrDefault(nf =>
-                !nf.StartsWith("Symbols ", StringComparison.OrdinalIgnoreCase) && installedSet.Contains(nf))
-                ?? installed.FirstOrDefault(IsNerdOrSymbolFont);
-            // Not every Nerd Font says so in its name (Maple Mono NF CN, Sarasa Term SC Nerd and other
-            // patched CJK fonts): failing the names, use one found by the icons it actually contains.
-            Add(nerdMatch ?? (installedSet.Contains("Symbols Nerd Font Mono") || installedSet.Contains("Symbols Nerd Font") ? null : NerdFontByCoverage()));
+            // A Nerd Font the user installed draws first; the one shipped in the app covers every machine
+            // without one (oh-my-posh and starship themes otherwise show boxes), and comes before Segoe UI
+            // Symbol, whose private-use glyphs are other icons at the same code points.
+            Add(PreferredNerdFonts.FirstOrDefault(nf =>
+                    !nf.StartsWith("Symbols ", StringComparison.OrdinalIgnoreCase) && installedSet.Contains(nf))
+                ?? installed.FirstOrDefault(IsNerdOrSymbolFont));
+            Add(BundledSymbolFont);
 
             if (OperatingSystem.IsWindows() && installedSet.Contains("Segoe UI Symbol"))
                 Add("Segoe UI Symbol");
@@ -83,49 +101,6 @@ public sealed partial class MainWindow
             return _platformMonospaceFont = candidates.FirstOrDefault(installed.Contains) ?? candidates[^1];
         }
         catch { return candidates[0]; }
-    }
-
-    private static string? _nerdFontByCoverage;
-    private static Task? _nerdFontScan;
-
-    /// <summary>
-    /// The installed font that has the Nerd Font icons, found by its glyphs rather than its name. Reading every
-    /// installed font takes a second or more, so the first call starts that scan in the background and returns
-    /// null; when the scan finds one, the open terminals are given the new font chain.
-    /// </summary>
-    private string? NerdFontByCoverage()
-    {
-        if (_nerdFontByCoverage is not null || _nerdFontScan is not null) return _nerdFontByCoverage;
-        _nerdFontScan = Task.Run(() =>
-        {
-            foreach (var font in Avalonia.Media.FontManager.Current.SystemFonts)
-            {
-                try
-                {
-                    // A name the manager cannot find comes back as some other family: only an exact match counts.
-                    if (Avalonia.Media.FontManager.Current.TryGetGlyphTypeface(new Avalonia.Media.Typeface(font), out var face)
-                        && string.Equals(face.FamilyName, font.Name, StringComparison.OrdinalIgnoreCase)
-                        && HasGlyph(face, 0xF07C) && HasGlyph(face, 0xF1D3) && HasGlyph(face, 0xE0A0))
-                        return font.Name;
-                }
-                catch { /* A font that cannot be opened is simply not a candidate. */ }
-            }
-            return null;
-
-            static bool HasGlyph(Avalonia.Media.GlyphTypeface face, int codePoint) =>
-                face.CharacterToGlyphMap.TryGetGlyph(codePoint, out var glyph) && glyph != 0;
-        }).ContinueWith(scan =>
-        {
-            if (scan.Status != TaskStatus.RanToCompletion || scan.Result is not { } found) return;
-            Serilog.Log.Information("Nerd Font found by glyph coverage: {Font}", found);
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                _nerdFontByCoverage = found;
-                var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
-                foreach (var term in _terminals.Values) term.FontFamily = family;
-            });
-        }, TaskScheduler.Default);
-        return null;
     }
 
     private static bool IsNerdOrSymbolFont(string name) =>
@@ -594,26 +569,26 @@ public sealed partial class MainWindow
         var favorite = d.Check(Localization.Strings.T("Project.Favorite"),project.IsFavorite);
         var env = d.Text(Localization.Strings.T("Project.Env"),FormDialog.FormatEnvironment(project.Environment),Localization.Strings.T("Settings.EnvHint"),true);
         var remove = new Button { Content = Localization.Strings.T("Project.Remove"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        // One confirmation, the same one the sidebar menu asks, shown over this dialog.
         remove.Click += async (_,_) => await Guard(async () =>
         {
-            if(await ConfirmAsync(Localization.Strings.T("Project.Remove"), Localization.Strings.T("Project.RemoveConfirmShort"), d))
-            {
-                d.Close(true);
-                await RemoveProjectFromListAsync(project);
-            }
+            var before = _projects.Count;
+            await RemoveProjectFromListAsync(project, d);
+            if (_projects.Count < before) d.Close(false);
         });
         d.Add(remove);
         d.Actions(() =>
         {
-            if(string.IsNullOrWhiteSpace(name.Text)) { throw new ArgumentException(Localization.Strings.T("Project.NameRequired")); }
             if(!Directory.Exists(directory.Text)) { throw new DirectoryNotFoundException(Localization.Strings.T("Project.DirMissing")); }
-            var updated = new ProjectProfile
+            // The same rules as the rename dialog: empty restores the folder name, the length is capped and
+            // a folder another project uses is refused.
+            _catalog.Edit(project.Id, p =>
             {
-                Id = project.Id, Name = name.Text.Trim(), Directory = directory.Text!, IsFavorite = favorite.IsChecked == true,
-                Environment = FormDialog.ParseEnvironment(env.Text)
-            };
-            _store.SaveProject(updated);
-            _projects[_projects.FindIndex(p => p.Id == project.Id)] = updated;
+                p.Directory = directory.Text!;
+                p.Name = name.Text ?? "";
+                p.IsFavorite = favorite.IsChecked == true;
+                p.Environment = FormDialog.ParseEnvironment(env.Text);
+            });
             return Task.CompletedTask;
         });
         if(await d.ShowDialog<bool>(this)) { RenderNavigation(); await RenderWorkspaceAsync(); await RefreshGitStatusAsync(force: true); }
@@ -709,7 +684,7 @@ public sealed partial class MainWindow
             if(files.FirstOrDefault()?.TryGetLocalPath() is {} path)
             {
                 await _store.ImportAsync(path);
-                _projects = _store.LoadProjects().ToList(); _tools = _store.LoadTools().ToList();
+                _catalog.Reload(); _tools = _store.LoadTools().ToList();
                 _settings = _store.LoadSettings(); _layout = _store.LoadLayout();
                 _sessions = (await _client.ListAsync()).ToList();
                 if(_layout.SelectedProjectId is null || !_projects.Any(p => p.Id == _layout.SelectedProjectId))

@@ -74,7 +74,7 @@ public sealed partial class MainWindow
             Serilog.Log.Debug("verify: live settings dialog shown");
             // Live settings: changing a field applies and persists it after the debounce, with no button.
             var blinkBefore = _settings.CursorBlink;
-            var blinkBox = saveDialog.GetLogicalDescendants()
+            var blinkBoxes = saveDialog.GetLogicalDescendants()
                 .OfType<AtomUI.Desktop.Controls.TabControl>()
                 .SelectMany(tc => tc.Items.OfType<AtomUI.Desktop.Controls.TabItem>())
                 .SelectMany(t => (t.Content as Avalonia.LogicalTree.ILogical)?.GetLogicalDescendants() ?? [])
@@ -82,7 +82,9 @@ public sealed partial class MainWindow
                 .SelectMany(f => f.Items.OfType<AtomUI.Desktop.Controls.FormItem>())
                 .Select(fi => fi.Content)
                 .OfType<Avalonia.Controls.Primitives.ToggleButton>()
-                .First(box => box.Content?.ToString() == Localization.Strings.T("Settings.CursorBlink"));
+                .ToList();
+            var blinkBox = blinkBoxes.FirstOrDefault(box => box.Content?.ToString() == Localization.Strings.T("Settings.CursorBlink"))
+                ?? throw new Exception($"No cursor blink toggle in the settings dialog. toggles=[{string.Join(" | ", blinkBoxes.Select(b => b.Content?.ToString()))}]; tabs={saveDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.TabControl>().Count()}");
             blinkBox.IsChecked = !blinkBefore;
             await UntilAsync(() => Task.FromResult(_store.LoadSettings().CursorBlink != blinkBefore));
             if (_store.LoadSettings().Shortcuts.GetValueOrDefault("terminal.new") != "Ctrl+Alt+T")
@@ -110,9 +112,9 @@ public sealed partial class MainWindow
             if (this.FindControl<Control>("WindowControls") is not null)
                 throw new Exception("Hand-drawn caption buttons are still present; atom:Window owns them.");
             checks.Add("Title bar actions are AtomUI WindowTitleBarButtons and AtomUI owns the caption buttons");
-            int SidebarWorkspaceRows() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+            int SidebarWorkspaceRows() => SidebarDescendants().OfType<Avalonia.Controls.Button>()
                 .Count(button => button.Content is Grid);
-            bool SidebarTerminalsShown() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+            bool SidebarTerminalsShown() => SidebarDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content is TextBlock);
             var a = await _client.CreateAsync(new LaunchSpec { Name = "PowerShell · UI 验证",ProjectId = project.Id,Executable = "pwsh.exe",Arguments = new[]{"-NoLogo"},WorkingDirectory = project.Directory });
             created.Add(a.Id); _sessions = (await _client.ListAsync()).ToList(); await SelectSessionAsync(a);
@@ -143,10 +145,9 @@ public sealed partial class MainWindow
             RenderNavigation();
             if (C<StackPanel>("ProjectEmptyState").IsVisible) throw new Exception("The project filter empty state did not clear with the filter.");
             checks.Add("Project filtering shows a recoverable empty state");
-            var projectList = C<StackPanel>("ProjectList");
-            var expandedProjectRows = projectList.Children.Count;
+            var expandedProjectRows = NavRows().Count;
             ToggleProjectCollapsed(project.Id);
-            var collapsedProjectRows = projectList.Children.Count;
+            var collapsedProjectRows = NavRows().Count;
             if (collapsedProjectRows >= expandedProjectRows) throw new Exception("Collapsing a project did not hide its session entries.");
             ToggleProjectCollapsed(project.Id);
             checks.Add("Project sidebar rows collapse and expand independently");
@@ -199,10 +200,9 @@ public sealed partial class MainWindow
             var workspaceTitleEditor = C<TextBox>("WorkspaceTitleEdit");
             if (workspaceTitleEditor.Text != WorkspaceLayout.Current(_layout)?.Name)
                 throw new Exception("The title bar does not show the active workspace name.");
-            var expectedFolder = Path.GetFileName(project.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            if (C<TextBlock>("ProjectTitle").Text != expectedFolder)
-                throw new Exception($"The title bar does not show the folder name. expected={expectedFolder}; actual={C<TextBlock>("ProjectTitle").Text}; directory={project.Directory}; title={Title}");
-            checks.Add("Title bar shows folder and workspace, and the duplicate workspace tab strip is gone");
+            if (C<TextBlock>("ProjectTitle").Text != project.Name || ToolTip.GetTip(C<TextBlock>("ProjectTitle")) as string != project.Directory)
+                throw new Exception($"The title bar does not show the project name with its folder as tooltip. expected={project.Name}; actual={C<TextBlock>("ProjectTitle").Text}; directory={project.Directory}; title={Title}");
+            checks.Add("Title bar shows the project name (folder on hover) and workspace, and the duplicate workspace tab strip is gone");
             if (!ShortcutMatches("session.rename", Key.F2, KeyModifiers.None)
                 || !ShortcutMatches("workspace.rename", Key.F2, KeyModifiers.Shift))
                 throw new Exception("F2 / Shift+F2 are not bound to terminal and workspace rename.");
@@ -404,13 +404,13 @@ public sealed partial class MainWindow
             imeProbe.Text = savedFilter;
             checks.Add("IME guard: Ctrl+Space stays free and LineEdit preserves CJK, fullwidth punctuation and emoji");
             Localization.Strings.SetLanguage("zh-TW");
-            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var twVal) || twVal?.ToString() != "工作目錄")
+            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var twVal) || twVal?.ToString() != "專案")
                 throw new Exception("Traditional Chinese localization did not update resource dictionary.");
             Localization.Strings.SetLanguage("en-US");
             if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var enVal) || enVal?.ToString() != "PROJECTS")
                 throw new Exception("English localization did not update resource dictionary.");
             Localization.Strings.SetLanguage("zh-CN");
-            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var cnVal) || cnVal?.ToString() != "工作目录")
+            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var cnVal) || cnVal?.ToString() != "项目")
                 throw new Exception("Simplified Chinese localization did not restore resource dictionary.");
             checks.Add("Three-language localization (zh-CN, zh-TW, en-US) switches live resources cleanly");
             // Centered CommandPalettePill is pointer-hittable and opens Command Palette.
@@ -637,8 +637,7 @@ public sealed partial class MainWindow
             checks.Add("Ctrl+Alt+1..8 activates workspace N");
             await SelectWorkspaceAsync(firstWorkspace);
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id) throw new Exception("Switching workspace lost splits or focus.");
-            var alternate = new ProjectProfile { Name = "Other directory fixture", Directory = output };
-            _store.SaveProject(alternate); _projects.Add(alternate);
+            var alternate = _catalog.Rename(_catalog.OpenOrAdd(output).Id, "Other directory fixture");
             SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(alternate.Id);
             await CreateShellAsync(newWorkspace: true); var alternateSession = Session!; created.Add(alternateSession.Id);
             SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); SaveLayout();
@@ -689,9 +688,9 @@ public sealed partial class MainWindow
             await _client.RenameAsync(b.Id, "分屏标题验证"); _workspaceKey = ""; await RefreshAsync();
             if (!_paneTitles.TryGetValue(b.Id, out var splitTitle) || splitTitle.Text != "分屏标题验证") throw new Exception("Renaming a split pane did not update its displayed title.");
             await SelectSessionAsync(b);
-            var expectedTitle = $"{expectedFolder} / {WorkspaceLayout.Current(_layout)!.Name} — TermFold";
+            var expectedTitle = $"{Project!.Name} / {WorkspaceLayout.Current(_layout)!.Name} — TermFold";
             if (Title != expectedTitle)
-                throw new Exception($"The window title does not show folder and workspace. expected={expectedTitle}; actual={Title}");
+                throw new Exception($"The window title does not show project and workspace. expected={expectedTitle}; actual={Title}");
             if (C<Grid>("TerminalArea").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content?.ToString() == "✎"))
                 throw new Exception("Pane headers still expose a rename button.");
@@ -783,12 +782,12 @@ public sealed partial class MainWindow
                 throw new Exception("Terminal nodes under workspaces must stay hidden by default.");
             if (SidebarWorkspaceRows() != _layout.WorkspaceTabs.Count)
                 throw new Exception($"Sidebar workspace nodes ({SidebarWorkspaceRows()}) do not mirror the {_layout.WorkspaceTabs.Count} workspace tabs.");
-            bool ChevronShown() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
-                .Any(button => button.Classes.Contains("workspace-toggle"));
+            bool ChevronShown() => SidebarDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Classes.Contains("workspace-toggle") && button.IsVisible);
             if (ChevronShown()) throw new Exception("A collapse chevron is shown while terminal nodes are hidden.");
             _settings.ShowSidebarTerminals = true; RenderNavigation();
             if (!SidebarTerminalsShown()) throw new Exception("Enabling sidebar terminal nodes did not render them.");
-            if (C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>().Count(button => button.Classes.Contains("workspace-toggle")) != SidebarWorkspaceRows())
+            if (SidebarDescendants().OfType<Avalonia.Controls.Button>().Count(button => button.Classes.Contains("workspace-toggle") && button.IsVisible) != SidebarWorkspaceRows())
                 throw new Exception("Each workspace with terminal nodes should expose exactly one collapse chevron.");
             _settings.ShowSidebarTerminals = false; RenderNavigation();
             if (SidebarTerminalsShown()) throw new Exception("Disabling sidebar terminal nodes did not hide them again.");
@@ -799,17 +798,28 @@ public sealed partial class MainWindow
                 || !(Title ?? "").Contains("重命名的工作区", StringComparison.Ordinal)
                 || _store.LoadLayout().WorkspaceTabs.All(workspace => workspace.Name != "重命名的工作区"))
                 throw new Exception("Renaming a workspace did not update the title bar and persisted layout.");
-            if (!C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+            if (!SidebarDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content is Grid row && row.Children.OfType<TextBlock>().Any(text => (text.Text ?? "").Contains("重命名的工作区", StringComparison.Ordinal))))
                 throw new Exception("Renaming a workspace did not update its sidebar node.");
             checks.Add("Workspace rename updates the title bar, sidebar node and persisted layout");
+            // Real mouse and keyboard input takes over the desktop for a second and would swallow anything the
+            // person at the machine types meanwhile, so it runs only on request: verify-ui.ps1 -RealInput.
+            if (Environment.GetEnvironmentVariable("TERMFOLD_VERIFY_REAL_INPUT") == "1")
+            {
+                if (await ProbeProjectRenameWithRealInputAsync(project.Id) is { } keyProblem)
+                    throw new Exception($"Editing keys do not reach the project alias field: {keyProblem}");
+                checks.Add("A click into a dialog's name field leaves arrows, Backspace and Delete working (real input)");
+            }
+            await VerifyProjectRenameThroughMenuAsync(project.Id, "项目别名验证");
+            await VerifyProjectRenameThroughMenuAsync(project.Id, project.Name);
+            checks.Add("Project rename from the sidebar menu updates the sidebar node and the saved project");
             var cmdName = cmd.Name;
             await CloseSessionAsync(cmd.Id);
             await UntilAsync(() => Task.FromResult(!_sessions.Any(session => session.Id == cmd.Id)
                 && !PaneLayout.SessionIds(_layout.Panes).Contains(cmd.Id)));
             if (SidebarWorkspaceRows() != workspacesBeforeTerminal)
                 throw new Exception("Closing a pane changed the workspace node count.");
-            if (C<StackPanel>("ProjectList").Children.OfType<Avalonia.Controls.Button>().Any(button => button.Content is TextBlock text && (text.Text ?? "").Contains(cmdName, StringComparison.Ordinal)))
+            if (SidebarDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible && (text.Text ?? "").Contains(cmdName, StringComparison.Ordinal)))
                 throw new Exception("Closing a session failed to remove its sidebar node.");
             checks.Add("Closing a terminal pane ends its process and removes it from the tree, tab and sidebar");
             _settings.DefaultShell = "powershell"; _store.SaveSettings(_settings);
@@ -827,7 +837,7 @@ public sealed partial class MainWindow
             await UntilAsync(async () => !_sessions.Any(session => session.Id == exiting.Id)
                 && !(await _client.ListAsync()).Any(session => session.Id == exiting.Id)
                 && !PaneLayout.SessionIds(_layout.Panes).Contains(exiting.Id) && !_terminals.ContainsKey(exiting.Id));
-            if(C<StackPanel>("ProjectList").Children.OfType<Avalonia.Controls.Button>().Any(button => button.Content is TextBlock block && (block.Text ?? "").Contains("退出自动关闭验证", StringComparison.Ordinal)))
+            if(SidebarDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && (block.Text ?? "").Contains("退出自动关闭验证", StringComparison.Ordinal)))
                 throw new Exception("Exited session remained in the project sidebar.");
             checks.Add("Typing exit closes its pane and removes the session from sidebar and persisted host history");
             var failed = await _client.CreateAsync(new LaunchSpec { Name = "失败退出保留验证", ProjectId = project.Id, Executable = "pwsh.exe",
@@ -896,12 +906,11 @@ public sealed partial class MainWindow
             checks.Add("Success notices clear themselves while errors stay until dismissed");
             // An agent rewrites its terminal title several times a second, and each update rebuilds the
             // sidebar. Unchanged rows must stay the same controls, so a context menu open on one survives.
-            var navList = C<StackPanel>("ProjectList");
-            var rowsBefore = navList.Children.ToList();
+            var rowsBefore = NavRows();
             for (var i = 0; i < _sessions.Count; i++) _sessions[i] = _sessions[i] with { OscTitle = $"✳ agent working {i}" };
             RenderNavigation(); RenderNavigation();
-            if (!rowsBefore.SequenceEqual(navList.Children)) throw new Exception("Rebuilding the sidebar for a title-only change replaced rows.");
-            var menuRow = navList.Children.OfType<Border>().First(row => row.ContextMenu is not null);
+            if (!rowsBefore.SequenceEqual(NavRows())) throw new Exception("Rebuilding the sidebar for a title-only change replaced rows.");
+            var menuRow = NavRows().OfType<Border>().First(row => row.ContextMenu is not null);
             menuRow.ContextMenu!.Open(menuRow);
             await Task.Delay(300);
             if (!menuRow.ContextMenu.IsOpen) throw new Exception("The sidebar context menu did not open.");
@@ -911,18 +920,18 @@ public sealed partial class MainWindow
                 RenderNavigation();
                 await Task.Delay(60);
             }
-            var stillOpen = menuRow.ContextMenu.IsOpen && navList.Children.Contains(menuRow);
+            var stillOpen = menuRow.ContextMenu.IsOpen && NavRows().Contains(menuRow);
             if (!stillOpen) { menuRow.ContextMenu.Close(); throw new Exception("A sidebar context menu closed while an agent updated its title."); }
             // An agent waiting for the user adds attention rows at the top, shifting every row below.
             // Rows are matched by key, so the shifted rows (and the open menu) stay.
-            var rowsBeforeAttention = navList.Children.ToList();
+            var rowsBeforeAttention = NavRows();
             var blockedIndex = _sessions.FindIndex(s => s.State == SessionStates.Running);
             var originalBlocked = _sessions[blockedIndex];
             _sessions[blockedIndex] = originalBlocked with { AgentState = AgentStates.Blocked };
             RenderNavigation();
             await Task.Delay(100);
-            var attentionAdded = navList.Children.Count > rowsBeforeAttention.Count;
-            var shiftedRowsKept = rowsBeforeAttention.All(row => navList.Children.Contains(row));
+            var attentionAdded = NavRows().Count > rowsBeforeAttention.Count;
+            var shiftedRowsKept = rowsBeforeAttention.All(NavRows().Contains);
             var openThroughAttention = menuRow.ContextMenu.IsOpen;
             _sessions[blockedIndex] = originalBlocked;
             menuRow.ContextMenu.Close();
@@ -1019,19 +1028,20 @@ public sealed partial class MainWindow
                 throw new Exception($"Settings dialog NumericUpDown controls are missing or not horizontally stretched (found {numericFields.Count}).");
             checks.Add("CJK fallback font chain and stretched Settings NumericUpDown controls verified");
 
-            // Verify Oh My Posh / Nerd Font PUA glyphs resolve in the effective font chain when a Nerd Font is installed.
+            // Oh My Posh / Nerd Font icons resolve in the effective font chain, as the renderer looks them up,
+            // on every machine: the app ships a Nerd Font, so this holds with none installed too.
             var effectiveChain = EffectiveTerminalFontFamily();
             var chainNames = new Avalonia.Media.FontFamily(effectiveChain).FamilyNames;
-            if (Avalonia.Media.FontManager.Current.SystemFonts.Any(f => IsNerdOrSymbolFont(f.Name)))
             {
-                int[] ompCodePoints = [0xE0A0, 0xE0B4, 0xE0B6, 0xEA83, 0xF408];
+                // Powerline, Font Awesome, Codicons, Octicons, Seti, Material Design, Windows logo.
+                int[] ompCodePoints = [0xE0A0, 0xE0B0, 0xE0B4, 0xE0B6, 0xF07C, 0xF00D, 0xEA83, 0xF408, 0xE5FF, 0xF0A0B, 0xE62A];
                 foreach (var cp in ompCodePoints)
                 {
                     var foundGlyph = false;
                     foreach (var fname in chainNames)
                     {
                         if (Avalonia.Media.FontManager.Current.TryGetGlyphTypeface(
-                                new Avalonia.Media.Typeface(new Avalonia.Media.FontFamily(fname)), out var gt)
+                                new Avalonia.Media.Typeface(Iciclecreek.Terminal.TerminalView.ResolveChainFamily(fname)), out var gt)
                             && gt.CharacterToGlyphMap.TryGetGlyph(cp, out var g) && g != 0)
                         {
                             foundGlyph = true;
@@ -1041,7 +1051,15 @@ public sealed partial class MainWindow
                     if (!foundGlyph)
                         throw new Exception($"Oh My Posh glyph U+{cp:X4} did not resolve in font chain: {effectiveChain}");
                 }
-                checks.Add($"Oh My Posh Nerd Font glyphs verified in font chain ({effectiveChain})");
+                // On a machine without any Nerd Font only the bundled one is left: it alone must cover them.
+                if (!Avalonia.Media.FontManager.Current.TryGetGlyphTypeface(
+                        new Avalonia.Media.Typeface(Iciclecreek.Terminal.TerminalView.ResolveChainFamily(BundledSymbolFont)), out var bundled)
+                    || !string.Equals(bundled.FamilyName, BundledSymbolFont, StringComparison.OrdinalIgnoreCase))
+                    throw new Exception($"The bundled Nerd Font did not load (got {bundled?.FamilyName ?? "nothing"}).");
+                var bundledMissing = ompCodePoints.Where(cp => !bundled.CharacterToGlyphMap.TryGetGlyph(cp, out var g) || g == 0).ToList();
+                if (bundledMissing.Count > 0)
+                    throw new Exception("The bundled Nerd Font lacks " + string.Join(", ", bundledMissing.Select(cp => $"U+{cp:X4}")));
+                checks.Add($"Oh My Posh Nerd Font glyphs verified in font chain ({effectiveChain}) and in the bundled font alone");
             }
 
             // Regression: UpdateDownloadWindow hide + re-open reuses the same instance instead of leaking hidden windows.
@@ -1174,6 +1192,149 @@ public sealed partial class MainWindow
         var error = await stderr;
         if (process.ExitCode != 0) throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed: {error}{output}");
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetCursorPos(out PixelPoint point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(PixelPoint point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    /// <summary>
+    /// Opens the project alias dialog with real OS input (right-click the sidebar name, click the menu item)
+    /// and then presses End and Backspace for real. Editing keys reach a field only through its window's
+    /// keyboard focus, which raised events cannot show: typed text came through the IME while arrows,
+    /// Backspace and Delete did nothing. Returns a description of what went wrong, or null.
+    /// </summary>
+    private async Task<string?> ProbeProjectRenameWithRealInputAsync(string projectId)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        RenderNavigation();
+        var row = ProjectRowControl(projectId)
+            ?? throw new Exception("The project has no sidebar row.");
+        var nameButton = row.GetVisualDescendants().OfType<AtomUI.Desktop.Controls.Button>().First(b => b.Content is DockPanel);
+        GetCursorPos(out var savedCursor);
+        var ownWindows = new HashSet<IntPtr>();
+        void Click(Visual target, bool right)
+        {
+            var at = target.PointToScreen(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2));
+            // Never click into another application: only when one of this app's windows is under the point.
+            var hit = GetAncestor(WindowFromPoint(at), 2);
+            if (TopLevel.GetTopLevel(target)?.TryGetPlatformHandle()?.Handle is { } own) ownWindows.Add(own);
+            if (!ownWindows.Contains(hit) && !ownWindows.Contains(WindowFromPoint(at)))
+                throw new Exception($"Another window covers the click point {at}; no click was sent.");
+            SetCursorPos(at.X, at.Y);
+            mouse_event(right ? 0x0008u : 0x0002u, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(right ? 0x0010u : 0x0004u, 0, 0, 0, UIntPtr.Zero);
+        }
+        void Press(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }
+        var wasTopmost = Topmost;
+        try
+        {
+            Topmost = true;
+            Activate();
+            await Task.Delay(300);
+            if (TryGetPlatformHandle()?.Handle is { } mainHandle) ownWindows.Add(mainHandle);
+            Click(nameButton, right: true);
+            await UntilAsync(() => Task.FromResult(row.ContextMenu!.IsOpen));
+            await Task.Delay(400);
+            var renameItem = row.ContextMenu!.Items.OfType<MenuItem>().First(item => ReferenceEquals(item.Command, (row.DataContext as ViewModels.ProjectRow)?.RenameCommand));
+            Click(renameItem, right: false);
+            FormDialog? dialog = null;
+            await UntilAsync(() => Task.FromResult((dialog = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?
+                .Windows.OfType<FormDialog>().FirstOrDefault(w => w.Title == Localization.Strings.T("Project.RenameTitle") && w.IsVisible)) is not null));
+            await Task.Delay(800);
+            try
+            {
+                var input = dialog!.GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().First(box => box.IsEffectivelyVisible);
+                var state = $"dialogActive={dialog.IsActive}; inputFocused={input.IsFocused}; dialogFocus={dialog.FocusManager?.GetFocusedElement()?.GetType().Name ?? "null"}; mainFocus={FocusManager?.GetFocusedElement()?.GetType().Name ?? "null"}";
+                if (GetForegroundWindow() != dialog.TryGetPlatformHandle()?.Handle)
+                    return $"the alias dialog is not the foreground window, so no key was sent ({state})";
+                // Click into the field first, as a user does: the click used to focus the field's frame.
+                if (dialog.TryGetPlatformHandle()?.Handle is { } dialogHandle) ownWindows.Add(dialogHandle);
+                Click(input, right: false);
+                await Task.Delay(300);
+                state += $"; afterClick={dialog.FocusManager?.GetFocusedElement()?.GetType().Name ?? "null"}";
+                var before = input.Text ?? "";
+                Press(0x23); // End
+                Press(0x08); // Backspace
+                await Task.Delay(300);
+                var after = input.Text ?? "";
+                return after == before[..^1] ? null : $"End + Backspace left the name as \"{after}\" (was \"{before}\"; {state})";
+            }
+            finally { dialog?.Close(false); }
+        }
+        finally { SetCursorPos(savedCursor.X, savedCursor.Y); Topmost = wasTopmost; }
+    }
+
+    /// <summary>
+    /// Renames a project the way a user does: the sidebar row's context menu, the alias dialog, Save. Then
+    /// checks the sidebar row and the saved profile carry the new name.
+    /// </summary>
+    private async Task VerifyProjectRenameThroughMenuAsync(string projectId, string newName)
+    {
+        RenderNavigation();
+        Control? ProjectRow() => ProjectRowControl(projectId);
+        var row = ProjectRow() ?? throw new Exception("The project has no sidebar row.");
+        // A right-click on the name lands on the row's button: it takes focus first, then opens its own menu,
+        // which remembers that focus and gives it back when it closes.
+        var nameButton = row.GetVisualDescendants().OfType<AtomUI.Desktop.Controls.Button>().FirstOrDefault(b => b.Content is DockPanel)
+            ?? throw new Exception("The project sidebar row has no name button.");
+        var menu = row.ContextMenu ?? throw new Exception("The project sidebar row has no context menu.");
+        nameButton.Focus(NavigationMethod.Pointer);
+        await Task.Delay(100);
+        // As a real click does: the menu is open, the item's Click runs, and only then does the menu close.
+        // The menu's items are bound to the row once it opens, so the item is looked up after that.
+        menu.Open(row);
+        await Task.Delay(300);
+        var renameItem = menu.Items.OfType<MenuItem>().FirstOrDefault(item => ReferenceEquals(item.Command, (row.DataContext as ViewModels.ProjectRow)?.RenameCommand))
+            ?? throw new Exception("The project context menu has no rename item.");
+        renameItem.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        FormDialog? dialog = null;
+        await UntilAsync(() => Task.FromResult((dialog = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?
+            .Windows.OfType<FormDialog>().FirstOrDefault(w => w.Title == Localization.Strings.T("Project.RenameTitle") && w.IsVisible)) is not null));
+        await Task.Delay(600);
+        var input = dialog!.GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().FirstOrDefault(box => box.IsEffectivelyVisible)
+            ?? throw new Exception("The project rename dialog has no name field.");
+        // Arrow keys, Backspace and Delete reach only the focused control of the active window. Typed text
+        // still arrives through the IME without it, which is how this broke unnoticed.
+        var focused = dialog.FocusManager?.GetFocusedElement();
+        if (!dialog.IsActive || !input.IsFocused || !ReferenceEquals(focused, input))
+            throw new Exception($"The project rename field does not have keyboard focus after the menu closes. dialogActive={dialog.IsActive}; inputFocused={input.IsFocused}; focused={focused?.GetType().Name ?? "null"}; mainFocused={FocusManager?.GetFocusedElement()?.GetType().Name ?? "null"}");
+        input.Text = newName;
+        var save = dialog!.GetVisualDescendants().OfType<AtomUI.Desktop.Controls.Button>().FirstOrDefault(button => button.ButtonType == ButtonType.Primary)
+            ?? throw new Exception("The project rename dialog has no Save button.");
+        save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        await UntilAsync(() => Task.FromResult(!dialog.IsVisible));
+        await Task.Delay(200);
+        var saved = _store.LoadProjects().FirstOrDefault(p => p.Id == projectId);
+        if (saved?.Name != newName)
+            throw new Exception($"Project rename was not saved. expected={newName}; saved={saved?.Name}");
+        if (_projects.FirstOrDefault(p => p.Id == projectId)?.Name != newName)
+            throw new Exception("Project rename did not update the in-memory project list.");
+        var shown = ProjectRow()?.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text).ToList() ?? [];
+        if (!shown.Contains(newName))
+            throw new Exception($"Project rename did not update the sidebar row. expected={newName}; shown={string.Join(" | ", shown)}");
+    }
+
+    /// <summary>The sidebar's row controls on screen, top to bottom, after a layout pass.</summary>
+    private List<Control> NavRows()
+    {
+        var list = C<ItemsControl>("ProjectList");
+        list.UpdateLayout();
+        return list.GetRealizedContainers().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Select(c => c.Child).OfType<Control>().ToList();
+    }
+
+    private IEnumerable<Visual> SidebarDescendants()
+    {
+        C<ItemsControl>("ProjectList").UpdateLayout();
+        return C<ItemsControl>("ProjectList").GetVisualDescendants();
+    }
+
+    private Control? ProjectRowControl(string projectId) =>
+        NavRows().FirstOrDefault(row => row.DataContext is ViewModels.ProjectRow project && project.ProjectId == projectId);
 
     private static async Task UntilAsync(Func<Task<bool>> condition)
     {

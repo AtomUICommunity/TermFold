@@ -12,7 +12,8 @@ what is missing. Manifests go last, after every package is up, so a manifest nev
 that is not there. The Gitee channel release is only moved when the GitHub channel already
 points at this version, so mirroring an old version never rolls the channel back.
 
-Needs: pwsh 7, git, and gh signed in to GitHub (or GH_TOKEN set). The Gitee personal access
+Needs: pwsh 7, git and curl; aria2c, when installed, downloads from GitHub over parallel connections. GitHub is read through its public API, anonymously or with GH_TOKEN
+when set (a higher rate limit). The Gitee personal access
 token is read from the GITEE_TOKEN environment variable, never from a parameter, so it stays
 out of shell history.
 
@@ -38,6 +39,14 @@ $Version = $Version.TrimStart('v')
 $tag = "v$Version"
 $channel = if ($Version -match '-preview\.') { 'preview' } else { 'stable' }
 $api = "https://gitee.com/api/v5/repos/$GiteeRepository"
+
+# The GitHub release API, anonymous for a public repository; GH_TOKEN (set in Actions) only raises the rate limit.
+function Invoke-GitHub([string]$Path) {
+    $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'termfold-mirror' }
+    if ($env:GH_TOKEN) { $headers.Authorization = "Bearer $env:GH_TOKEN" }
+    try { Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepository/$Path" -Headers $headers -TimeoutSec 60 }
+    catch { if ($_.Exception.Response.StatusCode.value__ -eq 404) { $null } else { throw } }
+}
 
 # Keeps the token out of anything that gets printed.
 function Hide-Token([string]$Text) { if ($Text) { $Text.Replace($token, '***') } else { $Text } }
@@ -72,15 +81,22 @@ try {
     # (-C -) from where the last try stopped until the size matches. curl honours HTTPS_PROXY.
     $patterns = '*win-x64.zip', '*win-x64.zip.sha256', '*.json'
     $packageDir = Join-Path $work 'packages'
+    $aria2 = (Get-Command aria2c -ErrorAction SilentlyContinue)?.Source
     New-Item -ItemType Directory $packageDir | Out-Null
-    $assetJson = gh release view $tag --repo $GitHubRepository --json assets
-    if ($LASTEXITCODE -ne 0) { throw "GitHub release $tag was not found." }
-    $assets = @(($assetJson | ConvertFrom-Json).assets | Where-Object { $n = $_.name; $patterns.Where({ $n -like $_ }).Count })
+    $release = Invoke-GitHub "releases/tags/$tag"
+    if (-not $release) { throw "GitHub release $tag was not found." }
+    $assets = @($release.assets | Where-Object { $n = $_.name; $patterns.Where({ $n -like $_ }).Count })
     Write-Host "Downloading $($assets.Count) $tag assets from GitHub ($GitHubRepository)..."
     foreach ($asset in $assets) {
         $target = Join-Path $packageDir $asset.name
         for ($try = 1; ; $try++) {
-            & curl -fsSL --connect-timeout 30 --retry 3 --retry-all-errors -C - -o $target $asset.url
+            if ($aria2) {
+                # One connection from mainland China to GitHub's downloads runs at ~10 KB/s; sixteen
+                # in parallel reach ~150 KB/s. aria2 resumes from its .aria2 control file.
+                & $aria2 -q -x16 -s16 -k1M --file-allocation=none --max-tries=5 --retry-wait=5 --connect-timeout=30 `
+                    -d $packageDir -o $asset.name $asset.browser_download_url
+            }
+            else { & curl -fsSL --connect-timeout 30 --retry 3 --retry-all-errors -C - -o $target $asset.browser_download_url }
             if ((Test-Path $target) -and (Get-Item $target).Length -eq $asset.size) { break }
             if ($try -ge 10) { throw "Could not download $($asset.name) from GitHub after $try tries." }
             Write-Host "  $($asset.name): $((Get-Item $target -ErrorAction SilentlyContinue).Length ?? 0)/$($asset.size) bytes, resuming..."
@@ -95,7 +111,9 @@ try {
 
     # 2. Mirror the channel only if GitHub's channel already points at this version.
     $channelDir = Join-Path $work 'channel'
-    gh release download "channel-$channel" --repo $GitHubRepository --dir $channelDir --pattern "$channel.json" 2>$null
+    New-Item -ItemType Directory $channelDir | Out-Null
+    & curl -fsSL --connect-timeout 30 --retry 3 --retry-all-errors -o (Join-Path $channelDir "$channel.json") `
+        "https://github.com/$GitHubRepository/releases/download/channel-$channel/$channel.json" 2>$null
     $channelManifest = Join-Path $channelDir "$channel.json"
     $channelAdvanced = (Test-Path $channelManifest) -and ((Get-Content $channelManifest -Raw | ConvertFrom-Json).version -eq $Version)
     Write-Host "GitHub channel $channel $(if ($channelAdvanced) { "is at $Version; Gitee channel will follow." } else { "is not at $Version; Gitee channel stays as is." })"

@@ -76,10 +76,11 @@ jobs:
           CHANNEL: ${{ needs.version.outputs.channel }}
           UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
           # Clients released before the move to AtomUICommunity only accept asset URLs under the old
-          # owner, so the manifest keeps pointing there; GitHub redirects the download to the current
-          # repository and clients from 0.2.3 accept either slug.
+          # owner, so the asset URLs keep pointing there; GitHub redirects the download to the current
+          # repository and clients from 0.2.3 accept either slug. The release page link (releaseUrl),
+          # which no client checks, names the current repository.
           MANIFEST_REPOSITORY: Barryyue/TermFold
-        run: ./scripts/create-channel-manifest.ps1 -Version $env:RELEASE_VERSION -Channel $env:CHANNEL -Repository $env:MANIFEST_REPOSITORY -RequireSignature
+        run: ./scripts/create-channel-manifest.ps1 -Version $env:RELEASE_VERSION -Channel $env:CHANNEL -Repository $env:MANIFEST_REPOSITORY -ReleaseRepository $env:GITHUB_REPOSITORY -RequireSignature
       - name: Publish versioned release and channel
         shell: pwsh
         env:

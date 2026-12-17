@@ -28,7 +28,10 @@ public sealed partial class MainWindow : Window
 {
     private readonly TermFoldStore _store = new(Program.DataDirectory);
     private readonly SessionClient _client = new(Program.CreateSessionClientOptions());
-    private List<ProjectProfile> _projects = [];
+    private ProjectCatalog? _catalogInstance;
+    /// <summary>The projects and the rules for changing them; see <see cref="ProjectCatalog"/>.</summary>
+    private ProjectCatalog _catalog => _catalogInstance ??= new ProjectCatalog(_store);
+    private IReadOnlyList<ProjectProfile> _projects => _catalog.Items;
     private List<ToolProfile> _tools = [];
     private List<SessionInfo> _sessions = [];
     private AppSettings _settings = new();
@@ -134,7 +137,7 @@ public sealed partial class MainWindow : Window
             // The host handshake is I/O bound: start it before the theme work so the ~300 ms spawn overlaps
             // with settings, palette and the first frame instead of sitting behind them.
             var hostHandshake = _client.EnsureHostAsync();
-            _projects = _store.LoadProjects().ToList(); _tools = _store.LoadTools().ToList();
+            _catalog.Reload(); _tools = _store.LoadTools().ToList();
             _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); RefreshShortcuts(); ApplySidebarState();
             if (OperatingSystem.IsWindows())
             {
@@ -148,8 +151,7 @@ public sealed partial class MainWindow : Window
 
             if (_projects.Count == 0)
             {
-                var project = new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), Directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
-                _store.SaveProject(project); _projects.Add(project); _layout.SelectedProjectId = project.Id;
+                _layout.SelectedProjectId = _catalog.OpenOrAdd(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).Id;
             }
             if (Project is null) { _layout.SelectedProjectId = _projects[0].Id; }
             Closed += (_, _) => _windowClosedCts.Cancel();
@@ -410,317 +412,9 @@ public sealed partial class MainWindow : Window
     private void RenderNavigation()
     {
         UpdateTitleDisplay();
-        // Rows are built off-screen and reconciled into the sidebar afterwards (see ReconcileNavigation).
-        var rows = new List<(Control Row, string Key)>();
-        void AddRow(Control row, string key) => rows.Add((row, key));
         var filter = (C<TextBox>("ProjectFilter").Text ?? "").Trim();
-        var visibleProjectCount = 0;
-        var visibleIds = WorkspaceLayout.Current(_layout) is { } currentWorkspace
-            ? PaneLayout.SessionIds(currentWorkspace.Panes).ToHashSet(StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
-        var attention = _attention.Select(_sessions, visibleIds);
-        if (attention.Count > 0 && string.IsNullOrEmpty(filter))
-        {
-            AddRow(new TextBlock { Text = Localization.Strings.F("Sidebar.AttentionHeader", attention.Count), Classes = { "eyebrow" }, Margin = new Thickness(8, 4, 8, 2) }, "attention-header");
-            foreach (var item in attention)
-            {
-                var label = DisplayPaneTitle(item);
-                var btn = NavButton(label);
-                // Flashes a few times when the entry first appears; a kept row is reused, so it does not repeat.
-                btn.Classes.Add("attention-flash");
-                btn.Icon = ThemeTokens.Icon(item.AgentState == AgentStates.Blocked ? AntDesignIconKind.BellOutlined : AntDesignIconKind.ExclamationCircleOutlined);
-                ToolTip.SetTip(btn, item.AgentState == AgentStates.Blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1));
-                btn.Click += async (_, _) => { _attention.Acknowledge(item.Id); await Guard(() => JumpToSessionAsync(item)); };
-                AddRow(btn, $"attention:{item.Id}:{item.ProjectId}");
-            }
-            AddRow(new Separator { Margin = new Thickness(4, 4) }, "attention-separator");
-        }
-        foreach (var p in _projects.OrderByDescending(p => p.IsFavorite))
-        {
-            var children = _sessions.Where(s => s.ProjectId == p.Id).ToList();
-            var childrenById = children.ToDictionary(c => c.Id, StringComparer.Ordinal);
-            var workspaces = _layout.WorkspaceTabs.Where(w => w.ProjectId == p.Id).ToList();
-            var projectMatches = p.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
-            var matchingSessions = children.Where(s => s.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-            var matchingWorkspaces = workspaces.Any(w => w.Name.Contains(filter, StringComparison.OrdinalIgnoreCase));
-            if (!projectMatches && matchingSessions.Count == 0 && !matchingWorkspaces) continue;
-            visibleProjectCount++;
-
-            var hasChildren = workspaces.Count > 0 || children.Count > 0;
-            var isSelectedProject = p.Id == _layout.SelectedProjectId;
-            var hasSelectedWorkspaceInProject = isSelectedProject && workspaces.Any(w => w.Id == _layout.SelectedWorkspaceId);
-
-            var headerGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("24,*,Auto") };
-            var collapsed = _collapsedProjectIds.Contains(p.Id);
-            if (hasChildren)
-            {
-                var toggle = NavButton(null);
-                toggle.Icon = ThemeTokens.Icon(collapsed ? AntDesignIconKind.RightOutlined : AntDesignIconKind.DownOutlined);
-                toggle.HorizontalContentAlignment = HorizontalAlignment.Center;
-                toggle.Padding = new Thickness(0);
-                toggle.Width = 24;
-                ToolTip.SetTip(toggle, Localization.Strings.T(collapsed ? "Sidebar.ExpandProject" : "Sidebar.CollapseProject"));
-                toggle.Click += (_, _) => ToggleProjectCollapsed(p.Id);
-                headerGrid.Children.Add(toggle);
-            }
-            else
-            {
-                headerGrid.Children.Add(new Border { Width = 24 });
-            }
-
-            var dirExists = DirectoryExistsCached(p.Directory);
-            var projectNameText = new TextBlock
-            {
-                Text = p.Name,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var projectNameHost = new DockPanel { LastChildFill = true };
-            projectNameHost.Children.Add(projectNameText);
-            var row = NavButton(projectNameHost);
-            row.FontWeight = FontWeight.SemiBold;
-            row.Padding = new Thickness(4, 0, 4, 0);
-            row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            if (!dirExists)
-            {
-                row.Icon = ThemeTokens.Icon(AntDesignIconKind.WarningOutlined);
-            }
-            else if (p.IsFavorite)
-            {
-                row.Icon = ThemeTokens.Icon(AntDesignIconKind.StarFilled);
-            }
-            Grid.SetColumn(row, 1);
-
-            var projectTip = dirExists ? p.Directory : Localization.Strings.F("Sidebar.MissingDirTip", p.Directory);
-            var hasBadge = _projectGitBadges.TryGetValue(p.Id, out var badge);
-            if (hasBadge && !string.IsNullOrWhiteSpace(badge.Branch))
-            {
-                var gitSummary = Localization.Strings.F("Sidebar.GitBranch", badge.Branch);
-                if (badge.Dirty > 0) gitSummary += " · " + Localization.Strings.F("Sidebar.GitDirty", badge.Dirty);
-                if (badge.Ahead > 0) gitSummary += " · " + Localization.Strings.F("Sidebar.GitAhead", badge.Ahead);
-                if (badge.Behind > 0) gitSummary += " · " + Localization.Strings.F("Sidebar.GitBehind", badge.Behind);
-                projectTip = $"{projectTip}\n{gitSummary}";
-            }
-            row.Click += async (_, _) =>
-            {
-                SaveWorkspaceSnapshot();
-                _layout.SelectedProjectId = p.Id;
-                _collapsedProjectIds.Remove(p.Id);
-                RestoreWorkspaceSnapshot(p.Id);
-                SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
-                await RefreshGitStatusAsync();
-            };
-            row.AddHandler(PointerPressedEvent, (_, e) =>
-            {
-                if (e.ClickCount != 2) return;
-                e.Handled = true;
-                _ = Guard(async () =>
-                {
-                    SaveWorkspaceSnapshot();
-                    _layout.SelectedProjectId = p.Id;
-                    _collapsedProjectIds.Remove(p.Id);
-                    SaveLayout();
-                    await CreateShellAsync(newWorkspace: true);
-                });
-            }, RoutingStrategies.Tunnel);
-            row.ContextMenu = CreateProjectContextMenu(p);
-            headerGrid.Children.Add(row);
-
-            var quickAdd = new Button
-            {
-                ButtonType = ButtonType.Text,
-                SizeType = CustomizableSizeType.Small,
-                Icon = ThemeTokens.Icon(AntDesignIconKind.PlusOutlined),
-                Padding = new Thickness(4, 0),
-                Margin = new Thickness(2, 0, 4, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Classes = { "nav-hover-action" }
-            };
-            ToolTip.SetTip(quickAdd, Localization.Strings.T("Sidebar.NewWorkspaceInProjectTip"));
-            quickAdd.Click += async (_, _) => await Guard(async () =>
-            {
-                SaveWorkspaceSnapshot();
-                _layout.SelectedProjectId = p.Id;
-                _collapsedProjectIds.Remove(p.Id);
-                SaveLayout();
-                await CreateShellAsync(newWorkspace: true);
-            });
-            Grid.SetColumn(quickAdd, 2);
-            headerGrid.Children.Add(quickAdd);
-
-            var headerContent = new Grid();
-            headerContent.Children.Add(new Border { Classes = { "nav-indicator" } });
-            headerContent.Children.Add(headerGrid);
-            var headerBorder = new Border
-            {
-                Classes = { "nav-row" },
-                Margin = new Thickness(0, visibleProjectCount > 1 ? 6 : 0, 0, 1),
-                Child = headerContent
-            };
-            if (isSelectedProject && !hasSelectedWorkspaceInProject)
-                headerBorder.Classes.Add("active");
-            ToolTip.SetTip(headerBorder, projectTip);
-            headerBorder.ContextMenu = CreateProjectContextMenu(p);
-            AddRow(headerBorder, $"project:{p.Id}:{RuntimeHelpers.GetHashCode(p)}");
-
-            IEnumerable<SessionInfo> visibleChildren = string.IsNullOrEmpty(filter) && collapsed
-                ? Enumerable.Empty<SessionInfo>()
-                : projectMatches ? children : matchingSessions;
-            if (!string.IsNullOrEmpty(filter) || !collapsed)
-            {
-                var ownedIds = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == p.Id))
-                {
-                    var paneIds = PaneLayout.SessionIds(workspace.Panes).Where(id => children.Any(c => c.Id == id)).ToList();
-                    if (paneIds.Count == 0) continue;
-                    foreach (var id in paneIds) ownedIds.Add(id);
-                    var matchingIds = projectMatches ? paneIds
-                        : paneIds.Where(id => childrenById[id].Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-                    var workspaceMatches = projectMatches || workspace.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
-                    if (!workspaceMatches && matchingIds.Count == 0) continue;
-
-                    var workspaceLabel = new TextBlock
-                    {
-                        Text = workspace.Name, TextTrimming = TextTrimming.CharacterEllipsis,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    var unreadKind = paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k == AgentStates.Blocked)
-                        ?? paneIds.Select(id => _unreadSessions.GetValueOrDefault(id)).FirstOrDefault(k => k is not null);
-                    var workspaceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
-                    workspaceRow.Children.Add(workspaceLabel);
-                    if (unreadKind is not null)
-                    {
-                        var unreadDot = new Border
-                        {
-                            Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5),
-                            VerticalAlignment = VerticalAlignment.Center,
-                            Margin = new Thickness(6, 0, 0, 0),
-                            Background = new SolidColorBrush(unreadKind == AgentStates.Blocked
-                                ? Token(SharedTokenKind.ColorWarning, Color.Parse("#F59E0B"))
-                                : Token(SharedTokenKind.ColorPrimary, Color.Parse("#3B82F6")))
-                        };
-                        ToolTip.SetTip(unreadDot, Localization.Strings.T(unreadKind == AgentStates.Blocked ? "Sidebar.UnreadBlockedTip" : "Sidebar.UnreadDoneTip"));
-                        Grid.SetColumn(unreadDot, 1);
-                        workspaceRow.Children.Add(unreadDot);
-                    }
-                    if (paneIds.Count > 1)
-                    {
-                        var countPill = new Border
-                        {
-                            Classes = { "pane-count-pill" },
-                            Margin = new Thickness(6, 0, 0, 0),
-                            Child = new TextBlock
-                            {
-                                Text = paneIds.Count.ToString(),
-                                FontSize = 10,
-                                Classes = { "secondary" },
-                                HorizontalAlignment = HorizontalAlignment.Center,
-                                VerticalAlignment = VerticalAlignment.Center
-                            }
-                        };
-                        Grid.SetColumn(countPill, 2);
-                        workspaceRow.Children.Add(countPill);
-                    }
-                    var workspaceButton = NavButton(workspaceRow);
-                    workspaceButton.Icon = ThemeTokens.Icon(paneIds.Count > 1 ? AntDesignIconKind.AppstoreOutlined : AntDesignIconKind.CodeOutlined);
-                    workspaceButton.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                    workspaceButton.Padding = new Thickness(10, 0, 8, 0);
-                    var collapsedWorkspace = _collapsedWorkspaceIds.Contains(workspace.Id);
-                    var childSessionActive = _settings.ShowSidebarTerminals && !collapsedWorkspace
-                        && _layout.SelectedSessionId is { } selId && matchingIds.Contains(selId);
-                    ToolTip.SetTip(workspaceButton, Localization.Strings.F("Sidebar.WorkspaceTip", p.Name, workspace.Name));
-                    // The collapse chevron only appears with terminal rows, and sits at the trailing edge so
-                    // the workspace name keeps the same left alignment as every other row.
-                    var workspaceLine = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-                    workspaceLine.Children.Add(workspaceButton);
-                    if (_settings.ShowSidebarTerminals)
-                    {
-                        var expander = NavButton(null);
-                        expander.Icon = ThemeTokens.Icon(collapsedWorkspace ? AntDesignIconKind.RightOutlined : AntDesignIconKind.DownOutlined);
-                        expander.HorizontalAlignment = HorizontalAlignment.Right;
-                        expander.Classes.Add("workspace-toggle");
-                        ToolTip.SetTip(expander, Localization.Strings.T(collapsedWorkspace ? "Sidebar.ExpandWorkspace" : "Sidebar.CollapseWorkspace"));
-                        expander.Click += (_, _) =>
-                        {
-                            if (!_collapsedWorkspaceIds.Add(workspace.Id)) _collapsedWorkspaceIds.Remove(workspace.Id);
-                            RenderNavigation();
-                        };
-                        Grid.SetColumn(expander, 1); workspaceLine.Children.Add(expander);
-                    }
-                    workspaceButton.Click += async (_, _) => await Guard(() => SelectWorkspaceAsync(workspace));
-                    var restart = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.RestartAll") };
-                    restart.Click += async (_, _) => await Guard(() => RestartWorkspaceAsync(workspace));
-                    var renameWorkspace = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.Rename") };
-                    renameWorkspace.Click += async (_, _) => await Guard(() => RenameWorkspaceAsync(workspace));
-                    var moveUp = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.MoveUp") };
-                    moveUp.Click += (_, _) => MoveWorkspace(workspace, -1);
-                    var moveDown = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.MoveDown") };
-                    moveDown.Click += (_, _) => MoveWorkspace(workspace, 1);
-                    var closeWorkspace = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.Close") };
-                    closeWorkspace.Click += async (_, _) => await Guard(() => CloseWorkspaceAsync(workspace));
-                    workspaceButton.ContextMenu = new ContextMenu { ItemsSource = new object[] { renameWorkspace, moveUp, moveDown, new Separator(), restart, closeWorkspace } };
-
-                    var workspaceContent = new Grid();
-                    workspaceContent.Children.Add(new Border { Classes = { "nav-indicator" } });
-                    workspaceContent.Children.Add(workspaceLine);
-                    var workspaceBorder = new Border
-                    {
-                        Classes = { "nav-row" },
-                        Margin = new Thickness(12, 1, 0, 1),
-                        Child = workspaceContent
-                    };
-                    if (workspace.Id == _layout.SelectedWorkspaceId && !childSessionActive)
-                        workspaceBorder.Classes.Add("active");
-                    AddRow(workspaceBorder, $"workspace:{workspace.Id}:{RuntimeHelpers.GetHashCode(workspace)}:{RuntimeHelpers.GetHashCode(p)}");
-
-                    foreach (var id in _settings.ShowSidebarTerminals && !collapsedWorkspace ? matchingIds : [])
-                    {
-                        var session = childrenById[id];
-                        var sessionButton = NavButton(SessionRowText(session));
-                        sessionButton.Padding = new Thickness(10, 0, 8, 0);
-                        ToolTip.SetTip(sessionButton, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
-                        sessionButton.Click += async (_, _) => await Guard(() => SelectSessionAsync(session));
-                        sessionButton.AddHandler(PointerPressedEvent, (_, e) =>
-                        {
-                            if (e.ClickCount != 2) return;
-                            e.Handled = true; ActivatePane(session.Id); BeginPaneTitleEdit(session.Id);
-                        }, RoutingStrategies.Tunnel);
-                        var sessionContent = new Grid();
-                        sessionContent.Children.Add(new Border { Classes = { "nav-indicator" } });
-                        sessionContent.Children.Add(sessionButton);
-                        var sessionBorder = new Border
-                        {
-                            Classes = { "nav-row" },
-                            Margin = new Thickness(24, 1, 0, 1),
-                            Child = sessionContent
-                        };
-                        if (session.Id == _layout.SelectedSessionId)
-                            sessionBorder.Classes.Add("active");
-                        AddRow(sessionBorder, $"session:{session.Id}:{session.ProjectId}:{RuntimeHelpers.GetHashCode(workspace)}");
-                    }
-                }
-                foreach (var session in visibleChildren.Where(s => !ownedIds.Contains(s.Id)))
-                {
-                    var button = NavButton(SessionRowText(session));
-                    button.Padding = new Thickness(10, 0, 8, 0);
-                    ToolTip.SetTip(button, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
-                    button.Click += async (_, _) => await Guard(() => SelectSessionAsync(session));
-                    var orphanContent = new Grid();
-                    orphanContent.Children.Add(new Border { Classes = { "nav-indicator" } });
-                    orphanContent.Children.Add(button);
-                    var orphanBorder = new Border
-                    {
-                        Classes = { "nav-row" },
-                        Margin = new Thickness(12, 1, 0, 1),
-                        Child = orphanContent
-                    };
-                    if (session.Id == _layout.SelectedSessionId)
-                        orphanBorder.Classes.Add("active");
-                    AddRow(orphanBorder, $"orphan:{session.Id}:{session.ProjectId}:{RuntimeHelpers.GetHashCode(p)}");
-                }
-            }
-        }
-        ReconcileNavigation(C<StackPanel>("ProjectList"), rows);
+        UpdateSidebar(filter);
+        var visibleProjectCount = Sidebar.VisibleProjectCount;
         C<StackPanel>("ProjectEmptyState").IsVisible = visibleProjectCount == 0;
         C<Empty>("ProjectEmpty").Description = Localization.Strings.T(filter.Length == 0 ? "Sidebar.EmptyNoProjects" : "Sidebar.EmptyNoMatch");
         C<Button>("ClearProjectFilterButton").IsVisible = filter.Length > 0;
@@ -735,108 +429,6 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
     }
-    /// <summary>One row of the sidebar tree: a small text button laid out as a list row (see <c>Button.nav</c>).</summary>
-    /// <summary>
-    /// Agents rewrite their terminal title and state several times a second, and each change re-runs
-    /// RenderNavigation. Swapping every row for a new one closed any context menu the user had open on
-    /// the sidebar and dropped hover state. Instead, a freshly built row replaces the one on screen only
-    /// when it differs: its key (the identity of the project, workspace or session it acts on, object
-    /// references included, so no handler is left holding a replaced object) or its fingerprint (what it
-    /// shows). An unchanged row stays, with its menu, hover and focus.
-    /// </summary>
-    private static void ReconcileNavigation(StackPanel list, List<(Control Row, string Key)> rows)
-    {
-        // Match rows by key, not by position: an attention entry appearing at the top shifts every row
-        // below it, and a positional match would replace them all (closing an open context menu).
-        var onScreen = new Dictionary<string, Control>(StringComparer.Ordinal);
-        foreach (var child in list.Children)
-            if (child.Tag is NavRowTag { } shown) onScreen.TryAdd(shown.Key, child);
-        var desired = new List<Control>(rows.Count);
-        foreach (var (row, key) in rows)
-        {
-            var tag = new NavRowTag(key, NavFingerprint(row));
-            if (onScreen.Remove(key, out var current) && current.Tag is NavRowTag shown && shown == tag) { desired.Add(current); continue; }
-            row.Tag = tag;
-            desired.Add(row);
-        }
-        // Take out what is gone, then insert new rows around the kept ones. A kept row is never removed
-        // and re-added: leaving the visual tree would close its menu all the same.
-        var keep = new HashSet<Control>(desired, ReferenceEqualityComparer.Instance);
-        for (var i = list.Children.Count - 1; i >= 0; i--)
-            if (!keep.Contains(list.Children[i])) list.Children.RemoveAt(i);
-        var keptInNewOrder = desired.Where(row => row.Parent == list).ToList();
-        if (!keptInNewOrder.SequenceEqual(list.Children))
-        {
-            // Kept rows changed their relative order (a reorder): rebuild the order outright.
-            list.Children.Clear();
-            list.Children.AddRange(desired);
-            return;
-        }
-        for (var i = 0; i < desired.Count; i++)
-            if (i >= list.Children.Count || !ReferenceEquals(list.Children[i], desired[i])) list.Children.Insert(i, desired[i]);
-    }
-
-    private sealed record NavRowTag(string Key, string Fingerprint);
-
-    /// <summary>Everything a sidebar row shows, as text: two rows with the same fingerprint look the same.</summary>
-    internal static string NavFingerprint(Control row)
-    {
-        var sb = new System.Text.StringBuilder();
-        Append(row);
-        return sb.ToString();
-
-        void Append(object? value)
-        {
-            switch (value)
-            {
-                case null: sb.Append('~'); return;
-                case string s: sb.Append('"').Append(s).Append('"'); return;
-                case not Control: sb.Append(value); return;
-            }
-            var c = (Control)value;
-            sb.Append(c.GetType().Name).Append('{').AppendJoin('.', c.Classes)
-              .Append('|').Append(c.IsVisible).Append('|').Append(c.IsEnabled).Append('|').Append(c.Opacity)
-              .Append('|').Append(c.Margin).Append('|').Append(c.Width).Append('x').Append(c.Height)
-              .Append('|').Append(c.HorizontalAlignment).Append(c.VerticalAlignment)
-              .Append('|').Append(Grid.GetColumn(c)).Append(',').Append(Grid.GetRow(c));
-            if (c.Tag is AntDesignIconKind kind) sb.Append("|icon:").Append(kind);
-            // Read both tooltip systems: AtomUI's ToolTip and Avalonia's, whichever the row used.
-            if (ToolTip.GetTip(c) is { } tip) { sb.Append("|tip:"); Append(tip); }
-            if (Avalonia.Controls.ToolTip.GetTip(c) is { } baseTip && !ReferenceEquals(baseTip, ToolTip.GetTip(c))) { sb.Append("|tip:"); Append(baseTip); }
-            switch (c)
-            {
-                // The Avalonia base type, so AtomUI's TextBlock and the plain one both count.
-                case Avalonia.Controls.TextBlock text:
-                    sb.Append("|text:").Append(text.Text).Append('|').Append(text.FontWeight).Append(text.FontSize).Append(Brush(text.Foreground));
-                    break;
-                case Border border:
-                    sb.Append("|bg:").Append(Brush(border.Background)).Append(border.Padding);
-                    Append(border.Child);
-                    break;
-                case Panel panel:
-                    if (panel is Grid grid) sb.Append("|cols:").Append(grid.ColumnDefinitions);
-                    foreach (var child in panel.Children) Append(child);
-                    break;
-                case ContentControl content:
-                    sb.Append('|').Append(content.Padding).Append(Brush(content.Foreground)).Append(Brush(content.Background));
-                    if (content is Button { Icon: { } icon }) { sb.Append("|btn-icon:"); Append(icon); }
-                    Append(content.Content);
-                    break;
-            }
-            sb.Append('}');
-        }
-
-        static string Brush(IBrush? brush) => brush is ISolidColorBrush solid ? solid.Color.ToString() : brush?.GetType().Name ?? "";
-    }
-
-    private static Button NavButton(object? content) => new()
-    {
-        ButtonType = ButtonType.Text, SizeType = CustomizableSizeType.Small, Content = content, Classes = { "nav" }
-    };
-    private static TextBlock SessionRowText(SessionInfo session) => new()
-    {
-        Text = $"{(session.State == SessionStates.Running ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis
-    };
     private void ToggleProjectCollapsed(string projectId)
     {
         if (!_collapsedProjectIds.Add(projectId)) _collapsedProjectIds.Remove(projectId);
@@ -1425,19 +1017,18 @@ public sealed partial class MainWindow : Window
     private void UpdateTitleDisplay()
     {
         var workspaceName = WorkspaceLayout.Current(_layout)?.Name;
-        // The title identifies the folder on disk, not the editable project profile name.
-        var folderName = Project is { } project ? FolderName(project) : null;
-        if (this.FindControl<TextBlock>("ProjectTitle") is { } projectTitle) projectTitle.Text = folderName ?? Localization.Strings.T("App.Subtitle");
+        // The title shows the project's name as the sidebar does, alias included. The folder it stands for
+        // is one hover away, so an alias never hides which directory the terminals run in.
+        var projectName = Project?.Name;
+        if (this.FindControl<TextBlock>("ProjectTitle") is { } projectTitle)
+        {
+            projectTitle.Text = projectName ?? Localization.Strings.T("App.Subtitle");
+            ToolTip.SetTip(projectTitle, Project?.Directory);
+        }
         if (this.FindControl<TextBox>("WorkspaceTitleEdit") is { } workspaceEditor && !workspaceEditor.IsFocused)
             workspaceEditor.Text = workspaceName ?? Localization.Strings.T("Workspace.RenameLabel");
-        Title = folderName is not null && workspaceName is not null ? $"{folderName} / {workspaceName} — TermFold"
-            : folderName is not null ? $"{folderName} — TermFold" : "TermFold";
-    }
-    private static string FolderName(ProjectProfile project)
-    {
-        var trimmed = project.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var name = Path.GetFileName(trimmed);
-        return string.IsNullOrWhiteSpace(name) ? project.Name : name;
+        Title = projectName is not null && workspaceName is not null ? $"{projectName} / {workspaceName} — TermFold"
+            : projectName is not null ? $"{projectName} — TermFold" : "TermFold";
     }
     private void ShowError(Exception ex) { Log.Error(ex, "Operation failed"); Notice(Localization.Strings.FormatError(ex), true); }
     private async Task Guard(Func<Task> action) { try { await action(); } catch(Exception ex) { ShowError(ex); } }
@@ -1457,10 +1048,7 @@ public sealed partial class MainWindow : Window
 
     private async Task OpenOrAddProjectDirectoryAsync(string path)
     {
-        var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var existing = _projects.FirstOrDefault(p => string.Equals(p.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), full, StringComparison.OrdinalIgnoreCase));
-        var project = existing ?? new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(full), Directory = full };
-        if (existing is null) { _store.SaveProject(project); _projects.Add(project); }
+        var project = _catalog.OpenOrAdd(path);
         SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); SaveLayout();
         if (WorkspaceLayout.Current(_layout) is null) await CreateShellAsync();
         RenderNavigation(); await RenderWorkspaceAsync();
@@ -1673,8 +1261,9 @@ public sealed partial class MainWindow : Window
         var name = d.Text(Localization.Strings.T("Session.RenameLabel"), session.Name, Localization.Strings.T("Session.RenameHint"));
         d.Actions(async () =>
         {
-            if(string.IsNullOrWhiteSpace(name.Text)) throw new ArgumentException(Localization.Strings.T("Session.RenameEmptyErr"));
-            await _client.RenameAsync(session.Id, name.Text.Trim());
+            var value = DisplayNames.Check(name.Text);
+            if(value.Length == 0) throw new ArgumentException(Localization.Strings.T("Session.RenameEmptyErr"));
+            await _client.RenameAsync(session.Id, value);
         }, Localization.Strings.T("Session.RenameSaveBtn"));
         if(await d.ShowDialog<bool>(this)) { _workspaceKey = ""; await RefreshAsync(); }
     }
@@ -2586,7 +2175,7 @@ public sealed partial class MainWindow : Window
 
     private async Task CycleProjectAsync(int delta)
     {
-        var ordered = _projects.OrderByDescending(p => p.IsFavorite).ToList();
+        var ordered = _catalog.Ordered().ToList();
         if (ordered.Count <= 1) return;
         var currentIndex = ordered.FindIndex(p => p.Id == _layout.SelectedProjectId);
         var nextIndex = currentIndex < 0 ? 0 : (currentIndex + delta + ordered.Count) % ordered.Count;
