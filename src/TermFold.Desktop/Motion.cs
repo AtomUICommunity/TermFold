@@ -12,11 +12,20 @@ internal static class Motion
     /// <summary>Mirrors the animations setting; MainWindow sets it whenever the theme is applied.</summary>
     public static bool Enabled { get; set; } = true;
 
-    /// <summary>Spins the button's icon while <paramref name="spinning" /> is true.</summary>
-    public static void Spin(AtomUI.Desktop.Controls.Button? button, bool spinning)
+    /// <summary>Spins the button's <paramref name="kind" /> icon while <paramref name="spinning" /> is true.</summary>
+    public static void Spin(AtomUI.Desktop.Controls.Button? button, AtomUI.Icons.AntDesign.AntDesignIconKind kind, bool spinning)
     {
         if (button?.Icon is not AtomUI.Controls.Icon icon) return;
-        icon.LoadingAnimation = spinning && Enabled ? AtomUI.Controls.IconAnimation.Spin : AtomUI.Controls.IconAnimation.None;
+        if (spinning && Enabled)
+        {
+            icon.LoadingAnimation = AtomUI.Controls.IconAnimation.Spin;
+            return;
+        }
+        if (icon.LoadingAnimation == AtomUI.Controls.IconAnimation.None) return;
+        // A stopped spin leaves the icon at whatever angle the turn had reached, so the button gets a fresh,
+        // upright icon of the same kind instead.
+        icon.LoadingAnimation = AtomUI.Controls.IconAnimation.None;
+        button.Icon = ThemeTokens.Icon(kind);
     }
 
     /// <summary>Fades the control in and out while <paramref name="pulsing" /> is true.</summary>

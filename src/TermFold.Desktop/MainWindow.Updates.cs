@@ -85,7 +85,8 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Spins a status-bar button's icon while the work it stands for is running.</summary>
-    private void SetUpdateIconSpinning(string buttonName, bool spinning) => Motion.Spin(this.FindControl<Button>(buttonName), spinning);
+    private void SetUpdateIconSpinning(string buttonName, bool spinning) =>
+        Motion.Spin(this.FindControl<Button>(buttonName), AtomUI.Icons.AntDesign.AntDesignIconKind.SyncOutlined, spinning);
 
     private async void UpdateChipClick(object? sender, RoutedEventArgs e) => await Guard(async () =>
     {
