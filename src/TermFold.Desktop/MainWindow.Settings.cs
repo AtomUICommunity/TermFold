@@ -135,6 +135,10 @@ public sealed partial class MainWindow
         || name.EndsWith(" NFM", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(" NFP", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The terminal's inset: the setting on all four sides, or the default when it is 0.</summary>
+    internal static Thickness TerminalPaddingThickness(double padding) =>
+        padding > 0 && double.IsFinite(padding) ? new Thickness(Math.Clamp(padding, 1, 48)) : new Thickness(12, 6, 8, 8);
+
     private static double NormalizeLineHeight(double value) =>
         double.IsFinite(value) && value > 0 ? Math.Clamp(value, 0.8, 2.5) : 1.0;
 
@@ -254,6 +258,7 @@ public sealed partial class MainWindow
         var symbolFont = terminalTab.Select(Localization.Strings.T("Settings.SymbolFontFamily"), symbolChoices, symbolIndex, searchable: true);
         var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
         var lineHeight = terminalTab.Number(Localization.Strings.T("Settings.LineHeight"), NormalizeLineHeight(_settings.TerminalLineHeight), 0.8, 2.5, 0.05, "0.00");
+        var padding = terminalTab.Number(Localization.Strings.T("Settings.TerminalPadding"), _settings.TerminalPadding, 0, 48, 1);
         var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
         var showPaneHeaderActions = terminalTab.Check(Localization.Strings.T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
         var hideSinglePaneHeader = terminalTab.Check(Localization.Strings.T("Settings.HideSinglePaneHeader"), _settings.HideSinglePaneHeader);
@@ -295,6 +300,23 @@ public sealed partial class MainWindow
             swatches.Children.Add(resetThemeBg);
             bgEdit.InnerRightContent = swatches;
         }
+        // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
+        // font's own line height, Campbell on #0C0C0C, WT's 8px padding and no pane header over a lone pane.
+        // It only fills the form: the dialog's live apply and autosave take it from there, like any other edit.
+        var wtPreset = new Button { Content = Localization.Strings.T("Settings.WtPreset"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        ToolTip.SetTip(wtPreset, Localization.Strings.T("Settings.WtPresetTip"));
+        wtPreset.Click += (_, _) =>
+        {
+            var cascadia = Array.FindIndex(fontChoices.ToArray(), f => string.Equals(f, "Cascadia Mono", StringComparison.OrdinalIgnoreCase));
+            if (cascadia >= 0) font.SelectedIndex = cascadia;
+            size.Value = 16;
+            lineHeight.Value = 1.0m;
+            padding.Value = 8;
+            terminalColorScheme.SelectedIndex = TerminalPalettes.IndexOf("campbell");
+            terminalBackground.Text = "#0C0C0C";
+            hideSinglePaneHeader.IsChecked = true;
+        };
+        terminalTab.Add(wtPreset);
         var shortcutsButton = new Button { Content = Localization.Strings.T("Settings.ShortcutsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         shortcutsButton.Click += (_, _) => { d.Close(true); ShortcutsClick(this, new RoutedEventArgs()); };
         terminalTab.Add(shortcutsButton);
@@ -409,6 +431,7 @@ public sealed partial class MainWindow
             updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Count - 1)].Id;
             updated.FontFamily = string.IsNullOrWhiteSpace(font.SelectedText) ? PlatformMonospaceFont() : font.SelectedText; updated.FontSize = value;
             updated.TerminalLineHeight = lineHeightValue;
+            updated.TerminalPadding = padding.Value is { } rawPadding ? Math.Round((double)rawPadding) : 0;
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.SymbolFontFamily = symbolFont.SelectedIndex <= 0 ? "" : (symbolFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
@@ -448,6 +471,7 @@ public sealed partial class MainWindow
                 || !string.Equals(_settings.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
                 || !string.Equals(_settings.SymbolFontFamily, updated.SymbolFontFamily, StringComparison.Ordinal)
                 || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
+                || Math.Abs(_settings.TerminalPadding - updated.TerminalPadding) > 0.01
                 || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
                 || _settings.CursorBlink != updated.CursorBlink;
             var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled;
@@ -467,6 +491,7 @@ public sealed partial class MainWindow
                     term.FontFamily = family;
                     term.FontSize = updated.FontSize;
                     term.LineHeight = updated.TerminalLineHeight;
+                    term.Padding = TerminalPaddingThickness(updated.TerminalPadding);
                     term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
                 }
                 Serilog.Log.Debug("perf settings.font {Ms}ms terminals={Count}", saveWatch.ElapsedMilliseconds, _terminals.Count); saveWatch.Restart();

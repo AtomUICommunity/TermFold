@@ -851,7 +851,7 @@ public sealed partial class MainWindow : Window
             Options = BuildTerminalOptions(session.Columns, session.Rows),
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
-            Padding = new Thickness(12, 6, 8, 8), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            Padding = TerminalPaddingThickness(_settings.TerminalPadding), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
 
         term.ProcessExited += (_, _) =>
         {
