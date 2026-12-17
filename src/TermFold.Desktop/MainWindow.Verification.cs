@@ -894,6 +894,27 @@ public sealed partial class MainWindow
             await Task.Delay(6500);
             if (C<Alert>("NoticeAlert").IsVisible) throw new Exception("A success notice did not clear itself.");
             checks.Add("Success notices clear themselves while errors stay until dismissed");
+            // An agent rewrites its terminal title several times a second, and each update rebuilds the
+            // sidebar. Unchanged rows must stay the same controls, so a context menu open on one survives.
+            var navList = C<StackPanel>("ProjectList");
+            var rowsBefore = navList.Children.ToList();
+            for (var i = 0; i < _sessions.Count; i++) _sessions[i] = _sessions[i] with { OscTitle = $"✳ agent working {i}" };
+            RenderNavigation(); RenderNavigation();
+            if (!rowsBefore.SequenceEqual(navList.Children)) throw new Exception("Rebuilding the sidebar for a title-only change replaced rows.");
+            var menuRow = navList.Children.OfType<Border>().First(row => row.ContextMenu is not null);
+            menuRow.ContextMenu!.Open(menuRow);
+            await Task.Delay(300);
+            if (!menuRow.ContextMenu.IsOpen) throw new Exception("The sidebar context menu did not open.");
+            for (var i = 0; i < 5; i++)
+            {
+                _sessions[0] = _sessions[0] with { OscTitle = $"✳ agent step {i}" };
+                RenderNavigation();
+                await Task.Delay(60);
+            }
+            var stillOpen = menuRow.ContextMenu.IsOpen && navList.Children.Contains(menuRow);
+            menuRow.ContextMenu.Close();
+            if (!stillOpen) throw new Exception("A sidebar context menu closed while an agent updated its title.");
+            checks.Add("Sidebar rows survive agent title updates, so an open context menu stays open");
             // TF-P0-4: verify the active TerminalControl's visual tree exposes a TextInputMethodClient for IME composition.
             var activeTerminal = _terminals.Values.First();
             var imeArgs = new Avalonia.Input.TextInput.TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };

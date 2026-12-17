@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using Avalonia;
 using AtomUI;
@@ -401,7 +402,9 @@ public sealed partial class MainWindow : Window
     private void RenderNavigation()
     {
         UpdateTitleDisplay();
-        var list = C<StackPanel>("ProjectList"); list.Children.Clear();
+        // Rows are built off-screen and reconciled into the sidebar afterwards (see ReconcileNavigation).
+        var rows = new List<(Control Row, string Key)>();
+        void AddRow(Control row, string key) => rows.Add((row, key));
         var filter = (C<TextBox>("ProjectFilter").Text ?? "").Trim();
         var visibleProjectCount = 0;
         var visibleIds = WorkspaceLayout.Current(_layout) is { } currentWorkspace
@@ -410,7 +413,7 @@ public sealed partial class MainWindow : Window
         var attention = _attention.Select(_sessions, visibleIds);
         if (attention.Count > 0 && string.IsNullOrEmpty(filter))
         {
-            list.Children.Add(new TextBlock { Text = Localization.Strings.F("Sidebar.AttentionHeader", attention.Count), Classes = { "eyebrow" }, Margin = new Thickness(8, 4, 8, 2) });
+            AddRow(new TextBlock { Text = Localization.Strings.F("Sidebar.AttentionHeader", attention.Count), Classes = { "eyebrow" }, Margin = new Thickness(8, 4, 8, 2) }, "attention-header");
             foreach (var item in attention)
             {
                 var label = DisplayPaneTitle(item);
@@ -418,9 +421,9 @@ public sealed partial class MainWindow : Window
                 btn.Icon = ThemeTokens.Icon(item.AgentState == AgentStates.Blocked ? AntDesignIconKind.BellOutlined : AntDesignIconKind.ExclamationCircleOutlined);
                 ToolTip.SetTip(btn, item.AgentState == AgentStates.Blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1));
                 btn.Click += async (_, _) => { _attention.Acknowledge(item.Id); await Guard(() => JumpToSessionAsync(item)); };
-                list.Children.Add(btn);
+                AddRow(btn, $"attention:{item.Id}:{item.ProjectId}");
             }
-            list.Children.Add(new Separator { Margin = new Thickness(4, 4) });
+            AddRow(new Separator { Margin = new Thickness(4, 4) }, "attention-separator");
         }
         foreach (var p in _projects.OrderByDescending(p => p.IsFavorite))
         {
@@ -548,7 +551,7 @@ public sealed partial class MainWindow : Window
                 headerBorder.Classes.Add("active");
             ToolTip.SetTip(headerBorder, projectTip);
             headerBorder.ContextMenu = CreateProjectContextMenu(p);
-            list.Children.Add(headerBorder);
+            AddRow(headerBorder, $"project:{p.Id}:{RuntimeHelpers.GetHashCode(p)}");
 
             IEnumerable<SessionInfo> visibleChildren = string.IsNullOrEmpty(filter) && collapsed
                 ? Enumerable.Empty<SessionInfo>()
@@ -658,7 +661,7 @@ public sealed partial class MainWindow : Window
                     };
                     if (workspace.Id == _layout.SelectedWorkspaceId && !childSessionActive)
                         workspaceBorder.Classes.Add("active");
-                    list.Children.Add(workspaceBorder);
+                    AddRow(workspaceBorder, $"workspace:{workspace.Id}:{RuntimeHelpers.GetHashCode(workspace)}:{RuntimeHelpers.GetHashCode(p)}");
 
                     foreach (var id in _settings.ShowSidebarTerminals && !collapsedWorkspace ? matchingIds : [])
                     {
@@ -683,7 +686,7 @@ public sealed partial class MainWindow : Window
                         };
                         if (session.Id == _layout.SelectedSessionId)
                             sessionBorder.Classes.Add("active");
-                        list.Children.Add(sessionBorder);
+                        AddRow(sessionBorder, $"session:{session.Id}:{session.ProjectId}:{RuntimeHelpers.GetHashCode(workspace)}");
                     }
                 }
                 foreach (var session in visibleChildren.Where(s => !ownedIds.Contains(s.Id)))
@@ -703,10 +706,11 @@ public sealed partial class MainWindow : Window
                     };
                     if (session.Id == _layout.SelectedSessionId)
                         orphanBorder.Classes.Add("active");
-                    list.Children.Add(orphanBorder);
+                    AddRow(orphanBorder, $"orphan:{session.Id}:{session.ProjectId}:{RuntimeHelpers.GetHashCode(p)}");
                 }
             }
         }
+        ReconcileNavigation(C<StackPanel>("ProjectList"), rows);
         C<StackPanel>("ProjectEmptyState").IsVisible = visibleProjectCount == 0;
         C<Empty>("ProjectEmpty").Description = Localization.Strings.T(filter.Length == 0 ? "Sidebar.EmptyNoProjects" : "Sidebar.EmptyNoMatch");
         C<Button>("ClearProjectFilterButton").IsVisible = filter.Length > 0;
@@ -722,6 +726,81 @@ public sealed partial class MainWindow : Window
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
     }
     /// <summary>One row of the sidebar tree: a small text button laid out as a list row (see <c>Button.nav</c>).</summary>
+    /// <summary>
+    /// Agents rewrite their terminal title and state several times a second, and each change re-runs
+    /// RenderNavigation. Swapping every row for a new one closed any context menu the user had open on
+    /// the sidebar and dropped hover state. Instead, a freshly built row replaces the one on screen only
+    /// when it differs: its key (the identity of the project, workspace or session it acts on, object
+    /// references included, so no handler is left holding a replaced object) or its fingerprint (what it
+    /// shows). An unchanged row stays, with its menu, hover and focus.
+    /// </summary>
+    private static void ReconcileNavigation(StackPanel list, List<(Control Row, string Key)> rows)
+    {
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var (row, key) = rows[i];
+            var tag = new NavRowTag(key, NavFingerprint(row));
+            row.Tag = tag;
+            if (i < list.Children.Count && list.Children[i].Tag is NavRowTag current && current == tag) continue;
+            if (i < list.Children.Count) list.Children[i] = row;
+            else list.Children.Add(row);
+        }
+        while (list.Children.Count > rows.Count) list.Children.RemoveAt(list.Children.Count - 1);
+    }
+
+    private sealed record NavRowTag(string Key, string Fingerprint);
+
+    /// <summary>Everything a sidebar row shows, as text: two rows with the same fingerprint look the same.</summary>
+    internal static string NavFingerprint(Control row)
+    {
+        var sb = new System.Text.StringBuilder();
+        Append(row);
+        return sb.ToString();
+
+        void Append(object? value)
+        {
+            switch (value)
+            {
+                case null: sb.Append('~'); return;
+                case string s: sb.Append('"').Append(s).Append('"'); return;
+                case not Control: sb.Append(value); return;
+            }
+            var c = (Control)value;
+            sb.Append(c.GetType().Name).Append('{').AppendJoin('.', c.Classes)
+              .Append('|').Append(c.IsVisible).Append('|').Append(c.IsEnabled).Append('|').Append(c.Opacity)
+              .Append('|').Append(c.Margin).Append('|').Append(c.Width).Append('x').Append(c.Height)
+              .Append('|').Append(c.HorizontalAlignment).Append(c.VerticalAlignment)
+              .Append('|').Append(Grid.GetColumn(c)).Append(',').Append(Grid.GetRow(c));
+            if (c.Tag is AntDesignIconKind kind) sb.Append("|icon:").Append(kind);
+            // Read both tooltip systems: AtomUI's ToolTip and Avalonia's, whichever the row used.
+            if (ToolTip.GetTip(c) is { } tip) { sb.Append("|tip:"); Append(tip); }
+            if (Avalonia.Controls.ToolTip.GetTip(c) is { } baseTip && !ReferenceEquals(baseTip, ToolTip.GetTip(c))) { sb.Append("|tip:"); Append(baseTip); }
+            switch (c)
+            {
+                // The Avalonia base type, so AtomUI's TextBlock and the plain one both count.
+                case Avalonia.Controls.TextBlock text:
+                    sb.Append("|text:").Append(text.Text).Append('|').Append(text.FontWeight).Append(text.FontSize).Append(Brush(text.Foreground));
+                    break;
+                case Border border:
+                    sb.Append("|bg:").Append(Brush(border.Background)).Append(border.Padding);
+                    Append(border.Child);
+                    break;
+                case Panel panel:
+                    if (panel is Grid grid) sb.Append("|cols:").Append(grid.ColumnDefinitions);
+                    foreach (var child in panel.Children) Append(child);
+                    break;
+                case ContentControl content:
+                    sb.Append('|').Append(content.Padding).Append(Brush(content.Foreground)).Append(Brush(content.Background));
+                    if (content is Button { Icon: { } icon }) { sb.Append("|btn-icon:"); Append(icon); }
+                    Append(content.Content);
+                    break;
+            }
+            sb.Append('}');
+        }
+
+        static string Brush(IBrush? brush) => brush is ISolidColorBrush solid ? solid.Color.ToString() : brush?.GetType().Name ?? "";
+    }
+
     private static Button NavButton(object? content) => new()
     {
         ButtonType = ButtonType.Text, SizeType = CustomizableSizeType.Small, Content = content, Classes = { "nav" }

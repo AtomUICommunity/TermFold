@@ -35,5 +35,11 @@ internal static class ThemeTokens
         new SolidColorBrush(Color(scope, kind, fallback));
 
     /// <summary>An Ant Design icon for a control built in code, the code form of <c>{antdicons:AntDesignIconProvider}</c>.</summary>
-    public static PathIcon Icon(AntDesignIconKind kind) => (PathIcon)new AntDesignIconProvider(kind).ProvideValue(null!);
+    /// <summary>An Ant Design icon. Its Tag records the kind, so a sidebar fingerprint can tell icons apart.</summary>
+    public static PathIcon Icon(AntDesignIconKind kind)
+    {
+        var icon = (PathIcon)new AntDesignIconProvider(kind).ProvideValue(null!);
+        icon.Tag ??= kind;
+        return icon;
+    }
 }
