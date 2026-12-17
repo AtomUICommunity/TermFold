@@ -162,6 +162,18 @@ static async Task<int> SmokeAsync(string[] args)
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.EnsureHostAsync()));
         hostPids.Add(client.HostProcessId!.Value);
         Check(client.HostProcessId.HasValue, "EnsureHostAsync starts custom host and concurrent startup is idempotent");
+        {
+            // A client that connects and closes before the host accepts it -- a readiness probe giving up at
+            // its 250 ms timeout -- once ended the host's accept loop, and the host with every session in it.
+            var acceptingPid = client.HostProcessId!.Value;
+            for (var i = 0; i < 50; i++)
+            {
+                using var vanishing = new NamedPipeClientStream(".", Wire.FitPipeName(options.PipeName), PipeDirection.InOut, PipeOptions.Asynchronous);
+                try { await vanishing.ConnectAsync(2000); } catch (TimeoutException) { }
+            }
+            await Task.Delay(300);
+            Check(await client.ProbeAsync() && client.HostProcessId == acceptingPid, "clients that connect and close at once leave the host running");
+        }
         var expectedArgs = new[] { "two words", "", "quote\"inside", "trailing slash\\", "中文参数" };
         var spec = new LaunchSpec
         {

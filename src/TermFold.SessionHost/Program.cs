@@ -222,6 +222,15 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 var pipe = nextPipe;
                 nextPipe = standby;
                 try { await pipe.WaitForConnectionAsync(_stopping.Token); }
+                catch (IOException ex) when (!_stopping.IsCancellationRequested)
+                {
+                    // A client that connected and closed before this accept completed -- a readiness probe
+                    // giving up at its timeout -- fails only this accept ("The pipe is being closed"). Thrown on,
+                    // it ended the host and every session in it. The standby pipe is already listening.
+                    pipe.Dispose();
+                    log.Write($"accept: client left before the connection completed ({ex.Message})");
+                    continue;
+                }
                 catch { pipe.Dispose(); throw; }
                 _ = ServeAsync(pipe);
             }
