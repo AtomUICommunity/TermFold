@@ -6,7 +6,9 @@ Mirrors to Gitee whatever GitHub release a channel points at, when Gitee is behi
 Run on a schedule from a machine in mainland China (deploy/gitee-mirror sets it up as a systemd
 timer). For each channel it reads <channel>.json from GitHub's channel-<channel> release and from
 Gitee's; when the versions differ it runs mirror-gitee.ps1 for GitHub's version. When they match it
-does nothing but those two small downloads, so it can run every few minutes.
+asks mirror-gitee.ps1 -ListMissing whether the Gitee release still lacks a file GitHub has -- the
+macOS packages are added to a GitHub release after its channel has moved -- and mirrors again if so.
+Otherwise it does nothing but those small requests, so it can run every few minutes.
 
 A failed mirror leaves Gitee behind, so the next run simply tries again: mirror-gitee.ps1 skips the
 files already uploaded. GitHub is read anonymously (60 requests an hour per IP is plenty), the Gitee
@@ -32,10 +34,19 @@ foreach ($channel in $Channels) {
     $github = Get-ChannelVersion "https://github.com/$GitHubRepository/releases/download/channel-$channel/$channel.json"
     if (-not $github) { Write-Host "[$channel] no GitHub channel; skipped."; continue }
     $gitee = Get-ChannelVersion "https://gitee.com/$GiteeRepository/releases/download/channel-$channel/$channel.json"
-    if ($gitee -eq $github) { Write-Host "[$channel] Gitee is at $github, as GitHub."; continue }
+    $mirror = Join-Path $PSScriptRoot 'mirror-gitee.ps1'
+    if ($gitee -eq $github) {
+        try { $missing = @(& $mirror -Version $github -GitHubRepository $GitHubRepository -GiteeRepository $GiteeRepository -ListMissing) }
+        catch { Write-Host "[$channel] checking $github on Gitee failed: $_"; $failed = $true; continue }
+        if (-not $missing) { Write-Host "[$channel] Gitee is at $github, as GitHub."; continue }
+        Write-Host "[$channel] Gitee is at $github but lacks $($missing -join ', '): mirroring again."
+        try { & $mirror -Version $github -GitHubRepository $GitHubRepository -GiteeRepository $GiteeRepository }
+        catch { Write-Host "[$channel] mirroring $github failed: $_"; $failed = $true }
+        continue
+    }
 
     Write-Host "[$channel] GitHub is at $github, Gitee at $(if ($gitee) { $gitee } else { 'nothing' }): mirroring $github."
-    try { & (Join-Path $PSScriptRoot 'mirror-gitee.ps1') -Version $github -GitHubRepository $GitHubRepository -GiteeRepository $GiteeRepository }
+    try { & $mirror -Version $github -GitHubRepository $GitHubRepository -GiteeRepository $GiteeRepository }
     catch { Write-Host "[$channel] mirroring $github failed: $_"; $failed = $true }
 }
 if ($failed) { exit 1 }

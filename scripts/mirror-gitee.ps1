@@ -7,8 +7,13 @@ Run it from a machine in mainland China: uploads from GitHub-hosted runners to G
 10-15 KB/s (see docs/gitee-mirror-plan.md). The Gitee repository carries packages only, never
 source: every tag points at one README-only commit whose hash is the same on every run.
 
+Mirrored: the Windows zip that self-update downloads, the macOS dmg and tar.gz (people in mainland
+China download them by hand), their checksums and the manifests. macOS packages are kept on Gitee
+for the newest $KeepMacReleases versions only; older versions lose theirs, to bound Gitee storage.
+
 Re-running is safe. Packages already on the Gitee release are skipped, so a re-run only uploads
-what is missing. Manifests go last, after every package is up, so a manifest never names a file
+what is missing. -ListMissing only prints the mirrored GitHub assets the Gitee release lacks (the
+macOS packages join a GitHub release after its channel moves, so a version can be half mirrored). Manifests go last, after every package is up, so a manifest never names a file
 that is not there. The Gitee channel release is only moved when the GitHub channel already
 points at this version, so mirroring an old version never rolls the channel back.
 
@@ -21,13 +26,16 @@ out of shell history.
 $env:GITEE_TOKEN = '<token>'
 ./scripts/mirror-gitee.ps1                 # the version in version.json
 ./scripts/mirror-gitee.ps1 -Version 0.2.51
+./scripts/mirror-gitee.ps1 -Version 0.2.60 -ListMissing
 #>
 param(
     [string]$Version,
     [string]$GitHubRepository = 'AtomUICommunity/TermFold',
     [string]$GiteeRepository = $(if ($env:GITEE_REPO) { $env:GITEE_REPO } else { 'yuexiaobai/term-fold' }),
     [int]$UploadTimeoutSeconds = 1800,
-    [int]$Attempts = 4
+    [int]$Attempts = 4,
+    [int]$KeepMacReleases = 2,
+    [switch]$ListMissing
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -74,18 +82,29 @@ function Invoke-Gitee {
 $work = Join-Path ([IO.Path]::GetTempPath()) "termfold-gitee-$Version-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 New-Item -ItemType Directory $work | Out-Null
 try {
-    # 1. From the GitHub release, only what Windows self-update downloads: the win-x64 zip, its checksum
-    # and the manifests. The setup exe, macOS and Linux packages stay on GitHub only (clients from 0.2.54
-    # fetch only the Windows zip from Gitee); the macOS dmg alone took ~30 minutes to upload.
+    # 1. From the GitHub release: the win-x64 zip that self-update downloads (clients from 0.2.54 fetch
+    # only that from Gitee), the macOS packages, their checksums and the manifests. The setup exe and
+    # the Linux packages stay on GitHub only. Uploaded from mainland China a 39 MB dmg takes ~100 s;
+    # from GitHub's runners it took ~30 minutes, which is why this runs on a server there.
     # Downloads from GitHub drop mid-file on mainland networks, so fetch each asset with curl, resuming
     # (-C -) from where the last try stopped until the size matches. curl honours HTTPS_PROXY.
     $patterns = '*win-x64.zip', '*win-x64.zip.sha256', '*.json'
+    $macPatterns = '*-osx-*.dmg', '*-osx-*.dmg.sha256', '*-osx-*.tar.gz', '*-osx-*.tar.gz.sha256'
+    $patterns += $macPatterns
     $packageDir = Join-Path $work 'packages'
     $aria2 = (Get-Command aria2c -ErrorAction SilentlyContinue)?.Source
     New-Item -ItemType Directory $packageDir | Out-Null
     $release = Invoke-GitHub "releases/tags/$tag"
     if (-not $release) { throw "GitHub release $tag was not found." }
     $assets = @($release.assets | Where-Object { $n = $_.name; $patterns.Where({ $n -like $_ }).Count })
+    if ($ListMissing) {
+        $existing = Invoke-Gitee -Uri "$api/releases/tags/$tag"
+        $have = if ($existing -and $existing.id) {
+            @(@(Invoke-Gitee -Uri "$api/releases/$($existing.id)/attach_files?per_page=100") | ForEach-Object { $_ } | ForEach-Object name)
+        } else { @() }
+        $assets | Where-Object { $_.name -notin $have } | ForEach-Object name
+        return
+    }
     Write-Host "Downloading $($assets.Count) $tag assets from GitHub ($GitHubRepository)..."
     foreach ($asset in $assets) {
         $target = Join-Path $packageDir $asset.name
@@ -249,6 +268,22 @@ try {
         Set-Content -Path $cfg -Value "url = `"$api/releases/$releaseId/attach_files/$($extra.id)?access_token=$token`"" -NoNewline
         $code = & $curl -sS -o $sink -w '%{http_code}' -X DELETE -K $cfg 2>&1
         Write-Host "Removed $($extra.name) from Gitee $tag (not mirrored any more): HTTP $(Hide-Token "$code")"
+    }
+    Remove-Item $cfg -ErrorAction SilentlyContinue
+
+    # macOS packages stay only on the newest $KeepMacReleases versions (by version number, so mirroring
+    # an old version never strips a newer one). Nobody installs an old macOS build from the mirror.
+    $versionTags = @(@(Invoke-Gitee -Uri "$api/releases?per_page=100") | ForEach-Object { $_ } |
+        Where-Object { $_.tag_name -match '^v(\d+\.\d+\.\d+)' } |
+        Sort-Object { [version]([regex]::Match($_.tag_name, '\d+\.\d+\.\d+').Value) } -Descending)
+    $cfg = Join-Path $work 'curl-token-prune-mac.cfg'
+    foreach ($old in @($versionTags | Select-Object -Skip $KeepMacReleases)) {
+        foreach ($mac in @(@(Invoke-Gitee -Uri "$api/releases/$($old.id)/attach_files?per_page=100") | ForEach-Object { $_ } |
+                Where-Object { $n = $_.name; $macPatterns.Where({ $n -like $_ }).Count })) {
+            Set-Content -Path $cfg -Value "url = `"$api/releases/$($old.id)/attach_files/$($mac.id)?access_token=$token`"" -NoNewline
+            $code = & $curl -sS -o $sink -w '%{http_code}' -X DELETE -K $cfg 2>&1
+            Write-Host "Removed $($mac.name) from Gitee $($old.tag_name) (macOS kept for the newest $KeepMacReleases): HTTP $(Hide-Token "$code")"
+        }
     }
     Remove-Item $cfg -ErrorAction SilentlyContinue
 
