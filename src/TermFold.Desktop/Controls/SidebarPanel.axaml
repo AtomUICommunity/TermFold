@@ -25,7 +25,7 @@
     <Style Selector="Border.session-row.orphan">
       <Setter Property="Margin" Value="12,1,0,1"/>
     </Style>
-    <Style Selector="atom|MenuItem.tool-menu > atom|MenuItem" x:DataType="vm:ToolChoice">
+    <Style Selector="atom|MenuItem.tool-menu > atom|MenuItem" x:DataType="vm:ToolChoice" x:CompileBindings="True">
       <Setter Property="Header" Value="{Binding Label}"/>
       <Setter Property="Command" Value="{Binding Command}"/>
     </Style>

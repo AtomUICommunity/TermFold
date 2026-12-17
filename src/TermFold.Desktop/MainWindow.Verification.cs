@@ -90,8 +90,25 @@ public sealed partial class MainWindow
             if (_store.LoadSettings().Shortcuts.GetValueOrDefault("terminal.new") != "Ctrl+Alt+T")
                 throw new Exception("Live-applying the settings dialog reset fields it does not edit (shortcuts).");
             blinkBox.IsChecked = blinkBefore;
-            saveDialog.Close();
             await UntilAsync(() => Task.FromResult(_store.LoadSettings().CursorBlink == blinkBefore));
+            // Low memory mode is read at start-up: toggling it persists, says it applies after reopening,
+            // and leaves this window's rendering as it was.
+            if (OperatingSystem.IsWindows())
+            {
+                var lowMemoryBox = blinkBoxes.FirstOrDefault(box => box.Content?.ToString() == Localization.Strings.T("Settings.LowMemoryRendering"))
+                    ?? throw new Exception("No low memory mode toggle in the settings dialog.");
+                var renderingBefore = Program.SoftwareRendering;
+                var lowMemoryBefore = _settings.LowMemoryRendering;
+                lowMemoryBox.IsChecked = !lowMemoryBefore;
+                await UntilAsync(() => Task.FromResult(_store.LoadSettings().LowMemoryRendering != lowMemoryBefore));
+                var expectedNotice = Localization.Strings.T(!lowMemoryBefore == renderingBefore ? "Settings.LowMemoryRenderingCurrent" : "Settings.LowMemoryRenderingRestart");
+                await UntilAsync(() => Task.FromResult(C<Alert>("NoticeAlert").Message?.ToString() == expectedNotice));
+                if (Program.SoftwareRendering != renderingBefore) throw new Exception("Toggling low memory mode changed the running window's rendering.");
+                lowMemoryBox.IsChecked = lowMemoryBefore;
+                await UntilAsync(() => Task.FromResult(_store.LoadSettings().LowMemoryRendering == lowMemoryBefore));
+                checks.Add("Low memory mode persists from Settings, applies after reopening and leaves the running window's rendering alone");
+            }
+            saveDialog.Close();
             _settings.Shortcuts = shortcutBefore; RefreshShortcuts();
             checks.Add("Settings apply live after a debounce, persist without a Save button and preserve unedited fields");
             checks.Add("Settings dialog is an AtomUI form window and Escape closes it");
@@ -969,6 +986,22 @@ public sealed partial class MainWindow
             }
             File.Delete(sentinelInvalid);
             checks.Add("Diagnostics bundle exports active logs and summary while excluding database and state backups");
+
+            // A minimized window stops polling Git and resumes on restore; a timer it did not stop stays stopped.
+            var gitWasRunning = _gitTimer.IsEnabled;
+            _gitTimer.Start();
+            WindowState = WindowState.Minimized;
+            await UntilAsync(() => Task.FromResult(!_gitTimer.IsEnabled));
+            WindowState = WindowState.Normal;
+            await UntilAsync(() => Task.FromResult(_gitTimer.IsEnabled));
+            _gitTimer.Stop();
+            WindowState = WindowState.Minimized;
+            WindowState = WindowState.Normal;
+            await Task.Delay(200);
+            if (_gitTimer.IsEnabled) throw new Exception("Restoring a window started a Git timer that minimizing had not stopped.");
+            if (gitWasRunning) _gitTimer.Start();
+            Activate(); FocusActiveTerminal();
+            checks.Add("Minimizing pauses Git status polling and restoring resumes it, without starting a timer it did not stop");
 
             // Regression: tray hide/restore must not re-run InitializeAsync or create duplicate tray icons.
             var trayBeforeHide = _windowsTray;

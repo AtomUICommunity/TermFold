@@ -201,9 +201,13 @@ public sealed partial class MainWindow
             backdropModes.Select(m => Localization.Strings.T("Settings.Backdrop." + char.ToUpperInvariant(m[0]) + m[1..])),
             backdropIndex >= 0 ? backdropIndex : Array.IndexOf(backdropModes, "transparent"));
         if (OperatingSystem.IsWindows()) appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
+        // Rendering is chosen when the process starts, so the option says it applies after a restart.
+        var lowMemory = OperatingSystem.IsWindows()
+            ? appearanceTab.Check(Localization.Strings.T("Settings.LowMemoryRendering"), _settings.LowMemoryRendering) : null;
+        if (lowMemory is not null) appearanceTab.Note(Localization.Strings.T("Settings.LowMemoryRenderingNote"));
         // A material only shows through a translucent window, so it is greyed out at 100% opacity
-        // instead of explained in a note.
-        void SyncBackdropEnabled() => backdrop.Control.IsEnabled = (terminalOpacity.Value ?? 100) < 100;
+        // instead of explained in a note; and software rendering has no compositor to draw one at all.
+        void SyncBackdropEnabled() => backdrop.Control.IsEnabled = (terminalOpacity.Value ?? 100) < 100 && !Program.SoftwareRendering;
         terminalOpacity.ValueChanged += (_, _) => SyncBackdropEnabled();
         SyncBackdropEnabled();
         var bgImage = appearanceTab.Path(Localization.Strings.T("Settings.BackgroundImage"), _settings.TerminalBackgroundImage, Localization.Strings.T("Settings.BackgroundImageHint"), d, folder: false);
@@ -424,6 +428,7 @@ public sealed partial class MainWindow
             updated.ConfirmCloseRunningSessions = confirmClose.IsChecked == true;
             updated.ShowSidebarTerminals = sidebarTerminals.IsChecked == true;
             updated.BackdropMaterial = backdropModes[Math.Clamp(backdrop.SelectedIndex, 0, backdropModes.Length - 1)];
+            if (lowMemory is not null) updated.LowMemoryRendering = lowMemory.IsChecked == true;
             if (globalHotkey is not null)
             {
                 var hotkeyIds = Interop.WindowsGlobalHotkey.Presets.Select(p => p.Id).ToArray();
@@ -450,6 +455,7 @@ public sealed partial class MainWindow
                 || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
                 || _settings.CursorBlink != updated.CursorBlink;
             var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled;
+            var renderingChanged = _settings.LowMemoryRendering != updated.LowMemoryRendering;
             var saveWatch = System.Diagnostics.Stopwatch.StartNew();
             _store.SaveSettings(updated); _settings = updated;
             Serilog.Log.Debug("perf settings.store {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
@@ -458,6 +464,10 @@ public sealed partial class MainWindow
             // with the restart one click away, instead of only in the option's label.
             if (hostFlagsChanged)
                 Notice(Localization.Strings.T("Settings.HostRestartNeeded"), Localization.Strings.T("Settings.RestartHostNow"), RestartIdleHostAsync);
+            // Terminals run in the host, so reopening the window loses nothing; the notice says when it applies.
+            if (renderingChanged)
+                Notice(Localization.Strings.T(updated.LowMemoryRendering == Program.SoftwareRendering
+                    ? "Settings.LowMemoryRenderingCurrent" : "Settings.LowMemoryRenderingRestart"));
             if (fontChanged)
             {
                 var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());

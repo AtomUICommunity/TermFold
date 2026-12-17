@@ -211,6 +211,12 @@ internal static class Program
     /// <summary>The backdrop material the window was created with; the initial transparency hint is built from it.</summary>
     internal static string StartupBackdropMaterial { get; private set; } = "acrylic";
 
+    /// <summary>
+    /// The window draws without the GPU (AppSettings.LowMemoryRendering, read at start-up only). Without
+    /// ANGLE there is no WinUI compositor either, so window materials cannot show in this process.
+    /// </summary>
+    internal static bool SoftwareRendering { get; private set; }
+
     public static AppBuilder BuildAvaloniaApp()
     {
         var settings = LoadStartupSettings();
@@ -245,9 +251,21 @@ internal static class Program
         // the process lifetime, so to let translucency be switched live without a restart we always
         // start with WinUIComposition and accept its live-resize edge lag (as Windows Terminal does).
         // This later With() replaces AtomUI's options; its render pacing then stays out of the way.
+        // Software rendering saves the ANGLE/D3D11 device, its swap chain and Skia's GPU caches:
+        // about 60-75 MB of private memory measured with four terminals, paid for in CPU per frame.
+        Win32RenderingMode[] renderingModes = settings.LowMemoryRendering
+            ? [Win32RenderingMode.Software]
+            : [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software];
+#if TERMFOLD_VERIFY
+        // measure-memory.ps1 compares renderers and GPU cache sizes; the shipped build never reads these.
+        if (Environment.GetEnvironmentVariable("TERMFOLD_MEASURE_RENDER") == "software") renderingModes = [Win32RenderingMode.Software];
+        if (long.TryParse(Environment.GetEnvironmentVariable("TERMFOLD_MEASURE_GPU_CACHE"), out var gpuCache))
+            builder = builder.With(new SkiaOptions { MaxGpuResourceSizeBytes = gpuCache });
+#endif
+        SoftwareRendering = renderingModes is [Win32RenderingMode.Software];
         return builder.With(new Win32PlatformOptions
         {
-            RenderingMode = [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+            RenderingMode = renderingModes,
             CompositionMode =
             [
                 Win32CompositionMode.WinUIComposition,

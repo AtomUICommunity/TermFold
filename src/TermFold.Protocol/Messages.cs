@@ -171,7 +171,14 @@ public static class Wire
         public readonly char[] Characters = new char[8192];
         public int Position;
         public int Length;
+        // The line being read and its UTF-8, owned by this reader. Deserialize(string) would transcode through
+        // ArrayPool<byte>.Shared instead, whose per-thread caches keep a 2-4 MB array for every thread that ever
+        // read a large replay: about 28 MB in the desktop after a few workspace switches.
+        public char[] Line = new char[SmallLine];
+        public byte[] Utf8 = new byte[SmallLine];
     }
+    // Holds a live 8 KiB or replay 16 KiB output frame as base64 JSON; a reader never keeps more than this.
+    private const int SmallLine = 24 * 1024;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StreamReader, LineBuffer> Buffers = new();
 
     public static async Task<Message?> ReadAsync(StreamReader reader, CancellationToken cancellationToken)
@@ -179,7 +186,7 @@ public static class Wire
         // One reader per pipe. Keep surplus characters for the next line, avoiding a per-byte async call.
         // Unlike ReadLineAsync this enforces a limit before allocating an arbitrarily large message.
         var buffer = Buffers.GetValue(reader, _ => new LineBuffer());
-        var line = new StringBuilder();
+        var length = 0;
         while (true)
         {
             if (buffer.Position == buffer.Length)
@@ -188,19 +195,28 @@ public static class Wire
                 buffer.Position = 0;
                 if (buffer.Length == 0)
                 {
-                    if (line.Length == 0) return null;
+                    if (length == 0) return null;
                     throw new EndOfStreamException("Incomplete JSON line");
                 }
             }
             var remaining = buffer.Characters.AsSpan(buffer.Position, buffer.Length - buffer.Position);
             var newline = remaining.IndexOf('\n');
             var count = newline >= 0 ? newline : remaining.Length;
-            if (line.Length + count > MaxLineCharacters) throw new InvalidDataException("Protocol line is too large");
-            line.Append(remaining[..count]);
+            if (length + count > MaxLineCharacters) throw new InvalidDataException("Protocol line is too large");
+            if (length + count > buffer.Line.Length)
+                Array.Resize(ref buffer.Line, Math.Min(MaxLineCharacters, Math.Max(length + count, buffer.Line.Length * 2)));
+            remaining[..count].CopyTo(buffer.Line.AsSpan(length));
+            length += count;
             buffer.Position += count + (newline >= 0 ? 1 : 0);
             if (newline >= 0) break;
         }
-        return JsonSerializer.Deserialize(line.ToString(), ProtocolJsonContext.TypeInfo<Message>()) ?? throw new InvalidDataException("Empty JSON message");
+        var characters = buffer.Line.AsSpan(0, length);
+        var needed = Encoding.UTF8.GetByteCount(characters);
+        var bytes = needed <= buffer.Utf8.Length ? buffer.Utf8 : new byte[needed];
+        var used = Encoding.UTF8.GetBytes(characters, bytes);
+        // A reader lives as long as its pipe, one per terminal: a large line must not keep its buffer.
+        if (buffer.Line.Length > SmallLine) buffer.Line = new char[SmallLine];
+        return JsonSerializer.Deserialize(bytes.AsSpan(0, used), ProtocolJsonContext.TypeInfo<Message>()) ?? throw new InvalidDataException("Empty JSON message");
     }
 
     public static async Task WriteAsync(StreamWriter writer, Message message, CancellationToken cancellationToken)

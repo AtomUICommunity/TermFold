@@ -10,6 +10,8 @@ internal sealed class HostedSession
     private readonly object _gate = new();
     private readonly IPtyConnection _pty;
     private readonly int _replayLimit;
+    /// <summary>Base64 in JSON, a frame stays well under the 85 000-byte large-object threshold on both sides.</summary>
+    internal const int ReplayFrameBytes = 16 * 1024;
     private readonly int _pid;
     private readonly LinkedList<OutputFrame> _replay = new();
     private readonly SemaphoreSlim _inputGate = new(1);
@@ -93,13 +95,31 @@ internal sealed class HostedSession
         {
             if (_subscriber is not null) throw new HostCodedException(ErrorCodes.AlreadyAttached, "Session already has an attached client");
             var sub = new Subscription();
-            // Coalesce the snapshot so many tiny PTY reads cannot exhaust the subscriber queue during attach.
+            // Coalesce the snapshot so many tiny PTY reads cannot exhaust the subscriber queue during attach,
+            // into frames of ReplayFrameBytes: one 1 MiB frame became ~10 MB of large objects in the desktop
+            // (its base64 text, JSON copy and decoded bytes), and every reopened pane left more of them behind.
             if (_replayBytes > 0)
             {
-                var snapshot = new byte[_replayBytes];
-                var position = 0;
-                foreach (var frame in _replay) { frame.Data.CopyTo(snapshot, position); position += frame.Data.Length; }
-                sub.Enqueue(Message.Create(null, "output", new OutputFrame(_offset - _replayBytes, snapshot)));
+                var start = _offset - _replayBytes;
+                var chunk = new byte[Math.Min(ReplayFrameBytes, _replayBytes)];
+                var filled = 0;
+                foreach (var frame in _replay)
+                {
+                    var data = frame.Data.AsSpan();
+                    while (!data.IsEmpty)
+                    {
+                        var count = Math.Min(data.Length, chunk.Length - filled);
+                        data[..count].CopyTo(chunk.AsSpan(filled));
+                        data = data[count..];
+                        filled += count;
+                        if (filled < chunk.Length) continue;
+                        sub.Enqueue(Message.Create(null, "output", new OutputFrame(start, chunk)));
+                        start += filled;
+                        var left = (int)(_offset - start);
+                        chunk = left > 0 ? new byte[Math.Min(ReplayFrameBytes, left)] : [];
+                        filled = 0;
+                    }
+                }
             }
             if (_exitCode.HasValue) sub.Enqueue(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
             _subscriber = sub;

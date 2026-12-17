@@ -98,6 +98,11 @@ public sealed class AppSettings
     /// the desktop and the windows behind stay sharp instead of turning into a blurred haze.
     /// </summary>
     public string BackdropMaterial { get; set; } = "transparent";
+    /// <summary>
+    /// Windows: draw the window in software instead of through the GPU (ANGLE/D3D11). Saves about 60-75 MB
+    /// of memory, costs CPU on large windows and fast output, and turns window materials off. Read at start-up.
+    /// </summary>
+    public bool LowMemoryRendering { get; set; }
     /// <summary>Command id → key gesture overrides. Empty keeps the built-in defaults.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
     public bool ReplayEnabled { get; set; } = true;

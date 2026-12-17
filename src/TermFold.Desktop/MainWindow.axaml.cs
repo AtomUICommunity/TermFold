@@ -109,6 +109,7 @@ public sealed partial class MainWindow : Window
         {
             if (args.Property == WindowStateProperty || args.Property == ActualTransparencyLevelProperty)
                 Avalonia.Threading.Dispatcher.UIThread.Post(ApplyWindowsBackdrop, Avalonia.Threading.DispatcherPriority.Background);
+            if (args.Property == WindowStateProperty) PauseGitPollingWhileMinimized();
             if (args.Property == WindowStateProperty && WindowState != WindowState.Minimized)
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
@@ -185,7 +186,8 @@ public sealed partial class MainWindow : Window
             // Git status spawns processes; it decorates the status bar and must not delay the first frame.
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshGitStatusAsync(force: true), Avalonia.Threading.DispatcherPriority.Background);
 #if TERMFOLD_VERIFY
-            if (Program.VerifyMode) { await RunVerificationAsync(); }
+            if (Program.VerifyMode && Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") == "1") { await RunMeasurementAsync(); }
+            else if (Program.VerifyMode) { await RunVerificationAsync(); }
             else { await CheckHostVersionAsync(); }
 #else
             await CheckHostVersionAsync();
@@ -327,7 +329,11 @@ public sealed partial class MainWindow : Window
             switch (ev.Kind)
             {
                 case "snapshot" when ev.Sessions is not null:
-                    _sessions = ev.Sessions.ToList();
+                    // A snapshot is taken when the subscription (re)connects or its backlog overflows, and can be
+                    // older than a terminal created while it waited for this lock: applied as is, it drops that
+                    // terminal's pane for good. The host's current list, read under the lock, cannot be older.
+                    try { _sessions = (await _client.ListAsync()).ToList(); }
+                    catch { _sessions = ev.Sessions.ToList(); }
                     break;
                 case "upsert" when ev.Session is { } session:
                     if (previous.TryGetValue(session.Id, out var prev))
@@ -1744,6 +1750,33 @@ public sealed partial class MainWindow : Window
         if (OperatingSystem.IsWindows()) _windowsTray?.Dispose();
         _tray?.Dispose();
     }
+    /// <summary>
+    /// Nobody reads the Git status of a minimized window, and every tick starts a git process (hundreds of
+    /// milliseconds of CPU in a large repository): stop it while minimized and refresh once on restore.
+    /// Only a pause this made is undone here; the tray's SetPolling owns the timers otherwise.
+    /// </summary>
+    private void PauseGitPollingWhileMinimized()
+    {
+        if (_quitting) return;
+        if (WindowState == WindowState.Minimized)
+        {
+            if (!_gitTimer.IsEnabled) return;
+            _gitTimer.Stop();
+            _gitPausedWhileMinimized = true;
+            return;
+        }
+        if (!_gitPausedWhileMinimized) return;
+        _gitPausedWhileMinimized = false;
+        if (!IsVisible || _gitTimer.IsEnabled) return;
+        _gitTimer.Start();
+        _ = RefreshGitStatusSafeAsync();
+        async Task RefreshGitStatusSafeAsync()
+        {
+            try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git refresh on restore failed"); }
+        }
+    }
+    private bool _gitPausedWhileMinimized;
+
     /// <summary>Stops the 3s/15s polling while the window lives in the tray, and resumes on show.</summary>
     internal void SetPolling(bool enabled)
     {
