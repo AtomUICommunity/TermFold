@@ -1,0 +1,9 @@
+[submodule "third_party/AtomUI"]
+	path = third_party/AtomUI
+	url = https://github.com/AtomUI/AtomUI.git
+[submodule "third_party/PortaReference"]
+	path = third_party/PortaReference
+	url = https://github.com/tomlm/Porta.Pty.git
+[submodule "third_party/TerminalReference"]
+	path = third_party/TerminalReference
+	url = https://github.com/tomlm/Iciclecreek.Avalonia.Terminal.git
