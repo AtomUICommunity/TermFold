@@ -736,16 +736,34 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private static void ReconcileNavigation(StackPanel list, List<(Control Row, string Key)> rows)
     {
-        for (var i = 0; i < rows.Count; i++)
+        // Match rows by key, not by position: an attention entry appearing at the top shifts every row
+        // below it, and a positional match would replace them all (closing an open context menu).
+        var onScreen = new Dictionary<string, Control>(StringComparer.Ordinal);
+        foreach (var child in list.Children)
+            if (child.Tag is NavRowTag { } shown) onScreen.TryAdd(shown.Key, child);
+        var desired = new List<Control>(rows.Count);
+        foreach (var (row, key) in rows)
         {
-            var (row, key) = rows[i];
             var tag = new NavRowTag(key, NavFingerprint(row));
+            if (onScreen.Remove(key, out var current) && current.Tag is NavRowTag shown && shown == tag) { desired.Add(current); continue; }
             row.Tag = tag;
-            if (i < list.Children.Count && list.Children[i].Tag is NavRowTag current && current == tag) continue;
-            if (i < list.Children.Count) list.Children[i] = row;
-            else list.Children.Add(row);
+            desired.Add(row);
         }
-        while (list.Children.Count > rows.Count) list.Children.RemoveAt(list.Children.Count - 1);
+        // Take out what is gone, then insert new rows around the kept ones. A kept row is never removed
+        // and re-added: leaving the visual tree would close its menu all the same.
+        var keep = new HashSet<Control>(desired, ReferenceEqualityComparer.Instance);
+        for (var i = list.Children.Count - 1; i >= 0; i--)
+            if (!keep.Contains(list.Children[i])) list.Children.RemoveAt(i);
+        var keptInNewOrder = desired.Where(row => row.Parent == list).ToList();
+        if (!keptInNewOrder.SequenceEqual(list.Children))
+        {
+            // Kept rows changed their relative order (a reorder): rebuild the order outright.
+            list.Children.Clear();
+            list.Children.AddRange(desired);
+            return;
+        }
+        for (var i = 0; i < desired.Count; i++)
+            if (i >= list.Children.Count || !ReferenceEquals(list.Children[i], desired[i])) list.Children.Insert(i, desired[i]);
     }
 
     private sealed record NavRowTag(string Key, string Fingerprint);

@@ -912,9 +912,25 @@ public sealed partial class MainWindow
                 await Task.Delay(60);
             }
             var stillOpen = menuRow.ContextMenu.IsOpen && navList.Children.Contains(menuRow);
+            if (!stillOpen) { menuRow.ContextMenu.Close(); throw new Exception("A sidebar context menu closed while an agent updated its title."); }
+            // An agent waiting for the user adds attention rows at the top, shifting every row below.
+            // Rows are matched by key, so the shifted rows (and the open menu) stay.
+            var rowsBeforeAttention = navList.Children.ToList();
+            var blockedIndex = _sessions.FindIndex(s => s.State == SessionStates.Running);
+            var originalBlocked = _sessions[blockedIndex];
+            _sessions[blockedIndex] = originalBlocked with { AgentState = AgentStates.Blocked };
+            RenderNavigation();
+            await Task.Delay(100);
+            var attentionAdded = navList.Children.Count > rowsBeforeAttention.Count;
+            var shiftedRowsKept = rowsBeforeAttention.All(row => navList.Children.Contains(row));
+            var openThroughAttention = menuRow.ContextMenu.IsOpen;
+            _sessions[blockedIndex] = originalBlocked;
             menuRow.ContextMenu.Close();
-            if (!stillOpen) throw new Exception("A sidebar context menu closed while an agent updated its title.");
-            checks.Add("Sidebar rows survive agent title updates, so an open context menu stays open");
+            RenderNavigation();
+            if (!attentionAdded) throw new Exception("A blocked agent did not add an attention row to the sidebar.");
+            if (!shiftedRowsKept) throw new Exception("Rows shifted by a new attention entry were replaced instead of kept.");
+            if (!openThroughAttention) throw new Exception("A sidebar context menu closed when an attention entry appeared above it.");
+            checks.Add("Sidebar rows survive agent title updates and attention entries appearing above them, so an open context menu stays open");
             // TF-P0-4: verify the active TerminalControl's visual tree exposes a TextInputMethodClient for IME composition.
             var activeTerminal = _terminals.Values.First();
             var imeArgs = new Avalonia.Input.TextInput.TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
