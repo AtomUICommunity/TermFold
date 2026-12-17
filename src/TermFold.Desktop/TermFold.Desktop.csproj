@@ -42,7 +42,8 @@
     <!-- Colour presets compiled into a theme package; registered from Program.BuildAvaloniaApp. -->
     <AtomUIThemeDefinition Include="Themes/*.theme.xml" />
     <InternalsVisibleTo Include="TermFold.Tests" />
-    <EmbeddedResource Include="../../CHANGELOG*.md" LogicalName="TermFold.%(Filename)%(Extension)" Visible="false" />
+    <!-- WithCulture=false: a name like CHANGELOG.zh-CN.md would otherwise go to a zh-CN satellite assembly. -->
+    <EmbeddedResource Include="../../CHANGELOG*.md" LogicalName="TermFold.%(Filename)%(Extension)" WithCulture="false" Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

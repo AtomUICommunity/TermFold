@@ -27,6 +27,13 @@ public sealed class ChangelogTests
         Assert.Equal(english, entries.Select(e => e.Version));
     }
 
+    [Theory]
+    [InlineData("zh-CN", "关于")]
+    [InlineData("zh-TW", "關於")]
+    [InlineData("en-US", "About")]
+    public void Each_language_shows_its_own_text_not_the_english_fallback(string language, string word)
+        => Assert.Contains(word, Changelog.Load(language).First(e => e.Version == "0.2.53").Items[0]);
+
     [Fact]
     public void Current_version_has_release_notes()
         => Assert.Contains(Changelog.Load("en-US"), e => e.Version == AppVersion.Current);
