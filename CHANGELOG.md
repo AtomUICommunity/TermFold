@@ -4,6 +4,9 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.58 - 2026-12-17
+- The check-updates and Git icons return upright when their spin stops, instead of staying tilted
+
 ## 0.2.57 - 2026-12-17
 - Renaming a project (and every other form dialog) puts the caret in the first field, so Backspace, Delete and the arrow keys work again
 - Nerd Font icons in prompts such as Oh My Posh show up even when the installed Nerd Font's name does not say so (Maple Mono NF CN and other patched fonts)
