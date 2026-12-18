@@ -21,6 +21,19 @@ static int Child(string[] arguments)
     Console.WriteLine("BOOT_READY");
     Console.WriteLine("ENV=" + B64(System.Environment.GetEnvironmentVariable("WORKBENCH_TEST") ?? ""));
     for (var i = 0; i < arguments.Length; i++) Console.WriteLine($"ARG{i}=" + B64(arguments[i]));
+    // Like Codex or vim, a size change is when a full-screen program draws its whole screen again: say when it happens.
+    new Thread(() =>
+    {
+        var last = (Console.WindowWidth, Console.WindowHeight);
+        while (true)
+        {
+            Thread.Sleep(30);
+            var now = (Console.WindowWidth, Console.WindowHeight);
+            if (now == last) continue;
+            last = now;
+            Console.WriteLine($"SIZE_CHANGED={now.Item1}x{now.Item2}");
+        }
+    }) { IsBackground = true }.Start();
     string? line;
     while ((line = Console.ReadLine()) is not null)
     {
@@ -301,15 +314,17 @@ static async Task<int> SmokeAsync(string[] args)
         Check(pipeConnection.ReplayStart > 0 && pipeConnection.ReplayEnd - pipeConnection.ReplayStart <= 1048576, "detached raw replay retains bounded 1 MiB suffix");
         var records = Regex.Matches(recording.Text, "LONG_(\\d{6})_abcdefghijklmnopqrstuvwxyz0123456789_END").Select(m => int.Parse(m.Groups[1].Value)).ToArray();
         Check(records.Length > 0 && records.Zip(records.Skip(1)).All(p => p.Second == p.First + 1) && records[^1] == 89999, "bounded replay suffix remains ordered and reaches final record");
-        if (OperatingSystem.IsWindows())
         {
-            // A trimmed replay no longer holds what first drew the screen, so the host nudges the size and the
-            // console host draws the whole screen again after the replay: the last lines arrive a second time.
+            // A trimmed replay no longer holds what first drew the screen, so the host changes the size by a row
+            // and back: the program sees both changes after the replay and draws its whole screen again.
             var replayLength = checked((int)(pipeConnection.ReplayEnd - pipeConnection.ReplayStart));
             await recording.WaitLength(replayLength);
-            var deadline = DateTime.UtcNow.AddSeconds(5);
-            while (DateTime.UtcNow < deadline && !Encoding.UTF8.GetString(recording.Bytes.AsSpan(replayLength)).Contains("OVERFLOW_DONE")) await Task.Delay(100);
-            Check(Encoding.UTF8.GetString(recording.Bytes.AsSpan(replayLength)).Contains("OVERFLOW_DONE"), "attaching to a trimmed replay makes the console redraw the whole screen");
+            string After() => Encoding.UTF8.GetString(recording.Bytes.AsSpan(replayLength));
+            var deadline = DateTime.UtcNow.AddSeconds(8);
+            while (DateTime.UtcNow < deadline && Regex.Matches(After(), "SIZE_CHANGED=").Count < 2) await Task.Delay(100);
+            var changes = Regex.Matches(After(), @"SIZE_CHANGED=(\d+)x(\d+)").Select(m => m.Groups[2].Value).ToArray();
+            Check(changes.Length >= 2 && changes[^1] == spec.Rows.ToString() && changes[0] != spec.Rows.ToString(),
+                $"attaching to a trimmed replay makes the program redraw: it sees the size change and change back ({string.Join(", ", changes)})");
         }
         await recording.StopAsync(); current.Dispose(); current = null;
         await client.StopAsync(large.Id);
