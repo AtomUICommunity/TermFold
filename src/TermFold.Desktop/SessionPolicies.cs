@@ -24,13 +24,13 @@ internal static class SessionPolicies
 {
     /// <summary>
     /// Whether an exited session's pane closes by itself. A session the host restored from its state file
-    /// after a restart follows the restore setting instead: it did not exit, the host went away.
+    /// after a restart never does, whatever the restore setting: it did not exit, the host went away, and
+    /// closing it took its workspace with it. "never" only means it is not started again by itself.
     /// </summary>
     public static bool ShouldCloseExited(SessionInfo session, string closeOnExit, string restoreOnHostRestart) =>
         session.State == SessionStates.Exited
-        && (session.RestoredFromState
-            ? restoreOnHostRestart == RestoreModes.Never
-            : closeOnExit == CloseOnExitModes.Always || (closeOnExit == CloseOnExitModes.Graceful && session.ExitCode == 0));
+        && !session.RestoredFromState
+        && (closeOnExit == CloseOnExitModes.Always || (closeOnExit == CloseOnExitModes.Graceful && session.ExitCode == 0));
 }
 
 /// <summary>

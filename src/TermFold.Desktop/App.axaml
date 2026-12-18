@@ -132,6 +132,13 @@
       <Setter Property="Background" Value="Transparent"/>
     </Style>
 
+    <!-- Settings page group titles: small, secondary, with room above to separate the groups. -->
+    <Style Selector="TextBlock.settings-group">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="{atom:SharedTokenResource FontSizeSM}"/>
+      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorTextSecondary}"/>
+      <Setter Property="Margin" Value="0,10,0,2"/>
+    </Style>
     <!-- Workspace switcher: a floating panel of cards, the picked one in the primary colour. -->
     <Style Selector="Border.switcher">
       <Setter Property="Background" Value="{DynamicResource SurfaceElevated}"/>

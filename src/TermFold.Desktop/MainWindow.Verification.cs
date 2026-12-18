@@ -53,8 +53,8 @@ public sealed partial class MainWindow
             if (!settingsForms.Any() || settingsForms.Any(form => form.FormLayout != AtomUI.Controls.FormLayout.Vertical))
                 throw new Exception("Dialog fields are not laid out by an AtomUI vertical Form.");
             var settingsTabs = settingsDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.TabControl>().FirstOrDefault();
-            if (settingsTabs is null || settingsTabs.Items.Count != 4)
-                throw new Exception("Settings dialog must group fields into 4 AtomUI tabs.");
+            if (settingsTabs is null || settingsTabs.Items.Count != 8 || settingsTabs.TabStripPlacement != Dock.Left)
+                throw new Exception("Settings dialog must list its 8 pages down the left side.");
             var dialogResult = settingsDialog.ShowDialog<bool>(this);
             settingsDialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
             await UntilAsync(() => Task.FromResult(dialogResult.IsCompleted));
@@ -108,6 +108,25 @@ public sealed partial class MainWindow
                 await UntilAsync(() => Task.FromResult(_store.LoadSettings().LowMemoryRendering == lowMemoryBefore));
                 checks.Add("Low memory mode persists from Settings, applies after reopening and leaves the running window's rendering alone");
             }
+            // The search narrows the pages to the ones with a match and selects the first of them.
+            var saveTabs = saveDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.TabControl>().First();
+            using (var settingsShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)saveDialog.Bounds.Width, (int)saveDialog.Bounds.Height)))
+            { settingsShot.Render(saveDialog); settingsShot.Save(Path.Combine(output, "settings.png"), PngBitmapEncoderOptions.Default); }
+            var settingsSearch = saveDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.LineEdit>()
+                .First(edit => edit.PlaceholderText == Localization.Strings.T("Settings.Search"));
+            settingsSearch.Text = Localization.Strings.T("Settings.Proxy");
+            await Task.Delay(200);
+            var visiblePages = saveTabs.Items.OfType<AtomUI.Desktop.Controls.TabItem>().Where(tab => tab.IsVisible).Select(tab => tab.Header?.ToString()).ToArray();
+            if (!visiblePages.Contains(Localization.Strings.T("Settings.Tab.Network")) || visiblePages.Contains(Localization.Strings.T("Settings.Tab.Terminal"))
+                || (saveTabs.SelectedItem as AtomUI.Desktop.Controls.TabItem)?.IsVisible != true)
+                throw new Exception($"Settings search did not narrow the pages: {string.Join(", ", visiblePages)}.");
+            using (var searchShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)saveDialog.Bounds.Width, (int)saveDialog.Bounds.Height)))
+            { searchShot.Render(saveDialog); searchShot.Save(Path.Combine(output, "settings-search.png"), PngBitmapEncoderOptions.Default); }
+            settingsSearch.Text = "";
+            await Task.Delay(100);
+            if (saveTabs.Items.OfType<AtomUI.Desktop.Controls.TabItem>().Any(tab => !tab.IsVisible))
+                throw new Exception("Clearing the settings search did not show every page again.");
+            checks.Add("Settings list 8 pages down the left side and the search narrows them to matching rows");
             saveDialog.Close();
             _settings.Shortcuts = shortcutBefore; RefreshShortcuts();
             checks.Add("Settings apply live after a debounce, persist without a Save button and preserve unedited fields");
@@ -682,10 +701,19 @@ public sealed partial class MainWindow
             await Task.Delay(300);
             using (var stripShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
             { stripShot.Render(this); stripShot.Save(Path.Combine(output, "workspace-strip.png"), PngBitmapEncoderOptions.Default); }
+            // Full screen keeps the status bar, so the chips stay where a full-screen user looks for them.
+            ToggleFullScreen();
+            await Task.Delay(800);
+            if (!strip.IsEffectivelyVisible || strip.Bounds.Height <= 0 || strip.TranslatePoint(new Point(0, 0), this) is not { } stripAt || stripAt.Y + strip.Bounds.Height > Bounds.Height + 1)
+                throw new Exception("The workspace chips are not on screen in full screen.");
+            using (var fullShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            { fullShot.Render(this); fullShot.Save(Path.Combine(output, "workspace-strip-fullscreen.png"), PngBitmapEncoderOptions.Default); }
+            ToggleFullScreen();
+            await Task.Delay(500);
             ToggleSidebar();
             _unreadSessions.Remove(otherFirstPane);
             if (strip.IsVisible) throw new Exception("The workspace chips stayed with the sidebar shown again.");
-            checks.Add("Hidden sidebar shows workspace status chips in the status bar");
+            checks.Add("Hidden sidebar shows workspace status chips in the status bar, in full screen too");
             await SelectWorkspaceAsync(firstWorkspace);
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id) throw new Exception("Switching workspace lost splits or focus.");
             var alternate = _catalog.Rename(_catalog.OpenOrAdd(output).Id, "Other directory fixture");

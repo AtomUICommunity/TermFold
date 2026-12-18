@@ -14,17 +14,23 @@ using Avalonia.Platform.Storage;
 namespace TermFold.Desktop;
 
 /// <summary>
-/// A reusable vertical AtomUI <see cref="Form" /> section with trailing non-form controls, shared by
-/// <see cref="FormDialog" /> and tabbed pages inside a dialog.
+/// A vertical AtomUI <see cref="Form" /> section shared by <see cref="FormDialog" /> and tabbed pages. Rows appear in
+/// the order they are added: a field after a button or a note starts a new form below it rather than joining the
+/// first one, so a page reads top to bottom as it was written. <see cref="Group"/> starts a titled group, and
+/// <see cref="Filter"/> narrows the page to the rows whose label matches a search.
 /// </summary>
 internal sealed class FormSection
 {
-    public Form Fields { get; } = new()
-    {
-        FormLayout = FormLayout.Vertical, IsShowColon = false, RequiredMark = FormRequiredMark.Hidden
-    };
-    private readonly StackPanel _extraContent = new() { Spacing = 10 };
-    public Control Root { get; }
+    private readonly StackPanel _root = new() { Spacing = 10 };
+    private Form? _current;
+    /// <summary>Every searchable row with its label and the group header it sits under.</summary>
+    private readonly List<(Control Row, string Text, Control? Group)> _rows = new();
+    private readonly List<Control> _notes = new();
+    private Control? _group;
+
+    /// <summary>The section's first form.</summary>
+    public Form Fields { get; }
+    public Control Root => _root;
 
     /// <summary>Raised when any field this section built changes; see <see cref="FormDialog.LiveActions"/>.</summary>
     public event Action? Changed;
@@ -32,25 +38,71 @@ internal sealed class FormSection
 
     public FormSection()
     {
-        Fields.IsVisible = false;
-        Root = new StackPanel { Spacing = 12, Children = { Fields, _extraContent } };
+        Fields = NewForm();
+        _current = Fields;
+        _root.Children.Add(Fields);
     }
 
-    /// <summary>Adds any control as its own row of the form.</summary>
+    private static Form NewForm() => new()
+    {
+        FormLayout = FormLayout.Vertical, IsShowColon = false, RequiredMark = FormRequiredMark.Hidden, IsVisible = false
+    };
+
+    private Form CurrentForm()
+    {
+        if (_current is null)
+        {
+            _current = NewForm();
+            _root.Children.Add(_current);
+        }
+        _current.IsVisible = true;
+        return _current;
+    }
+
+    private FormItem AddItem(FormItem item, string searchText)
+    {
+        CurrentForm().Items.Add(item);
+        _rows.Add((item, searchText, _group));
+        return item;
+    }
+
+    /// <summary>Starts a titled group: the rows added next sit under <paramref name="title"/>.</summary>
+    public void Group(string title)
+    {
+        var header = new TextBlock { Text = title, Classes = { "settings-group" } };
+        _root.Children.Add(header);
+        _group = header;
+        _current = null;
+    }
+
+    /// <summary>Adds any control as its own row, below everything added before it.</summary>
     public T Add<T>(T content) where T : Control
     {
-        // AtomUI FormItem requires its Content to implement IFormItemAware; layout containers
-        // (StackPanel, ScrollViewer, TabControl) go into _extraContent below the form, preserving order once started.
-        if (content is IFormItemAware && _extraContent.Children.Count == 0)
+        if (content is IFormItemAware)
         {
-            Fields.IsVisible = true;
-            Fields.Items.Add(new FormItem { Content = content });
+            AddItem(new FormItem { Content = content }, (content as ContentControl)?.Content?.ToString() ?? "");
         }
         else
         {
-            _extraContent.Children.Add(content);
+            _root.Children.Add(content);
+            _current = null;
         }
         return content;
+    }
+
+    /// <summary>A row that says what a button does, with the button beside it.</summary>
+    public Button Action(string description, string buttonLabel, Action onClick)
+    {
+        var button = new Button { Content = buttonLabel, SizeType = CustomizableSizeType.Small, VerticalAlignment = VerticalAlignment.Center };
+        button.Click += (_, _) => onClick();
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12, Margin = new Thickness(0, 0, 0, 4) };
+        row.Children.Add(new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(button, 1);
+        row.Children.Add(button);
+        _root.Children.Add(row);
+        _current = null;
+        _rows.Add((row, description + " " + buttonLabel, _group));
+        return button;
     }
 
     /// <summary>A labelled text field; <paramref name="multiline" /> gives a growing <see cref="TextArea" />.</summary>
@@ -60,7 +112,7 @@ internal sealed class FormSection
             ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
             : new LineEdit { Text = value ?? "", PlaceholderText = hint };
         input.TextChanged += (_, _) => RaiseChanged();
-        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        AddItem(new FormItem { LabelText = label, Content = input }, label);
         return input;
     }
 
@@ -88,7 +140,7 @@ internal sealed class FormSection
         };
         input.InnerRightContent = browse;
         input.TextChanged += (_, _) => RaiseChanged();
-        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        AddItem(new FormItem { LabelText = label, Content = input }, label);
         return input;
     }
 
@@ -96,7 +148,7 @@ internal sealed class FormSection
     {
         var field = new ChoiceField(items, index, searchable);
         field.SelectionChanged += (_, _) => RaiseChanged();
-        Fields.Items.Add(new FormItem { LabelText = label, Content = field.Control });
+        AddItem(new FormItem { LabelText = label, Content = field.Control }, label);
         return field;
     }
 
@@ -114,18 +166,71 @@ internal sealed class FormSection
             MinWidth = 140
         };
         input.ValueChanged += (_, _) => RaiseChanged();
-        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        AddItem(new FormItem { LabelText = label, Content = input }, label);
         return input;
     }
 
     public CheckBox Check(string label, bool value)
     {
-        var box = Add(new CheckBox { Content = label, IsChecked = value });
+        var box = new CheckBox { Content = label, IsChecked = value };
         box.IsCheckedChanged += (_, _) => RaiseChanged();
+        AddItem(new FormItem { Content = box }, label);
         return box;
     }
 
-    public void Note(string text) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } });
+    public void Note(string text)
+    {
+        var note = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } };
+        _root.Children.Add(note);
+        _current = null;
+        _notes.Add(note);
+    }
+
+    /// <summary>
+    /// Shows only the rows whose label contains <paramref name="query"/>, with their group headers; notes and
+    /// other rows hide while a search is typed. An empty query shows everything. Returns how many rows match.
+    /// </summary>
+    public int Filter(string? query)
+    {
+        query = query?.Trim() ?? "";
+        var searching = query.Length > 0;
+        var matches = 0;
+        var shownGroups = new HashSet<Control>();
+        foreach (var (row, text, group) in _rows)
+        {
+            var match = !searching || text.Contains(query, StringComparison.OrdinalIgnoreCase);
+            row.IsVisible = match;
+            if (match)
+            {
+                matches++;
+                if (group is not null)
+                {
+                    shownGroups.Add(group);
+                }
+            }
+        }
+        foreach (var child in _root.Children)
+        {
+            if (child is TextBlock { Classes: var classes } header && classes.Contains("settings-group"))
+            {
+                header.IsVisible = !searching || shownGroups.Contains(header);
+            }
+        }
+        foreach (var note in _notes)
+        {
+            note.IsVisible = !searching;
+        }
+        // A form whose every row is hidden would still take up its spacing.
+        foreach (var form in _root.Children.OfType<Form>())
+        {
+            form.IsVisible = form.Items.OfType<Control>().Any(item => item.IsVisible);
+        }
+        foreach (var child in _root.Children.Where(c => c is not Form && c is not TextBlock && !_rows.Any(r => r.Row == c)))
+        {
+            child.IsVisible = !searching;
+        }
+        return matches;
+    }
 }
 
 /// <summary>
@@ -213,11 +318,52 @@ internal sealed class FormDialog : Window
         Content = shell;
     }
 
+    /// <summary>Pages listed down the left side instead of across the top: for a dialog with many pages.</summary>
+    public bool SideTabs { get; init; }
+
+    private readonly List<(AtomUI.Desktop.Controls.TabItem Tab, FormSection Section)> _pages = new();
+
+    /// <summary>
+    /// A search box above the pages: typing hides the pages without a match and narrows each page to its matching
+    /// rows, so a setting is found by name instead of by guessing its page. Call before the first AddTab.
+    /// </summary>
+    public LineEdit AddSearch(string placeholder)
+    {
+        var search = new LineEdit { PlaceholderText = placeholder, Margin = new Thickness(0, 8, 0, 4) };
+        search.TextChanged += (_, _) => ApplySearch(search.Text);
+        // Not a form row: it sits above the pages, and a form row would hide it from the logical tree.
+        _rootSection.Add(new Border { Child = search });
+        return search;
+    }
+
+    private void ApplySearch(string? query)
+    {
+        AtomUI.Desktop.Controls.TabItem? firstMatch = null;
+        foreach (var (tab, section) in _pages)
+        {
+            var matches = section.Filter(query);
+            tab.IsVisible = string.IsNullOrWhiteSpace(query) || matches > 0;
+            if (matches > 0 && firstMatch is null)
+            {
+                firstMatch = tab;
+            }
+        }
+        if (_tabs is not null && !string.IsNullOrWhiteSpace(query) && firstMatch is not null
+            && _tabs.SelectedItem is AtomUI.Desktop.Controls.TabItem { IsVisible: false } or null)
+        {
+            _tabs.SelectedItem = firstMatch;
+        }
+    }
+
     public FormSection AddTab(string header)
     {
         if (_tabs is null)
         {
             _tabs = new AtomUI.Desktop.Controls.TabControl();
+            if (SideTabs)
+            {
+                _tabs.TabStripPlacement = Dock.Left;
+            }
             _rootSection.Add(_tabs);
             // Keep the tab header strip pinned at the top; each tab's body scrolls independently.
             _rootScroll.Content = null;
@@ -226,15 +372,17 @@ internal sealed class FormDialog : Window
         }
         var section = new FormSection();
         section.Changed += () => SectionChanged?.Invoke();
-        _tabs.Items.Add(new AtomUI.Desktop.Controls.TabItem
+        var tab = new AtomUI.Desktop.Controls.TabItem
         {
             Header = header,
             Content = new ScrollViewer
             {
                 MaxHeight = 560,
-                Content = new Border { Padding = new Thickness(0, 8, 12, 4), Child = section.Root }
+                Content = new Border { Padding = SideTabs ? new Thickness(16, 8, 12, 4) : new Thickness(0, 8, 12, 4), Child = section.Root }
             }
-        });
+        };
+        _tabs.Items.Add(tab);
+        _pages.Add((tab, section));
         return section;
     }
 

@@ -181,72 +181,90 @@ public sealed partial class MainWindow
     private async void SettingsClick(object? s,RoutedEventArgs e) => await Guard(async () => await CreateSettingsDialog().ShowDialog<bool>(this));
     private FormDialog CreateSettingsDialog()
     {
-        var d = new FormDialog(Localization.Strings.T("Settings.Title"), 620);
-        var appearanceTab = d.AddTab(Localization.Strings.T("Settings.Tab.Appearance"));
-        var terminalTab = d.AddTab(Localization.Strings.T("Settings.Tab.Terminal"));
-        var sessionTab = d.AddTab(Localization.Strings.T("Settings.Tab.Session"));
-        var toolsTab = d.AddTab(Localization.Strings.T("Settings.Tab.Tools"));
+        var d = new FormDialog(Localization.Strings.T("Settings.Title"), 760) { SideTabs = true, MinHeight = 640 };
+        d.AddSearch(Localization.Strings.T("Settings.Search"));
+        string T(string key) => Localization.Strings.T(key);
+        var generalTab = d.AddTab(T("Settings.Tab.General"));
+        var appearanceTab = d.AddTab(T("Settings.Tab.Look"));
+        var terminalTab = d.AddTab(T("Settings.Tab.Terminal"));
+        var workspaceTab = d.AddTab(T("Settings.Tab.Workspace"));
+        var notifyTab = d.AddTab(T("Settings.Tab.Notify"));
+        var sessionTab = d.AddTab(T("Settings.Tab.Session"));
+        var networkTab = d.AddTab(T("Settings.Tab.Network"));
+        var advancedTab = d.AddTab(T("Settings.Tab.Advanced"));
 
-        // Appearance & Language
-        var language = appearanceTab.Select(Localization.Strings.T("Settings.Language"), Localization.Strings.DisplayLabels(), Localization.Strings.IndexOf(_settings.Language));
-        var colorTheme = appearanceTab.Select(Localization.Strings.T("Settings.ColorTheme"), ColorThemes.Ids.Select(ColorThemes.Name), ColorThemes.IndexOf(_settings.ColorTheme));
-        var theme = appearanceTab.Select(Localization.Strings.T("Settings.Appearance"), new[] { Localization.Strings.T("Settings.Dark"), Localization.Strings.T("Settings.Light") }, _settings.Theme == "light" ? 1 : 0);
-        appearanceTab.Note(Localization.Strings.T("Settings.ThemeNote"));
-        var terminalOpacity = appearanceTab.Number(Localization.Strings.T("Settings.Opacity"), _settings.TerminalBackgroundOpacity, 0, 100, 5);
-        // Only what this OS can draw; a stored material it cannot (a profile synced from Windows) shows as transparent.
-        var backdropModes = SupportedMaterials;
-        var backdropIndex = Array.IndexOf(backdropModes, _settings.BackdropMaterial);
-        var animations = appearanceTab.Check(Localization.Strings.T("Settings.Animations"), _settings.EnableAnimations);
-        var backdrop = appearanceTab.Select(Localization.Strings.T("Settings.Backdrop"),
-            backdropModes.Select(m => Localization.Strings.T("Settings.Backdrop." + char.ToUpperInvariant(m[0]) + m[1..])),
-            backdropIndex >= 0 ? backdropIndex : Array.IndexOf(backdropModes, "transparent"));
-        if (OperatingSystem.IsWindows()) appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
-        // Rendering is chosen when the process starts, so the option says it applies after a restart.
-        var lowMemory = OperatingSystem.IsWindows()
-            ? appearanceTab.Check(Localization.Strings.T("Settings.LowMemoryRendering"), _settings.LowMemoryRendering) : null;
-        if (lowMemory is not null) appearanceTab.Note(Localization.Strings.T("Settings.LowMemoryRenderingNote"));
-        // A material only shows through a translucent window, so it is greyed out at 100% opacity
-        // instead of explained in a note; and software rendering has no compositor to draw one at all.
-        void SyncBackdropEnabled() => backdrop.Control.IsEnabled = (terminalOpacity.Value ?? 100) < 100 && !Program.SoftwareRendering;
-        terminalOpacity.ValueChanged += (_, _) => SyncBackdropEnabled();
-        SyncBackdropEnabled();
-        var bgImage = appearanceTab.Path(Localization.Strings.T("Settings.BackgroundImage"), _settings.TerminalBackgroundImage, Localization.Strings.T("Settings.BackgroundImageHint"), d, folder: false);
-        var bgImageOpacity = appearanceTab.Number(Localization.Strings.T("Settings.BackgroundImageOpacity"), _settings.TerminalBackgroundImageOpacity, 0, 100, 5);
+        // General: what most people change once, first.
+        generalTab.Group(T("Settings.Group.Language"));
+        var language = generalTab.Select(T("Settings.Language"), Localization.Strings.DisplayLabels(), Localization.Strings.IndexOf(_settings.Language));
+        var theme = generalTab.Select(T("Settings.Appearance"), new[] { T("Settings.Dark"), T("Settings.Light") }, _settings.Theme == "light" ? 1 : 0);
+        var colorTheme = generalTab.Select(T("Settings.ColorTheme"), ColorThemes.Ids.Select(ColorThemes.Name), ColorThemes.IndexOf(_settings.ColorTheme));
+        generalTab.Note(T("Settings.ThemeNote"));
+        generalTab.Group(T("Settings.Group.Startup"));
+        var tray = generalTab.Check(T("Settings.CloseToTray"), _settings.CloseToTray);
         ChoiceField? globalHotkey = null;
         if (Interop.WindowsGlobalHotkey.Presets.Length > 0 && OperatingSystem.IsWindows())
         {
             var hotkeyIds = Interop.WindowsGlobalHotkey.Presets.Select(p => p.Id).ToArray();
             var hotkeyLabels = hotkeyIds.Select(Interop.WindowsGlobalHotkey.DisplayLabel).ToArray();
             var hotkeyIndex = Math.Max(0, Array.IndexOf(hotkeyIds, _settings.GlobalHotkey));
-            globalHotkey = appearanceTab.Select(Localization.Strings.T("Settings.GlobalHotkey"), hotkeyLabels, hotkeyIndex);
+            globalHotkey = generalTab.Select(T("Settings.GlobalHotkey"), hotkeyLabels, hotkeyIndex);
         }
         else if (OperatingSystem.IsLinux())
         {
-            appearanceTab.Note(Localization.Strings.T("Settings.GlobalHotkeyLinuxNote"));
+            generalTab.Note(T("Settings.GlobalHotkeyLinuxNote"));
+        }
+        generalTab.Group(T("Settings.Group.Shortcuts"));
+        generalTab.Action(T("Settings.Action.Shortcuts"), T("Settings.Btn.Edit"), () => { d.Close(true); ShortcutsClick(this, new RoutedEventArgs()); });
+
+        // Appearance: the window itself.
+        appearanceTab.Group(T("Settings.Group.Window"));
+        var terminalOpacity = appearanceTab.Number(T("Settings.Opacity"), _settings.TerminalBackgroundOpacity, 0, 100, 5);
+        // Only what this OS can draw; a stored material it cannot (a profile synced from Windows) shows as transparent.
+        var backdropModes = SupportedMaterials;
+        var backdropIndex = Array.IndexOf(backdropModes, _settings.BackdropMaterial);
+        var backdrop = appearanceTab.Select(T("Settings.Backdrop"),
+            backdropModes.Select(m => T("Settings.Backdrop." + char.ToUpperInvariant(m[0]) + m[1..])),
+            backdropIndex >= 0 ? backdropIndex : Array.IndexOf(backdropModes, "transparent"));
+        if (OperatingSystem.IsWindows()) appearanceTab.Note(T("Settings.BackdropNote"));
+        var animations = appearanceTab.Check(T("Settings.Animations"), _settings.EnableAnimations);
+        // A material only shows through a translucent window, so it is greyed out at 100% opacity
+        // instead of explained in a note; and software rendering has no compositor to draw one at all.
+        void SyncBackdropEnabled() => backdrop.Control.IsEnabled = (terminalOpacity.Value ?? 100) < 100 && !Program.SoftwareRendering;
+        terminalOpacity.ValueChanged += (_, _) => SyncBackdropEnabled();
+        SyncBackdropEnabled();
+        appearanceTab.Group(T("Settings.Group.BackgroundImage"));
+        var bgImage = appearanceTab.Path(T("Settings.BackgroundImage"), _settings.TerminalBackgroundImage, T("Settings.BackgroundImageHint"), d, folder: false);
+        var bgImageOpacity = appearanceTab.Number(T("Settings.BackgroundImageOpacity"), _settings.TerminalBackgroundImageOpacity, 0, 100, 5);
+        // Rendering is chosen when the process starts, so the option says it applies after a restart.
+        CheckBox? lowMemory = null;
+        if (OperatingSystem.IsWindows())
+        {
+            appearanceTab.Group(T("Settings.Group.Performance"));
+            lowMemory = appearanceTab.Check(T("Settings.LowMemoryRendering"), _settings.LowMemoryRendering);
+            appearanceTab.Note(T("Settings.LowMemoryRenderingNote"));
         }
 
-        // Terminal
+        // Terminal: what runs and how its text looks.
+        terminalTab.Group(T("Settings.Group.Shell"));
         var shellChoices = BuildDefaultShellChoices();
         var shellIndex = shellChoices.FindIndex(c => string.Equals(c.Id, _settings.DefaultShell, StringComparison.OrdinalIgnoreCase));
-        var shell = terminalTab.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices.Select(c => c.Label), shellIndex < 0 ? 0 : shellIndex);
+        var shell = terminalTab.Select(T("Settings.DefaultShell"), shellChoices.Select(c => c.Label), shellIndex < 0 ? 0 : shellIndex);
+        terminalTab.Group(T("Settings.Group.Font"));
         var (fontChoices, fontIndex) = BuildTerminalFontChoices(_settings.FontFamily);
-        var font = terminalTab.Select(Localization.Strings.T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
+        var font = terminalTab.Select(T("Settings.FontFamily"), fontChoices, fontIndex, searchable: true);
         var (cjkChoices, cjkIndex) = BuildCjkFontChoices(_settings.CjkFontFamily);
-        var cjkFont = terminalTab.Select(Localization.Strings.T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
+        var cjkFont = terminalTab.Select(T("Settings.CjkFontFamily"), cjkChoices, cjkIndex, searchable: true);
         var (symbolChoices, symbolIndex) = BuildSymbolFontChoices(_settings.SymbolFontFamily);
-        var symbolFont = terminalTab.Select(Localization.Strings.T("Settings.SymbolFontFamily"), symbolChoices, symbolIndex, searchable: true);
-        var size = terminalTab.Number(Localization.Strings.T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
-        var lineHeight = terminalTab.Number(Localization.Strings.T("Settings.LineHeight"), NormalizeLineHeight(_settings.TerminalLineHeight), 0.8, 2.5, 0.05, "0.00");
-        var padding = terminalTab.Number(Localization.Strings.T("Settings.TerminalPadding"), _settings.TerminalPadding, 0, 48, 1);
-        var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
-        var showPaneHeaderActions = terminalTab.Check(Localization.Strings.T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
-        var hideSinglePaneHeader = terminalTab.Check(Localization.Strings.T("Settings.HideSinglePaneHeader"), _settings.HideSinglePaneHeader);
-        var copyOnSelect = terminalTab.Check(Localization.Strings.T("Settings.CopyOnSelect"), _settings.CopyOnSelect);
+        var symbolFont = terminalTab.Select(T("Settings.SymbolFontFamily"), symbolChoices, symbolIndex, searchable: true);
+        var size = terminalTab.Number(T("Settings.FontSize"), _settings.FontSize, 9, 32, 1);
+        var lineHeight = terminalTab.Number(T("Settings.LineHeight"), NormalizeLineHeight(_settings.TerminalLineHeight), 0.8, 2.5, 0.05, "0.00");
+        var padding = terminalTab.Number(T("Settings.TerminalPadding"), _settings.TerminalPadding, 0, 48, 1);
+        terminalTab.Group(T("Settings.Group.Colors"));
         var terminalColorScheme = terminalTab.Select(
-            Localization.Strings.T("Settings.TerminalColorScheme"),
+            T("Settings.TerminalColorScheme"),
             TerminalPalettes.Ids.Select(TerminalPalettes.DisplayLabel),
             TerminalPalettes.IndexOf(_settings.TerminalColorScheme));
-        var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
+        var terminalBackground = terminalTab.Text(T("Settings.TerminalBg"), _settings.TerminalBackground, T("Settings.TerminalBgHint"));
         if (terminalBackground is AtomUI.Desktop.Controls.LineEdit bgEdit)
         {
             var swatches = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
@@ -279,12 +297,14 @@ public sealed partial class MainWindow
             swatches.Children.Add(resetThemeBg);
             bgEdit.InnerRightContent = swatches;
         }
+        terminalTab.Group(T("Settings.Group.Behavior"));
+        var cursorBlink = terminalTab.Check(T("Settings.CursorBlink"), _settings.CursorBlink);
+        var copyOnSelect = terminalTab.Check(T("Settings.CopyOnSelect"), _settings.CopyOnSelect);
+        CheckBox hideSinglePaneHeader = null!;
         // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
         // font's own line height, Campbell on #0C0C0C, WT's 8px padding and no pane header over a lone pane.
         // It only fills the form: the dialog's live apply and autosave take it from there, like any other edit.
-        var wtPreset = new Button { Content = Localization.Strings.T("Settings.WtPreset"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        ToolTip.SetTip(wtPreset, Localization.Strings.T("Settings.WtPresetTip"));
-        wtPreset.Click += (_, _) =>
+        terminalTab.Action(T("Settings.Action.WtPreset"), T("Settings.Btn.Apply"), () =>
         {
             var cascadia = Array.FindIndex(fontChoices.ToArray(), f => string.Equals(f, "Cascadia Mono", StringComparison.OrdinalIgnoreCase));
             if (cascadia >= 0) font.SelectedIndex = cascadia;
@@ -294,109 +314,97 @@ public sealed partial class MainWindow
             terminalColorScheme.SelectedIndex = TerminalPalettes.IndexOf("campbell");
             terminalBackground.Text = "#0C0C0C";
             hideSinglePaneHeader.IsChecked = true;
-        };
-        terminalTab.Add(wtPreset);
-        var shortcutsButton = new Button { Content = Localization.Strings.T("Settings.ShortcutsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        shortcutsButton.Click += (_, _) => { d.Close(true); ShortcutsClick(this, new RoutedEventArgs()); };
-        terminalTab.Add(shortcutsButton);
-        terminalTab.Note(Localization.Strings.T("Settings.TerminalNote"));
-        terminalTab.Note(Localization.Strings.T("Settings.WorkspaceShortcutsNote"));
+        });
 
-        // Session & Recovery
-        var tray = sessionTab.Check(Localization.Strings.T("Settings.CloseToTray"), _settings.CloseToTray);
-        var exitModes = new[] { "graceful", "always", "never" };
-        var closeOnExit = sessionTab.Select(Localization.Strings.T("Settings.CloseOnExit"), new[] { Localization.Strings.T("Settings.CloseOnExit.Graceful"), Localization.Strings.T("Settings.CloseOnExit.Always"), Localization.Strings.T("Settings.CloseOnExit.Never") }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
-        var restoreModes = new[] { "ask", "auto", "never" };
-        var restore = sessionTab.Select(Localization.Strings.T("Settings.RestoreOnRestart"), new[] { Localization.Strings.T("Settings.Restore.Ask"), Localization.Strings.T("Settings.Restore.Auto"), Localization.Strings.T("Settings.Restore.Never") }, Math.Max(0, Array.IndexOf(restoreModes, _settings.RestoreOnHostRestart)));
-        var confirmClose = sessionTab.Check(Localization.Strings.T("Settings.ConfirmClose"), _settings.ConfirmCloseRunningSessions);
-        var sidebarTerminals = sessionTab.Check(Localization.Strings.T("Settings.SidebarTerminals"), _settings.ShowSidebarTerminals);
-        var workspaceSwitcher = sessionTab.Select(Localization.Strings.T("Settings.WorkspaceSwitcher"),
-            WorkspaceSwitcherModes.All.Select(m => Localization.Strings.T("Settings.WorkspaceSwitcher." + char.ToUpperInvariant(m[0]) + m[1..])),
-            Math.Max(0, Array.IndexOf(WorkspaceSwitcherModes.All, _settings.WorkspaceSwitcher)));
-        var switcherAcrossProjects = sessionTab.Check(Localization.Strings.T("Settings.WorkspaceSwitcherAcross"), _settings.WorkspaceSwitcherAcrossProjects);
-        var workspaceStrip = sessionTab.Select(Localization.Strings.T("Settings.WorkspaceStrip"),
-            WorkspaceStripModes.All.Select(m => Localization.Strings.T("Settings.WorkspaceStrip." + char.ToUpperInvariant(m[0]) + m[1..])),
+        // Workspace: panes, the sidebar and status bar, and moving between workspaces.
+        workspaceTab.Group(T("Settings.Group.Panes"));
+        var showPaneHeaderActions = workspaceTab.Check(T("Settings.ShowPaneHeaderActions"), _settings.ShowPaneHeaderActions);
+        hideSinglePaneHeader = workspaceTab.Check(T("Settings.HideSinglePaneHeader"), _settings.HideSinglePaneHeader);
+        workspaceTab.Group(T("Settings.Group.Navigation"));
+        var sidebarTerminals = workspaceTab.Check(T("Settings.SidebarTerminals"), _settings.ShowSidebarTerminals);
+        var workspaceStrip = workspaceTab.Select(T("Settings.WorkspaceStrip"),
+            WorkspaceStripModes.All.Select(m => T("Settings.WorkspaceStrip." + char.ToUpperInvariant(m[0]) + m[1..])),
             Math.Max(0, Array.IndexOf(WorkspaceStripModes.All, _settings.WorkspaceStrip)));
-        var inAppNotices = sessionTab.Check(Localization.Strings.T("Settings.InAppWorkspaceNotices"), _settings.InAppWorkspaceNotices);
-        var replay = sessionTab.Check(Localization.Strings.T("Settings.Replay"), _settings.ReplayEnabled);
-        var logging = sessionTab.Check(Localization.Strings.T("Settings.Logging"), _settings.LogEnabled);
-        var persistScrollback = sessionTab.Check(Localization.Strings.T("Settings.PersistScrollback"), _settings.PersistScrollback);
-        var systemNotifications = sessionTab.Check(Localization.Strings.T("Settings.SystemNotifications"), _settings.SystemNotifications);
-        var flashTaskbar = OperatingSystem.IsWindows() ? sessionTab.Check(Localization.Strings.T("Settings.FlashTaskbar"), _settings.FlashTaskbarOnAttention) : null;
-        var proxy = sessionTab.Text(Localization.Strings.T("Settings.Proxy"), _settings.GlobalProxy, "http://127.0.0.1:7890");
-        var regionGuardSessionButton = new Button { Content = Localization.Strings.T("Settings.RegionGuardButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        regionGuardSessionButton.Click += (_, _) => { d.Close(true); RegionGuardClick(this, new RoutedEventArgs()); };
-        sessionTab.Add(regionGuardSessionButton);
-        var env = sessionTab.Text(Localization.Strings.T("Settings.Env"), FormDialog.FormatEnvironment(_settings.GlobalEnvironment), Localization.Strings.T("Settings.EnvHint"), true);
-        sessionTab.Note(Localization.Strings.T("Settings.EnvNote"));
+        workspaceTab.Group(T("Settings.Group.Switching"));
+        var workspaceSwitcher = workspaceTab.Select(T("Settings.WorkspaceSwitcher"),
+            WorkspaceSwitcherModes.All.Select(m => T("Settings.WorkspaceSwitcher." + char.ToUpperInvariant(m[0]) + m[1..])),
+            Math.Max(0, Array.IndexOf(WorkspaceSwitcherModes.All, _settings.WorkspaceSwitcher)));
+        var switcherAcrossProjects = workspaceTab.Check(T("Settings.WorkspaceSwitcherAcross"), _settings.WorkspaceSwitcherAcrossProjects);
 
-        // Tools & Updates
-        toolsTab.Note(Localization.Strings.T("Settings.ToolsSection"));
-        var toolsButton = new Button { Content = Localization.Strings.T("Settings.ToolsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        toolsButton.Click += (_, _) => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); };
-        var regionGuardToolsButton = new Button { Content = Localization.Strings.T("Settings.RegionGuardButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        regionGuardToolsButton.Click += (_, _) => { d.Close(true); RegionGuardClick(this, new RoutedEventArgs()); };
-        var transferButton = new Button { Content = Localization.Strings.T("Settings.TransferButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        transferButton.Click += (_, _) => { d.Close(true); TransferClick(this, new RoutedEventArgs()); };
-        toolsTab.Add(toolsButton); toolsTab.Add(regionGuardToolsButton); toolsTab.Add(transferButton);
-        var dataButton = new Button { Content = Localization.Strings.T("Settings.DataDirButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        dataButton.Click += (_, _) =>
+        // Notifications: every way TermFold says a terminal needs you.
+        notifyTab.Group(T("Settings.Group.Notify"));
+        var inAppNotices = notifyTab.Check(T("Settings.InAppWorkspaceNotices"), _settings.InAppWorkspaceNotices);
+        var systemNotifications = notifyTab.Check(T("Settings.SystemNotifications"), _settings.SystemNotifications);
+        var flashTaskbar = OperatingSystem.IsWindows() ? notifyTab.Check(T("Settings.FlashTaskbar"), _settings.FlashTaskbarOnAttention) : null;
+
+        // Sessions & recovery: what happens when terminals exit and when the computer restarts.
+        sessionTab.Group(T("Settings.Group.Restore"));
+        var restoreModes = new[] { "ask", "auto", "never" };
+        var restore = sessionTab.Select(T("Settings.RestoreOnRestart"), new[] { T("Settings.Restore.Ask"), T("Settings.Restore.Auto"), T("Settings.Restore.Never") }, Math.Max(0, Array.IndexOf(restoreModes, _settings.RestoreOnHostRestart)));
+        var exitModes = new[] { "graceful", "always", "never" };
+        var closeOnExit = sessionTab.Select(T("Settings.CloseOnExit"), new[] { T("Settings.CloseOnExit.Graceful"), T("Settings.CloseOnExit.Always"), T("Settings.CloseOnExit.Never") }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
+        var confirmClose = sessionTab.Check(T("Settings.ConfirmClose"), _settings.ConfirmCloseRunningSessions);
+        sessionTab.Group(T("Settings.Group.History"));
+        var persistScrollback = sessionTab.Check(T("Settings.PersistScrollback"), _settings.PersistScrollback);
+        var replay = sessionTab.Check(T("Settings.Replay"), _settings.ReplayEnabled);
+        var logging = sessionTab.Check(T("Settings.Logging"), _settings.LogEnabled);
+
+        // Network & environment: applied to new terminals.
+        networkTab.Group(T("Settings.Group.Proxy"));
+        var proxy = networkTab.Text(T("Settings.Proxy"), _settings.GlobalProxy, "http://127.0.0.1:7890");
+        networkTab.Action(T("Settings.Action.RegionGuard"), T("Settings.Btn.Open"), () => { d.Close(true); RegionGuardClick(this, new RoutedEventArgs()); });
+        networkTab.Group(T("Settings.Group.Env"));
+        var env = networkTab.Text(T("Settings.Env"), FormDialog.FormatEnvironment(_settings.GlobalEnvironment), T("Settings.EnvHint"), true);
+        networkTab.Note(T("Settings.EnvNote"));
+
+        // Advanced: tools, data and system integration, then versions.
+        advancedTab.Group(T("Settings.Group.Tools"));
+        advancedTab.Action(T("Settings.Action.Tools"), T("Settings.Btn.Manage"), () => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); });
+        advancedTab.Action(T("Settings.Action.Transfer"), T("Settings.Btn.Open"), () => { d.Close(true); TransferClick(this, new RoutedEventArgs()); });
+        advancedTab.Action(T("Settings.Action.DataDir"), T("Settings.Btn.Open"), () =>
         {
             var start = new ProcessStartInfo(_store.DataDirectory) { UseShellExecute = true };
             Process.Start(start);
-        };
-        toolsTab.Add(dataButton);
+        });
+        advancedTab.Group(T("Settings.Group.System"));
         var cliDir = GetBundledCliDirectory();
         var cliExe = cliDir is null ? null : Path.Combine(cliDir, OperatingSystem.IsWindows() ? "termfold.exe" : "termfold");
         var cliAvailable = cliExe is not null && File.Exists(cliExe);
         var cliRegistered = cliAvailable && IsCliOnUserPath(cliDir!);
-        var cliPathButton = new Button
-        {
-            Content = cliRegistered ? Localization.Strings.T("Settings.CliPathAdded") : Localization.Strings.T("Settings.AddCliToPath"),
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-            IsEnabled = cliAvailable && !cliRegistered
-        };
-        cliPathButton.Click += (_, _) =>
+        Button? cliPathButton = null;
+        cliPathButton = advancedTab.Action(T("Settings.Action.Cli"), T(cliRegistered ? "Settings.Btn.Added" : "Settings.Btn.Add"), () =>
         {
             if (cliDir is null || !File.Exists(cliExe)) return;
             var message = RegisterCliOnUserPath(cliDir);
-            cliPathButton.Content = Localization.Strings.T("Settings.CliPathAdded");
+            cliPathButton!.Content = T("Settings.Btn.Added");
             cliPathButton.IsEnabled = false;
             Notice(message);
-        };
-        toolsTab.Add(cliPathButton);
-        if (!cliAvailable) toolsTab.Note(Localization.Strings.T("Settings.CliPathMissing"));
+        });
+        cliPathButton.IsEnabled = cliAvailable && !cliRegistered;
+        if (!cliAvailable) advancedTab.Note(T("Settings.CliPathMissing"));
         if (Interop.WindowsExplorerContextMenu.IsSupported())
         {
-            var installed = Interop.WindowsExplorerContextMenu.IsInstalled();
-            var explorerButton = new Button
-            {
-                Content = installed ? Localization.Strings.T("Settings.ExplorerMenuRemove") : Localization.Strings.T("Settings.ExplorerMenuAdd"),
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left
-            };
-            explorerButton.Click += (_, _) =>
+            Button? explorerButton = null;
+            explorerButton = advancedTab.Action(T("Settings.Action.Explorer"),
+                T(Interop.WindowsExplorerContextMenu.IsInstalled() ? "Settings.Btn.Remove" : "Settings.Btn.Add"), () =>
             {
                 if (Interop.WindowsExplorerContextMenu.IsInstalled())
                 {
                     Interop.WindowsExplorerContextMenu.Uninstall();
-                    explorerButton.Content = Localization.Strings.T("Settings.ExplorerMenuAdd");
-                    Notice(Localization.Strings.T("Settings.ExplorerMenuRemoved"));
+                    explorerButton!.Content = T("Settings.Btn.Add");
+                    Notice(T("Settings.ExplorerMenuRemoved"));
                 }
                 else if (Environment.ProcessPath is { Length: > 0 } exePath)
                 {
-                    Interop.WindowsExplorerContextMenu.Install(exePath, Localization.Strings.T("Explorer.MenuLabel"));
-                    explorerButton.Content = Localization.Strings.T("Settings.ExplorerMenuRemove");
-                    Notice(Localization.Strings.T("Settings.ExplorerMenuAdded"));
+                    Interop.WindowsExplorerContextMenu.Install(exePath, T("Explorer.MenuLabel"));
+                    explorerButton!.Content = T("Settings.Btn.Remove");
+                    Notice(T("Settings.ExplorerMenuAdded"));
                 }
-            };
-            toolsTab.Add(explorerButton);
+            });
         }
-        var updatesButton = new Button { Content = Localization.Strings.T("Settings.UpdatesButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
-        toolsTab.Add(updatesButton);
-        var aboutButton = new Button { Content = Localization.Strings.T("Settings.AboutButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-        aboutButton.Click += (_, _) => { d.Close(true); AboutClick(this, new RoutedEventArgs()); };
-        toolsTab.Add(aboutButton);
+        advancedTab.Group(T("Settings.Group.Updates"));
+        advancedTab.Action(T("Settings.Action.Updates"), T("Settings.Btn.Open"), () => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); });
+        advancedTab.Action(T("Settings.Action.About"), T("Settings.Btn.View"), () => { d.Close(true); AboutClick(this, new RoutedEventArgs()); });
         // Settings apply as they are edited (see FormDialog.LiveActions): every apply below is cheap now
         // that surfaces recolour their brushes in place, and font changes are debounced with the rest.
         d.LiveActions(async () =>

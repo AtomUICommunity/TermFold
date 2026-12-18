@@ -26,10 +26,10 @@ public sealed class SessionPolicyTests
         => Assert.False(SessionPolicies.ShouldCloseExited(Session("s"), CloseOnExitModes.Always, RestoreModes.Never));
 
     [Theory]
-    [InlineData(RestoreModes.Never, true)]
+    [InlineData(RestoreModes.Never, false)]
     [InlineData(RestoreModes.Ask, false)]
     [InlineData(RestoreModes.Auto, false)]
-    public void Restored_session_follows_the_restore_setting_not_close_on_exit(string restore, bool closes)
+    public void Restored_session_keeps_its_pane_under_every_restore_setting(string restore, bool closes)
         => Assert.Equal(closes, SessionPolicies.ShouldCloseExited(Session("s", SessionStates.Exited, 0, restored: true), CloseOnExitModes.Always, restore));
 
     [Fact]
