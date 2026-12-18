@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.65 - 2026-12-18
+- Settings are reorganized into eight pages listed down the left side (General, Appearance, Terminal, Workspace, Notifications, Sessions & recovery, Network & environment, Advanced), each split into short groups, with a search box that narrows the pages to matching settings; tools, data, PATH and update entries read as a description with a button
+- Restore after restart "Never" now keeps workspaces and split layouts: restored terminals stay as exited panes you can restart instead of being closed, so workspaces no longer disappear after a reboot
+
 ## 0.2.64 - 2026-12-18
 - Hold Ctrl+Tab for a workspace switcher, as Alt+Tab works: each press moves the pick and releasing Ctrl switches once, so the workspaces in between are no longer opened; a quick tap goes straight back to the previous workspace. Cards draw each workspace's split layout to scale with every terminal's status and folder (shortened, last folder always whole)
 - Up/Down in the switcher moves to another project's workspaces, and holding Ctrl+Shift+] / [ lists the projects; settings choose most-recent or sidebar order, include every project, or switch at once without a panel
