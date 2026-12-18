@@ -272,8 +272,13 @@ internal sealed class SidebarViewModel(ISidebarActions actions)
             if (input.GitSummary(p.Id) is { Length: > 0 } git) tip = $"{tip}\n{git}";
             project.Name = p.Name;
             project.Tip = tip;
-            project.Icon = !dirExists ? AntDesignIconKind.WarningOutlined : p.IsFavorite ? AntDesignIconKind.StarFilled : null;
-            project.HasChildren = workspaces.Count > 0 || children.Count > 0;
+            var hasChildren = workspaces.Count > 0 || children.Count > 0;
+            project.HasChildren = hasChildren;
+            project.Icon = !dirExists
+                ? AntDesignIconKind.WarningOutlined
+                : p.IsFavorite
+                    ? AntDesignIconKind.StarFilled
+                    : (hasChildren && !collapsed ? AntDesignIconKind.FolderOpenOutlined : AntDesignIconKind.FolderOutlined);
             project.IsCollapsed = collapsed;
             project.IsFirst = visibleProjects == 1;
             project.Waiting = children.Count(s => s.State == SessionStates.Running && s.AgentState == AgentStates.Blocked);

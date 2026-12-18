@@ -658,6 +658,34 @@ public sealed partial class MainWindow
             await ActivateWorkspaceIndexAsync(1);
             if (_layout.SelectedWorkspaceId != otherWorkspace.Id) throw new Exception("Workspace 2 was not activated by index.");
             checks.Add("Ctrl+Alt+1..8 activates workspace N");
+            // Held Ctrl+Tab: the panel opens on the previous workspace, nothing switches until Ctrl is released.
+            _settings.WorkspaceSwitcher = WorkspaceSwitcherModes.Mru;
+            OnKeyDown(this, new KeyEventArgs { Key = Key.Tab, KeyModifiers = KeyModifiers.Control });
+            if (!SwitcherActive || _layout.SelectedWorkspaceId != otherWorkspace.Id) throw new Exception("Ctrl+Tab switched before Ctrl was released.");
+            await Task.Delay(SwitcherRevealDelay + TimeSpan.FromMilliseconds(150));
+            if (!Switcher.IsOpen || Switcher.Selected?.Id != firstWorkspace.Id) throw new Exception("Held Ctrl+Tab did not show the switcher on the most recent workspace.");
+            using (var switcherShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            { switcherShot.Render(this); switcherShot.Save(Path.Combine(output, "workspace-switcher.png"), PngBitmapEncoderOptions.Default); }
+            OnSwitcherKeyUp(this, new KeyEventArgs { Key = Key.LeftCtrl });
+            await UntilAsync(() => Task.FromResult(_layout.SelectedWorkspaceId == firstWorkspace.Id && !Switcher.IsOpen));
+            OnKeyDown(this, new KeyEventArgs { Key = Key.Tab, KeyModifiers = KeyModifiers.Control });
+            OnKeyDown(this, new KeyEventArgs { Key = Key.Escape, KeyModifiers = KeyModifiers.Control });
+            if (SwitcherActive || _layout.SelectedWorkspaceId != firstWorkspace.Id) throw new Exception("Esc did not cancel the workspace switcher.");
+            checks.Add("Held Ctrl+Tab previews workspaces and switches once on release; Esc cancels");
+            // With the sidebar hidden the status bar lists the workspaces and which one has news.
+            var otherFirstPane = PaneLayout.SessionIds(otherWorkspace.Panes).First();
+            _unreadSessions[otherFirstPane] = "done";
+            ToggleSidebar();
+            var strip = C<StackPanel>("WorkspaceStrip");
+            if (!strip.IsVisible || strip.Children.Count != 2) throw new Exception("Collapsing the sidebar did not show one status chip per workspace.");
+            if (ActivityOf(otherWorkspace) != WorkspaceActivity.Done) throw new Exception("An unread finished terminal did not mark its workspace chip.");
+            await Task.Delay(300);
+            using (var stripShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            { stripShot.Render(this); stripShot.Save(Path.Combine(output, "workspace-strip.png"), PngBitmapEncoderOptions.Default); }
+            ToggleSidebar();
+            _unreadSessions.Remove(otherFirstPane);
+            if (strip.IsVisible) throw new Exception("The workspace chips stayed with the sidebar shown again.");
+            checks.Add("Hidden sidebar shows workspace status chips in the status bar");
             await SelectWorkspaceAsync(firstWorkspace);
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id) throw new Exception("Switching workspace lost splits or focus.");
             var alternate = _catalog.Rename(_catalog.OpenOrAdd(output).Id, "Other directory fixture");
@@ -667,6 +695,23 @@ public sealed partial class MainWindow
             await RenderWorkspaceAsync(); RenderNavigation();
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id || _layout.Panes!.Second!.Ratio != adjustedRatio)
                 throw new Exception("Directory switch lost recursive splits, resize or focus.");
+            // Held next-project lists the projects and switches on release; Up/Down in the workspace panel changes project.
+            OnKeyDown(this, new KeyEventArgs { Key = Key.OemCloseBrackets, KeyModifiers = KeyModifiers.Control | KeyModifiers.Shift });
+            await Task.Delay(SwitcherRevealDelay + TimeSpan.FromMilliseconds(150));
+            if (!Switcher.IsOpen || !_switcherListsProjects || Switcher.Selected?.Id != alternate.Id) throw new Exception("Held next-project did not list the projects on the next one.");
+            using (var projectShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            { projectShot.Render(this); projectShot.Save(Path.Combine(output, "project-switcher.png"), PngBitmapEncoderOptions.Default); }
+            OnSwitcherKeyUp(this, new KeyEventArgs { Key = Key.LeftCtrl });
+            await UntilAsync(() => Task.FromResult(_layout.SelectedProjectId == alternate.Id && !Switcher.IsOpen));
+            OnKeyDown(this, new KeyEventArgs { Key = Key.Tab, KeyModifiers = KeyModifiers.Control });
+            OnKeyDown(this, new KeyEventArgs { Key = Key.Down, KeyModifiers = KeyModifiers.Control });
+            if (!Switcher.IsOpen || _switcherProjectId != project.Id) throw new Exception("Down in the workspace switcher did not move to the next project.");
+            OnSwitcherKeyUp(this, new KeyEventArgs { Key = Key.LeftCtrl });
+            await UntilAsync(() => Task.FromResult(_layout.SelectedProjectId == project.Id && !Switcher.IsOpen));
+            await RenderWorkspaceAsync();
+            if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id)
+                throw new Exception("Switching projects through the switcher lost the workspace layout.");
+            checks.Add("Held next-project lists projects; Up/Down in the workspace switcher changes project");
             var reloadedWorkspaces = _store.LoadLayout();
             if (reloadedWorkspaces.WorkspaceTabs.Count != 3 || reloadedWorkspaces.SelectedWorkspaceId != firstWorkspace.Id) throw new Exception("Workspace restart data lost.");
             await SelectWorkspaceAsync(otherWorkspace);

@@ -1307,7 +1307,22 @@ namespace Iciclecreek.Terminal
                                    double width, double cellHeight)
         {
             var brush = run.UnderlineBrush;
-            if (brush is null || width <= 0 || run.UnderlineStyle != XT.Common.UnderlineStyle.Curly)
+            if (brush is null || width <= 0)
+                return;
+
+            if (run.UnderlineStyle == XT.Common.UnderlineStyle.Dotted)
+            {
+                var dotThickness = StyledUnderlineThicknessFor(FontStyle.Normal, FontWeight.Normal);
+                var dotY = position.Y + Math.Min(UnderlineCentre(cellHeight), cellHeight - dotThickness / 2.0);
+                var pattern = new double[] { 1.0, 2.0 };
+                var dotPeriod = (pattern[0] + pattern[1]) * dotThickness;
+                var dash = new DashStyle(pattern, position.X % dotPeriod / dotThickness);
+                context.DrawLine(new Pen(brush, dotThickness, dash),
+                                 new Point(position.X, dotY), new Point(position.X + width, dotY));
+                return;
+            }
+
+            if (run.UnderlineStyle != XT.Common.UnderlineStyle.Curly)
                 return;
 
             var thickness = StyledUnderlineThicknessFor(FontStyle.Normal, FontWeight.Normal);

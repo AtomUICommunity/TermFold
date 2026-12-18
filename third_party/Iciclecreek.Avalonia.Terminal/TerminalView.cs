@@ -4418,6 +4418,7 @@ namespace Iciclecreek.Terminal
                     // typeface all of them would be drawn in.
                     var primaryMap = blockRun ? null : PrimaryGlyphMap(cell.GetFontStyle(), cell.GetFontWeight());
                     fallbackRun = !blockRun && NeedsFallback(cell, primaryMap);
+                    var runHasLink = line.HasLinks && line.TryGetLinkAt(x, out _);
                     var blockCodePoints = _runBlockCodePoints;
                     blockCodePoints.Clear();
                     while (x < line.Length && x < _terminal.Cols)
@@ -4442,6 +4443,7 @@ namespace Iciclecreek.Terminal
                             || CoveredByBackdrop(painted, x, x + 1) != runHasBackdrop
                             || (hasSizedRuns && line.TryGetSizedRunAt(x, out _))
                             || IsBlockCell(currentCell) != blockRun
+                            || (line.HasLinks && line.TryGetLinkAt(x, out _) != runHasLink)
                             || (!blockRun && x > runStartX && (fallbackRun || NeedsFallback(currentCell, primaryMap))))
                             break;
 
@@ -4566,6 +4568,12 @@ namespace Iciclecreek.Terminal
                 var underlineStyle = underlineBrush is null
                     ? XT.Common.UnderlineStyle.None
                     : XT.Common.UnderlineStyle.Curly;
+                if (line.HasLinks && line.TryGetLinkAt(runStartX, out _)
+                    && underlineStyle == XT.Common.UnderlineStyle.None && td is null && !IsBlankRun(text))
+                {
+                    underlineStyle = XT.Common.UnderlineStyle.Dotted;
+                    underlineBrush = foreground;
+                }
 
                 // A run of blanks with no decoration has nothing to draw. Most of a terminal is exactly
                 // that -- the grid is blank to the right of every line -- and each of those runs was

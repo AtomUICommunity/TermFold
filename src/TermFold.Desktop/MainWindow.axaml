@@ -102,25 +102,29 @@
       </Border>
     </Grid>
     <Border Grid.Row="1" Classes="status-bar">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
         <atom:Button Name="SidebarToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=MenuFoldOutlined}"
                      Click="ToggleSidebarClick" atom:ToolTip.Tip="{l10n:Tr Status.SidebarToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleSidebar}"/>
-        <atom:Button Grid.Column="1" Name="GitStatusButton" ButtonType="Text" SizeType="Small" MaxWidth="270"
+        <!-- One chip per workspace of the project, with its status: what the sidebar shows, while it is hidden. -->
+        <StackPanel Grid.Column="1" Name="WorkspaceStrip" Orientation="Horizontal" Spacing="2" IsVisible="False" VerticalAlignment="Center"/>
+        <atom:Button Grid.Column="2" Name="GitStatusButton" ButtonType="Text" SizeType="Small" MaxWidth="270"
                      Icon="{antdicons:AntDesignIconProvider Kind=BranchesOutlined}"
                      Click="GitStatusClick" atom:ToolTip.Tip="{l10n:Tr Status.GitTip}" AutomationProperties.Name="{l10n:Tr A11y.GitStatus}">
           <atom:TextBlock Name="GitStatusLabel" Text="{l10n:Tr Status.ReadingGit}" TextTrimming="CharacterEllipsis"/>
         </atom:Button>
-        <atom:TextBlock Grid.Column="2" Name="StatusText" Text="{l10n:Tr Status.Connecting}" VerticalAlignment="Center" Classes="secondary status" TextTrimming="CharacterEllipsis" PointerPressed="StatusTextPointerPressed"/>
-        <atom:Button Grid.Column="3" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
+        <atom:TextBlock Grid.Column="3" Name="StatusText" Text="{l10n:Tr Status.Connecting}" VerticalAlignment="Center" Classes="secondary status" TextTrimming="CharacterEllipsis" PointerPressed="StatusTextPointerPressed"/>
+        <atom:Button Grid.Column="4" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloudDownloadOutlined}"
                      Click="UpdateChipClick" AutomationProperties.Name="{l10n:Tr A11y.UpdateStatus}"/>
-        <atom:Button Grid.Column="4" Name="CheckUpdatesButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=SyncOutlined}"
+        <atom:Button Grid.Column="5" Name="CheckUpdatesButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=SyncOutlined}"
                      Click="CheckUpdatesClick" atom:ToolTip.Tip="{l10n:Tr Tray.CheckUpdates}" AutomationProperties.Name="{l10n:Tr Tray.CheckUpdates}"/>
-        <atom:Button Grid.Column="5" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
+        <atom:Button Grid.Column="6" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
                      Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Status.InspectorToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleInspector}"/>
-        <atom:TextBlock Grid.Column="6" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
+        <atom:TextBlock Grid.Column="7" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
       </Grid>
     </Border>
+    <!-- Held open by the modifier of next/previous workspace, above everything else in the window. -->
+    <controls:WorkspaceSwitcher Grid.RowSpan="2" x:Name="WorkspaceSwitcherControl" Margin="32"/>
   </Grid>
   </Border>
 </atom:Window>

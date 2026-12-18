@@ -143,7 +143,9 @@ public sealed partial class MainWindow
         _zoomedSessionId = null;
         this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
         SaveWorkspaceSnapshot();
+        NoteWorkspaceUsed(_layout.SelectedWorkspaceId);
         WorkspaceLayout.Select(_layout, workspace, workspace.ProjectId);
+        NoteWorkspaceUsed(workspace.Id);
         foreach (var id in PaneLayout.SessionIds(workspace.Panes)) _unreadSessions.Remove(id);
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         await RefreshGitStatusAsync(force: true);

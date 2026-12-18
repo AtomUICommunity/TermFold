@@ -7,7 +7,7 @@
              x:Class="TermFold.Desktop.Controls.SidebarPanel">
   <UserControl.Styles>
     <Style Selector="Border.project-row">
-      <Setter Property="Margin" Value="0,6,0,1"/>
+      <Setter Property="Margin" Value="0,8,0,1"/>
     </Style>
     <Style Selector="Border.project-row.first">
       <Setter Property="Margin" Value="0,0,0,1"/>
@@ -33,10 +33,10 @@
     </Style>
     <!-- The "new workspace with tool" entries come from the project row's ToolChoices. -->
     <Style Selector="Border.session-row">
-      <Setter Property="Margin" Value="24,1,0,1"/>
+      <Setter Property="Margin" Value="36,1,0,1"/>
     </Style>
     <Style Selector="Border.session-row.orphan">
-      <Setter Property="Margin" Value="12,1,0,1"/>
+      <Setter Property="Margin" Value="24,1,0,1"/>
     </Style>
     <Style Selector="atom|MenuItem.tool-menu > atom|MenuItem" x:DataType="vm:ToolChoice" x:CompileBindings="True">
       <Setter Property="Header" Value="{Binding Label}"/>
@@ -128,11 +128,11 @@
                 </Border>
               </DataTemplate>
               <DataTemplate DataType="vm:WorkspaceRow" x:DataType="vm:WorkspaceRow">
-                <Border Classes="nav-row workspace-row" Classes.active="{Binding IsActive}" Classes.drop-target="{Binding IsDropTarget}" Margin="12,1,0,1">
+                <Border Classes="nav-row workspace-row" Classes.active="{Binding IsActive}" Classes.drop-target="{Binding IsDropTarget}" Margin="24,1,0,1">
                   <Grid>
                     <Border Classes="nav-indicator"/>
                     <Grid ColumnDefinitions="*,Auto">
-                      <atom:Button Classes="nav" ButtonType="Text" SizeType="Small" Padding="10,0,8,0" HorizontalContentAlignment="Stretch"
+                      <atom:Button Classes="nav" ButtonType="Text" SizeType="Small" Padding="8,0,8,0" HorizontalContentAlignment="Stretch"
                                    Icon="{Binding Icon, Converter={x:Static vm:IconKindConverter.Instance}}"
                                    atom:ToolTip.Tip="{Binding Tip}" Command="{Binding SelectCommand}">
                         <atom:Button.ContextMenu>

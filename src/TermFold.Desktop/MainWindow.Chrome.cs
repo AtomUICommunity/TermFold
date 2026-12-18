@@ -39,6 +39,8 @@ public sealed partial class MainWindow
             ToolTip.SetTip(toggle, Localization.Strings.T(collapsed ? "Sidebar.ToggleExpandTip" : "Sidebar.ToggleCollapseTip"));
             toggle.Icon = ThemeTokens.Icon(collapsed ? AntDesignIconKind.MenuUnfoldOutlined : AntDesignIconKind.MenuFoldOutlined);
         }
+        // "auto" shows the workspace chips exactly while the sidebar, which lists the same, is hidden.
+        RenderWorkspaceStrip();
     }
 
     internal void UseSidebarWidth(double width, bool persist = true)

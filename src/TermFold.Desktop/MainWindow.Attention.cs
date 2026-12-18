@@ -33,12 +33,14 @@ public partial class MainWindow
             if (isBackground) _unreadSessions[session.Id] = AgentStates.Blocked;
             NotifyAbout(session, Localization.Strings.F("Notify.NeedsYouTitle", title),
                 newNotice ? session.Notice! : Localization.Strings.F("Notify.AgentReadyBody", title), urgent: true);
+            NoticeBackgroundWorkspace(session, needsYou: true);
         }
         else if (nowDone || newNotice)
         {
             if (isBackground && !_unreadSessions.ContainsKey(session.Id)) _unreadSessions[session.Id] = "done";
             NotifyAbout(session, Localization.Strings.F("Notify.DoneTitle", title),
                 newNotice ? session.Notice! : Localization.Strings.F("Notify.AgentReadyBody", title), urgent: false);
+            NoticeBackgroundWorkspace(session, needsYou: false);
         }
         else if (prev.State == SessionStates.Running && session.State == SessionStates.Exited)
         {

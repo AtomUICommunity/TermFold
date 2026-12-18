@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
         };
         Closing += OnClosing;
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        InitializeSwitcher();
         // Windows Terminal parity: Ctrl+Shift+wheel steps the background opacity, Ctrl+wheel zooms.
         AddHandler(PointerWheelChangedEvent, OnPointerWheel, RoutingStrategies.Tunnel);
         // DWM can drop the accent policy after a state change, and Avalonia publishes the material it
@@ -356,6 +357,8 @@ public sealed partial class MainWindow : Window
             }
             _hostConnected = true;
             updateHostWhenIdle = await ReconcileSessionsAsync(previous, skipGit: true);
+            // Agent states and unread marks change the chips even when nothing else on screen does.
+            RenderWorkspaceStrip();
         }
         catch (Exception ex)
         {
@@ -419,6 +422,7 @@ public sealed partial class MainWindow : Window
         statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == SessionStates.Running ? $"PID {active.Pid}" : Localization.Strings.F("Status.ExitCode", active.ExitCode ?? -1))}" : Project?.Directory ?? Localization.Strings.T("Status.AddProjectStart");
         statusText.Cursor = !string.IsNullOrWhiteSpace(currentDir) ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : Avalonia.Input.Cursor.Default;
         ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
+        RenderWorkspaceStrip();
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
     }
     private void ToggleProjectCollapsed(string projectId)
@@ -566,11 +570,34 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
+    internal static bool TryResolveSafeLocalDirectory(string? url, out string? directoryPath)
+    {
+        directoryPath = null;
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
+            return false;
+        if (!parsed.IsFile || parsed.IsUnc)
+            return false;
+        var localPath = parsed.LocalPath;
+        if (string.IsNullOrWhiteSpace(localPath) || !Directory.Exists(localPath))
+            return false;
+        directoryPath = localPath;
+        return true;
+    }
+
     private void OpenExternalUrl(string? url)
     {
-        if (!IsSafeExternalUrl(url, out var uri) || uri is null) return;
-        try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
-        catch (Exception ex) { Log.Warning(ex, "Failed to open external URL {Url}", uri.AbsoluteUri); }
+        if (IsSafeExternalUrl(url, out var uri) && uri is not null)
+        {
+            try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Warning(ex, "Failed to open external URL {Url}", uri.AbsoluteUri); }
+            return;
+        }
+        if (TryResolveSafeLocalDirectory(url, out var dirPath) && dirPath is not null)
+        {
+            var launcher = OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open";
+            try { Process.Start(new ProcessStartInfo(launcher) { UseShellExecute = false, ArgumentList = { dirPath } }); }
+            catch (Exception ex) { Log.Warning(ex, "Failed to open directory URL {Path}", dirPath); }
+        }
     }
 
     internal static string FormatDroppedPaths(IEnumerable<string> paths) =>
@@ -924,9 +951,11 @@ public sealed partial class MainWindow : Window
         }, TaskScheduler.Default);
     }
     /// <summary>Notice with one optional action button, e.g. restarting a stale idle host.</summary>
-    private void Notice(string message, string actionLabel, Func<Task> action, bool error = false)
+    /// <param name="persist">Keeps an informational notice until it is dismissed or acted on.</param>
+    private void Notice(string message, string actionLabel, Func<Task> action, bool error = false, bool persist = false)
     {
         Notice(message, error);
+        if (persist) _noticeDismissal?.Cancel();
         var button = C<Button>("NoticeActionButton");
         button.Content = actionLabel; button.IsVisible = true;
         button.Tag = action;
@@ -1886,6 +1915,7 @@ public sealed partial class MainWindow : Window
     internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {
+        if (HandleSwitcherKey(e)) return;
         var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
         var terminalFocused = Session is { } focusedSession && _terminals.TryGetValue(focusedSession.Id, out var focusedTerm) && focusedTerm.IsKeyboardFocusWithin;
         if (action == "terminal.paste" && terminalFocused)
@@ -1902,6 +1932,21 @@ public sealed partial class MainWindow : Window
         if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox &&
             action is not ("terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset"))
             return;
+        // From a key, next/previous workspace hold the switcher open while their modifier is down.
+        if (action is "workspace.next" or "workspace.previous")
+        {
+            e.Handled = true;
+            var modifiers = e.KeyModifiers;
+            await Guard(() => CycleWorkspaceFromKeyAsync(action == "workspace.next", modifiers));
+            return;
+        }
+        if (action is "project.next" or "project.previous")
+        {
+            e.Handled = true;
+            var modifiers = e.KeyModifiers;
+            await Guard(() => CycleProjectFromKeyAsync(action == "project.next", modifiers));
+            return;
+        }
         if (action is not null)
         { e.Handled = true; await Guard(() => ExecuteShortcutAsync(action)); }
     }
@@ -2203,7 +2248,11 @@ public sealed partial class MainWindow : Window
         if (ordered.Count <= 1) return;
         var currentIndex = ordered.FindIndex(p => p.Id == _layout.SelectedProjectId);
         var nextIndex = currentIndex < 0 ? 0 : (currentIndex + delta + ordered.Count) % ordered.Count;
-        var target = ordered[nextIndex];
+        await SelectProjectAsync(ordered[nextIndex]);
+    }
+
+    private async Task SelectProjectAsync(ProjectProfile target)
+    {
         SaveWorkspaceSnapshot();
         _layout.SelectedProjectId = target.Id;
         _collapsedProjectIds.Remove(target.Id);
@@ -2215,7 +2264,7 @@ public sealed partial class MainWindow : Window
 
     private async Task CycleSessionAsync(bool forward)
     {
-        var workspaces = _layout.WorkspaceTabs.Where(w => w.ProjectId == _layout.SelectedProjectId).ToArray();
+        var workspaces = SwitchableWorkspaces().ToArray();
         if (workspaces.Length < 2) return;
         var index = Array.FindIndex(workspaces, w => w.Id == _layout.SelectedWorkspaceId);
         await SelectWorkspaceAsync(workspaces[(index + (forward ? 1 : -1) + workspaces.Length) % workspaces.Length]);

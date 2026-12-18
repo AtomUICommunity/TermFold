@@ -122,8 +122,39 @@ public sealed class AppSettings
     public bool FlashTaskbarOnAttention { get; set; } = true;
     /// <summary>Show system notifications when a background terminal needs attention or finishes.</summary>
     public bool SystemNotifications { get; set; } = true;
+    /// <summary>How next/previous workspace switch: a held preview panel in recent order or sidebar order, or at once.</summary>
+    public string WorkspaceSwitcher { get; set; } = WorkspaceSwitcherModes.Mru;
+    /// <summary>Next/previous workspace also step into the workspaces of other projects.</summary>
+    public bool WorkspaceSwitcherAcrossProjects { get; set; }
+    /// <summary>Workspace chips with their status in the status bar: "auto" while the sidebar is hidden, "always", "never".</summary>
+    public string WorkspaceStrip { get; set; } = WorkspaceStripModes.Auto;
+    /// <summary>A notice in the window when a terminal of another workspace finishes or needs an answer.</summary>
+    public bool InAppWorkspaceNotices { get; set; } = true;
     /// <summary>Worktrees TermFold created, so closing their last terminal can offer to remove them.</summary>
     public List<ManagedWorktree> Worktrees { get; set; } = new();
+}
+
+/// <summary>Values of <see cref="AppSettings.WorkspaceSwitcher"/>.</summary>
+public static class WorkspaceSwitcherModes
+{
+    /// <summary>Preview panel, most recently used workspace first (Windows Terminal's tabSwitcherMode "mru").</summary>
+    public const string Mru = "mru";
+    /// <summary>Preview panel in the order the sidebar lists the workspaces.</summary>
+    public const string Order = "order";
+    /// <summary>No panel: every press switches at once.</summary>
+    public const string Off = "off";
+
+    public static readonly string[] All = [Mru, Order, Off];
+}
+
+/// <summary>Values of <see cref="AppSettings.WorkspaceStrip"/>.</summary>
+public static class WorkspaceStripModes
+{
+    public const string Auto = "auto";
+    public const string Always = "always";
+    public const string Never = "never";
+
+    public static readonly string[] All = [Auto, Always, Never];
 }
 
 public sealed class ManagedWorktree

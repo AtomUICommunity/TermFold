@@ -310,6 +310,14 @@ public sealed partial class MainWindow
         var restore = sessionTab.Select(Localization.Strings.T("Settings.RestoreOnRestart"), new[] { Localization.Strings.T("Settings.Restore.Ask"), Localization.Strings.T("Settings.Restore.Auto"), Localization.Strings.T("Settings.Restore.Never") }, Math.Max(0, Array.IndexOf(restoreModes, _settings.RestoreOnHostRestart)));
         var confirmClose = sessionTab.Check(Localization.Strings.T("Settings.ConfirmClose"), _settings.ConfirmCloseRunningSessions);
         var sidebarTerminals = sessionTab.Check(Localization.Strings.T("Settings.SidebarTerminals"), _settings.ShowSidebarTerminals);
+        var workspaceSwitcher = sessionTab.Select(Localization.Strings.T("Settings.WorkspaceSwitcher"),
+            WorkspaceSwitcherModes.All.Select(m => Localization.Strings.T("Settings.WorkspaceSwitcher." + char.ToUpperInvariant(m[0]) + m[1..])),
+            Math.Max(0, Array.IndexOf(WorkspaceSwitcherModes.All, _settings.WorkspaceSwitcher)));
+        var switcherAcrossProjects = sessionTab.Check(Localization.Strings.T("Settings.WorkspaceSwitcherAcross"), _settings.WorkspaceSwitcherAcrossProjects);
+        var workspaceStrip = sessionTab.Select(Localization.Strings.T("Settings.WorkspaceStrip"),
+            WorkspaceStripModes.All.Select(m => Localization.Strings.T("Settings.WorkspaceStrip." + char.ToUpperInvariant(m[0]) + m[1..])),
+            Math.Max(0, Array.IndexOf(WorkspaceStripModes.All, _settings.WorkspaceStrip)));
+        var inAppNotices = sessionTab.Check(Localization.Strings.T("Settings.InAppWorkspaceNotices"), _settings.InAppWorkspaceNotices);
         var replay = sessionTab.Check(Localization.Strings.T("Settings.Replay"), _settings.ReplayEnabled);
         var logging = sessionTab.Check(Localization.Strings.T("Settings.Logging"), _settings.LogEnabled);
         var persistScrollback = sessionTab.Check(Localization.Strings.T("Settings.PersistScrollback"), _settings.PersistScrollback);
@@ -441,6 +449,10 @@ public sealed partial class MainWindow
             updated.PersistScrollback = persistScrollback.IsChecked == true;
             updated.SystemNotifications = systemNotifications.IsChecked == true;
             if (flashTaskbar is not null) updated.FlashTaskbarOnAttention = flashTaskbar.IsChecked == true;
+            updated.WorkspaceSwitcher = WorkspaceSwitcherModes.All[Math.Clamp(workspaceSwitcher.SelectedIndex, 0, WorkspaceSwitcherModes.All.Length - 1)];
+            updated.WorkspaceSwitcherAcrossProjects = switcherAcrossProjects.IsChecked == true;
+            updated.WorkspaceStrip = WorkspaceStripModes.All[Math.Clamp(workspaceStrip.SelectedIndex, 0, WorkspaceStripModes.All.Length - 1)];
+            updated.InAppWorkspaceNotices = inAppNotices.IsChecked == true;
             updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
             // Live apply runs on every reported change, and controls also report re-templating after a
             // theme switch: a form equal to what is saved is not a change and costs nothing.
