@@ -4,6 +4,13 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.67 - 2026-12-18
+- Right-click pastes text copied outside TermFold: a tiny pointer move during the click no longer selects a blank cell and overwrites the clipboard
+- Esc works again in Claude Code, Gemini CLI and other agents where the system's older ConPTY is in use (Windows 10)
+- Keyboard modes an agent turned on and did not turn off (Kitty keys, modifyOtherKeys) are cleared when the shell prompt returns or a session is restored, so a terminal no longer stops accepting typing after an agent was cut off
+- Git Bash is found wherever Git is installed (custom folder, scoop, portable Git), and a tool pointing at git-bash.exe now opens inside the pane instead of a separate window
+- macOS: worktrees under symlinked folders (such as /var) are matched correctly
+
 ## 0.2.66 - 2026-12-18
 - Codex, Claude Code and other programs that redraw only what changed no longer show a broken screen (numbers without their labels) after a long session is reopened: when the kept output no longer reaches back to the full draw, the terminal is asked to redraw the whole screen
 - Output restored after a restart is moved into the scrollback before the new shell starts, so the new prompt is no longer drawn over it; restores with nothing typed in between no longer stack up their markers
