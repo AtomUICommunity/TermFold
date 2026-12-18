@@ -42,7 +42,8 @@ public static class EnvironmentResolver
         ArgumentNullException.ThrowIfNull(project);
         if (launchPlan is not null && (launchPlan.ProjectId != project.Id || launchPlan.ToolId != tool.Id))
             throw new ArgumentException("Launch plan project/tool IDs do not match the supplied profiles.", nameof(launchPlan));
-        return new(tool.Executable, (launchPlan?.Arguments ?? tool.Arguments).ToArray(),
+        var (executable, arguments) = ShellDiscovery.InTerminalGitBash(tool.Executable, (launchPlan?.Arguments ?? tool.Arguments).ToArray());
+        return new(executable, arguments,
             string.IsNullOrWhiteSpace(launchPlan?.WorkingDirectory) ? project.Directory : launchPlan.WorkingDirectory,
             Resolve(settings, tool, project, launchPlan, includeProcessEnvironment));
     }

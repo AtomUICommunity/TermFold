@@ -30,19 +30,8 @@ public static class ShellDiscovery
                 AddUnique("Windows PowerShell", winPs, ["-NoLogo"], "shell");
             AddUnique("Command Prompt (cmd)", "cmd.exe", [], "shell");
 
-            foreach (var gitBash in new[]
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "bin", "bash.exe"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "bin", "bash.exe")
-            })
-            {
-                if (File.Exists(gitBash))
-                {
-                    AddUnique("Git Bash", gitBash, ["--login", "-i"], "shell");
-                    break;
-                }
-            }
+            if (FindGitBash() is { } gitBash)
+                AddUnique("Git Bash", gitBash, ["--login", "-i"], "shell");
 
             if (FindOnPath("wsl.exe") is { } wslExe)
             {
@@ -117,6 +106,69 @@ public static class ShellDiscovery
         }
         catch { /* best-effort */ }
         return hosts;
+    }
+
+    /// <summary>
+    /// The bash.exe of Git for Windows, found wherever Git is installed: the usual folders, the
+    /// installer's registry entry (custom install paths) and whatever git.exe is on PATH (scoop,
+    /// portable Git). bin\bash.exe runs inside the terminal; git-bash.exe would open its own window.
+    /// </summary>
+    public static string? FindGitBash()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var roots = new List<string>
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git")
+        };
+        foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
+        {
+            try
+            {
+                using var key = hive.OpenSubKey(@"SOFTWARE\GitForWindows", writable: false);
+                if (key?.GetValue("InstallPath") is string install && install.Length > 0) roots.Add(install);
+            }
+            catch { /* no access */ }
+        }
+        if (FindOnPath("git.exe") is { } git && GitRootOf(git) is { } fromPath) roots.Add(fromPath);
+        foreach (var root in roots)
+        {
+            var bash = Path.Combine(root, "bin", "bash.exe");
+            if (File.Exists(bash)) return bash;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A launch of Git for Windows' git-bash.exe (or its usr\bin\bash) turned into bin\bash.exe --login -i,
+    /// which runs inside the terminal instead of opening a window of its own. Anything else is returned as is.
+    /// </summary>
+    public static (string Executable, string[] Arguments) InTerminalGitBash(string executable, string[] arguments)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(executable)
+            || !string.Equals(Path.GetFileNameWithoutExtension(executable.Trim().Trim('"')), "git-bash", StringComparison.OrdinalIgnoreCase))
+            return (executable, arguments);
+        try
+        {
+            var full = executable.Trim().Trim('"');
+            var bash = Path.IsPathRooted(full) ? Path.Combine(Path.GetDirectoryName(full)!, "bin", "bash.exe") : FindGitBash();
+            if (bash is null || !File.Exists(bash)) return (executable, arguments);
+            // git-bash.exe's own switches (--cd-to-home, --cd=...) mean nothing to bash.
+            var rest = arguments.Where(a => !a.StartsWith("--cd", StringComparison.OrdinalIgnoreCase)
+                                            && a is not ("--login" or "-l" or "-i")).ToList();
+            return (bash, ["--login", "-i", .. rest]);
+        }
+        catch { return (executable, arguments); }
+    }
+
+    private static string? GitRootOf(string gitExe)
+    {
+        // <root>\cmd\git.exe, <root>\bin\git.exe or <root>\mingw64\bin\git.exe
+        var dir = Path.GetDirectoryName(gitExe);
+        for (var i = 0; i < 3 && dir is not null; i++, dir = Path.GetDirectoryName(dir))
+            if (File.Exists(Path.Combine(dir, "bin", "bash.exe"))) return dir;
+        return null;
     }
 
     private static string? FindOnPath(string executable)
