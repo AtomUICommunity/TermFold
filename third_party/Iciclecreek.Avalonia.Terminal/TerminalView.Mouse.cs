@@ -95,6 +95,14 @@ namespace Iciclecreek.Terminal
                         e.Handled = true;
                         _suppressNextContextRequested = true;
 
+                        // A selection of nothing but blanks is not something anyone meant to copy: paste instead,
+                        // rather than replacing what the user copied elsewhere with whitespace.
+                        if (_terminal.Selection.HasSelection && string.IsNullOrWhiteSpace(_terminal.Selection.GetSelectionText()))
+                        {
+                            _terminal.Selection.ClearSelection();
+                            RequestPaint();
+                        }
+
                         if (_terminal.Selection.HasSelection)
                         {
                             // Only once it is on the clipboard: a failed copy keeps the selection to retry.
@@ -134,6 +142,7 @@ namespace Iciclecreek.Terminal
                         // names different content than it did when the user clicked -- so the
                         // selection began somewhere they had not pressed. Absolute rows do not move.
                         _pendingSelectionStart = (col, _terminal.Buffer.ViewportY + row);
+                        _pendingSelectionPoint = point;
                         _isSelecting = true;
                     }
                     else
@@ -272,6 +281,18 @@ namespace Iciclecreek.Terminal
                     ClearHoveredUrl();
 
                     int viewportRow = row;
+                    // A click is not a drag: a hand that shifts a pixel or two while clicking to focus the pane
+                    // must not leave a one-cell selection behind. That invisible selection turned the next
+                    // right-click into a copy of a blank -- nothing pasted, and the clipboard overwritten.
+                    // A drag starts once the pointer has left the pressed cell AND moved past a few pixels.
+                    if (_pendingSelectionStart.HasValue
+                        && ((col == _pendingSelectionStart.Value.Col && _terminal.Buffer.ViewportY + row == _pendingSelectionStart.Value.Row)
+                            || (_pendingSelectionPoint is { } pressed
+                                && Math.Abs(point.X - pressed.X) < DragThreshold && Math.Abs(point.Y - pressed.Y) < DragThreshold)))
+                    {
+                        e.Handled = true;
+                        return;
+                    }
                     if (_pendingSelectionStart.HasValue)
                     {
                         // First movement after a single click — now actually start the selection.

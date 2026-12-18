@@ -715,8 +715,11 @@ namespace Iciclecreek.Terminal
                 // Win32 input MODE keeps its precedence unconditionally: that is a different
                 // transport rather than a competing encoding, and a process reading INPUT_RECORDs is
                 // reading them for every key.
-                bool useWin32Format = _terminal.Win32InputMode
-                                      || (isWindows && isEscapeKey && !_terminal.KittyKeyboardActive);
+                // Only while ConPTY has asked for win32-input-mode. Without it the record is not read as a key:
+                // the program gets the characters "ESC[27;0;27;1;32;1_" and Escape does nothing (Gemini CLI,
+                // Claude Code /usage). A plain ESC is what every VT terminal sends there.
+                bool useWin32Format = _terminal.Win32InputMode;
+                _ = isWindows && isEscapeKey;
 
                 if (useWin32Format)
                 {

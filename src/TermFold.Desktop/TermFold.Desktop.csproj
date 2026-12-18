@@ -56,8 +56,10 @@
     <Content Include="Assets/app.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="CopySessionHost" AfterTargets="Build">
-    <ItemGroup><HostFiles Include="../TermFold.SessionHost/bin/$(Configuration)/net10.0/*" /></ItemGroup>
-    <Copy SourceFiles="@(HostFiles)" DestinationFolder="$(OutDir)host" SkipUnchangedFiles="true" />
+    <!-- Subfolders too: runtimes/*/native holds the bundled conpty.dll and OpenConsole.exe. Without them a Debug
+         host fell back to the system ConPTY, which on Windows 10 never turns on win32-input-mode. -->
+    <ItemGroup><HostFiles Include="../TermFold.SessionHost/bin/$(Configuration)/net10.0/**/*" /></ItemGroup>
+    <Copy SourceFiles="@(HostFiles)" DestinationFiles="@(HostFiles->'$(OutDir)host/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="PublishSessionHost" AfterTargets="Publish">
     <MSBuild Projects="../TermFold.SessionHost/TermFold.SessionHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);PublishDir=$(PublishDir)host/;RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);PublishAot=$(PublishAot)" />

@@ -23,6 +23,17 @@ public sealed class ReplaySeedTests
     }
 
     [Fact]
+    public void KeyboardEncodingsAnAgentLeftOnAreTurnedOff()
+    {
+        // Codex asked for Kitty keys and modifyOtherKeys and was cut off by the restart before undoing them.
+        var seed = Seed("\u001b[>4;2m\u001b[>5u" + Prompt);
+        var reset = seed.IndexOf("\u001b[<99u", StringComparison.Ordinal);
+        Assert.True(reset > seed.IndexOf("\u001b[>5u", StringComparison.Ordinal));
+        Assert.Contains("\u001b[=0;1u", seed);
+        Assert.Contains("\u001b[>4m", seed);
+    }
+
+    [Fact]
     public void AnIdleRestoreDoesNotStack()
     {
         // Restored at 12:14, nothing typed, restored again: the 12:14 marker and its lone prompt go.

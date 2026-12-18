@@ -434,6 +434,13 @@ public sealed partial class MainWindow
             await _terminals[a.Id].SendInputAsync("Write-Output ('WB_UI_NATIVE_' + 'OK_你好')\r");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync("Write-Output") > 0);
             checks.Add("Native terminal rendered interactive PowerShell output including Chinese");
+            // A program that turns on Kitty keys and ends without turning them off (an agent killed mid-run)
+            // must not leave the shell receiving keys it cannot read: the next prompt clears them.
+            await _terminals[a.Id].SendInputAsync("[Console]::Write([char]27 + '[>5u'); Write-Output ('KITTY_' + 'LEFT_ON')\r");
+            await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("KITTY_LEFT_ON") > 0);
+            try { await UntilAsync(() => Task.FromResult(!_terminals[a.Id].Terminal.KittyKeyboardActive)); }
+            catch (TimeoutException) { throw new Exception($"Kitty keys still on after the prompt: active={_terminals[a.Id].Terminal.KittyKeyboardActive} shell={_terminals[a.Id].Terminal.ShellState}"); }
+            checks.Add("Keyboard encodings a program left on (Kitty keys) are cleared when the shell prompt returns");
 
             // TF-P0-4 automated checks: Ctrl+Space is not intercepted by ShortcutMap, and LineEdit accepts CJK + fullwidth + emoji.
             if (ShortcutMap.Commands.Any(cmd => cmd.DefaultChords.Contains(new KeyChord(Key.Space, KeyModifiers.Control))))

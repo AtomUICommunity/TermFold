@@ -491,7 +491,8 @@ public sealed partial class MainWindow : Window
             if (!_settings.CopyOnSelect || e.InitialPressMouseButton != MouseButton.Left) return;
             try
             {
-                if (term.Terminal?.Selection?.HasSelection == true)
+                // A selection of only blanks (a click that slipped a cell) would overwrite the clipboard with nothing useful.
+                if (term.Terminal?.Selection is { HasSelection: true } selection && !string.IsNullOrWhiteSpace(selection.GetSelectionText()))
                     await term.CopyAsync();
             }
             catch (Exception ex)

@@ -57,6 +57,9 @@ internal static class ShellIntegration
                 $global:__termfoldPromptHooked = $true
                 $global:__termfoldOrigPrompt = $function:prompt
                 function global:prompt {
+                    # Back at the prompt: drop keyboard encodings (Kitty keys, modifyOtherKeys) that a program
+                    # such as an agent turned on and did not turn off, or PowerShell receives keys it cannot read.
+                    [Console]::Write("$([char]27)[=0;1u$([char]27)[<99u$([char]27)[>4m")
                     if ($PWD.Provider.Name -eq 'FileSystem') {
                         [Console]::Write("$([char]27)]9;9;$($PWD.ProviderPath)$([char]7)")
                     }
@@ -105,6 +108,8 @@ internal static class ShellIntegration
               [ -r ~/.bashrc ] && . ~/.bashrc
             fi
             __termfold_osc7() {
+              # Back at the prompt: drop keyboard encodings a program left on (Kitty keys, modifyOtherKeys).
+              printf '\033[=0;1u\033[<99u\033[>4m'
               local p="$PWD"
               if command -v cygpath >/dev/null 2>&1; then
                 p="$(cygpath -m "$PWD" 2>/dev/null || printf '%s' "$PWD")"
@@ -155,6 +160,8 @@ internal static class ShellIntegration
             _tf_z="${TERMFOLD_ORIG_ZDOTDIR:-$HOME}"
             [ -r "$_tf_z/.zshrc" ] && ZDOTDIR="$_tf_z" . "$_tf_z/.zshrc"
             __termfold_osc7() {
+              # Back at the prompt: drop keyboard encodings a program left on (Kitty keys, modifyOtherKeys).
+              printf '\033[=0;1u\033[<99u\033[>4m'
               printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$PWD"
             }
             typeset -ga precmd_functions

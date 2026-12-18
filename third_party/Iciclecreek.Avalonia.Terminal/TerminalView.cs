@@ -311,6 +311,10 @@ namespace Iciclecreek.Terminal
         // When non-null, a single left-click has been pressed but the selection hasn't started yet.
         // Selection start is deferred until pointer movement so that a plain click doesn't show a caret.
         private (int Col, int Row)? _pendingSelectionStart = null;
+        /// <summary>Where the pending single-click selection was pressed, in pixels.</summary>
+        private Point? _pendingSelectionPoint;
+        /// <summary>How far, in pixels, the pointer moves before a click becomes a drag (as on Windows).</summary>
+        private const double DragThreshold = 4;
 
         /// <summary>The last motion reported to the application, so an unchanged one is not re-sent.</summary>
         /// <remarks>X and Y are a cell under every encoding but SGR-Pixels, where they are pixels.</remarks>
@@ -3458,8 +3462,11 @@ namespace Iciclecreek.Terminal
                 // Win32 input MODE keeps its precedence unconditionally: that is a different
                 // transport rather than a competing encoding, and a process reading INPUT_RECORDs is
                 // reading them for every key.
-                bool useWin32Format = _terminal.Win32InputMode
-                                      || (isWindows && isEscapeKey && !_terminal.KittyKeyboardActive);
+                // Only while ConPTY has asked for win32-input-mode. Without it the record is not read as a key:
+                // the program gets the characters "ESC[27;0;27;1;32;1_" and Escape does nothing (Gemini CLI,
+                // Claude Code /usage). A plain ESC is what every VT terminal sends there.
+                bool useWin32Format = _terminal.Win32InputMode;
+                _ = isWindows && isEscapeKey;
 
                 if (useWin32Format)
                 {

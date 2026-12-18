@@ -50,8 +50,15 @@ namespace Iciclecreek.Terminal
             var session = Interlocked.Read(ref _sessionId);
             PostToHost(() =>
             {
-                if (Interlocked.Read(ref _sessionId) == session)
-                    RaiseEvent(new ShellStateChangedEventArgs(ShellStateChangedEvent, e.OldState, e.NewState, e.ExitCode));
+                if (Interlocked.Read(ref _sessionId) != session)
+                    return;
+                // A prompt means the program in front has finished. A shell never asks for Kitty keys or
+                // modifyOtherKeys, so any still on were left by a program that ended without undoing them
+                // (Codex or Claude Code killed mid-run), and every key would reach the shell in an encoding
+                // it cannot read. Not done inside this callback: it runs in the middle of a Write.
+                if (e.NewState == XT.Common.ShellState.Prompt && _terminal is { KittyKeyboardActive: true })
+                    ResetKeyboardModes();
+                RaiseEvent(new ShellStateChangedEventArgs(ShellStateChangedEvent, e.OldState, e.NewState, e.ExitCode));
             });
         }
 
@@ -74,7 +81,26 @@ namespace Iciclecreek.Terminal
                 return;
 
             lock (_terminalLock)
+            {
                 terminal.ResetShellState();
+                // The new process did not ask for the old one's keyboard encodings either.
+                terminal.Write(KeyboardModesReset);
+            }
+        }
+
+        /// <summary>
+        /// Turns off the keyboard encodings a program can ask for: every Kitty flag (set to none, then the
+        /// whole stack popped) and xterm's modifyOtherKeys. Keys then go out as a plain shell expects them.
+        /// </summary>
+        internal const string KeyboardModesReset = "\u001b[=0;1u\u001b[<99u\u001b[>4m";
+
+        private void ResetKeyboardModes()
+        {
+            if (_terminal is not { } terminal)
+                return;
+
+            lock (_terminalLock)
+                terminal.Write(KeyboardModesReset);
         }
     }
 }
