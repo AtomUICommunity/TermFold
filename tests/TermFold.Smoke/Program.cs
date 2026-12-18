@@ -301,6 +301,16 @@ static async Task<int> SmokeAsync(string[] args)
         Check(pipeConnection.ReplayStart > 0 && pipeConnection.ReplayEnd - pipeConnection.ReplayStart <= 1048576, "detached raw replay retains bounded 1 MiB suffix");
         var records = Regex.Matches(recording.Text, "LONG_(\\d{6})_abcdefghijklmnopqrstuvwxyz0123456789_END").Select(m => int.Parse(m.Groups[1].Value)).ToArray();
         Check(records.Length > 0 && records.Zip(records.Skip(1)).All(p => p.Second == p.First + 1) && records[^1] == 89999, "bounded replay suffix remains ordered and reaches final record");
+        if (OperatingSystem.IsWindows())
+        {
+            // A trimmed replay no longer holds what first drew the screen, so the host nudges the size and the
+            // console host draws the whole screen again after the replay: the last lines arrive a second time.
+            var replayLength = checked((int)(pipeConnection.ReplayEnd - pipeConnection.ReplayStart));
+            await recording.WaitLength(replayLength);
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !Encoding.UTF8.GetString(recording.Bytes.AsSpan(replayLength)).Contains("OVERFLOW_DONE")) await Task.Delay(100);
+            Check(Encoding.UTF8.GetString(recording.Bytes.AsSpan(replayLength)).Contains("OVERFLOW_DONE"), "attaching to a trimmed replay makes the console redraw the whole screen");
+        }
         await recording.StopAsync(); current.Dispose(); current = null;
         await client.StopAsync(large.Id);
 

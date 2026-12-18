@@ -19,6 +19,8 @@ internal sealed class HostedSession
     private readonly Action<SessionInfo> _changed;
     private Subscription? _subscriber;
     private int _replayBytes;
+    /// <summary>The replay lost its start: an attach then gets only the tail of what drew the screen.</summary>
+    private bool _replayTrimmed;
     private long _offset;
     private int? _exitCode;
     private int _exitSignal;
@@ -55,7 +57,7 @@ internal sealed class HostedSession
         Launch = launch;
         _agentSessionId = carried?.AgentSessionId;
         _agentKind = carried?.AgentKind;
-        if (previousOutput is { Length: > 0 } && replayLimit > 0) SeedReplay(previousOutput, replayLimit);
+        if (previousOutput is { Length: > 0 } && replayLimit > 0) SeedReplay(previousOutput, replayLimit, launch.Rows);
         _name = launch.Name;
         _columns = launch.Columns;
         _rows = launch.Rows;
@@ -169,29 +171,14 @@ internal sealed class HostedSession
         return result;
     }
 
-    /// <summary>Drops the partial line a cut left at the start (it may hold half an escape sequence).</summary>
-    internal static ReadOnlySpan<byte> FromFirstFullLine(ReadOnlySpan<byte> data)
-    {
-        var newline = data.IndexOf((byte)'\n');
-        return newline >= 0 && newline < data.Length - 1 ? data[(newline + 1)..] : data;
-    }
-
     /// <summary>
     /// Puts output saved before a restart at the start of the replay, so an attaching pane shows it first. The cut
     /// may fall inside a line or an escape sequence, so the saved text starts at its first full line, and modes a
     /// full-screen program left on (alternate screen, mouse reporting, hidden cursor) are reset after it.
     /// </summary>
-    private void SeedReplay(byte[] previous, int replayLimit)
+    private void SeedReplay(byte[] previous, int replayLimit, int rows)
     {
-        ReadOnlySpan<byte> span = previous;
-        var marker = System.Text.Encoding.UTF8.GetBytes(
-            "\u001b[0m\u001b[?1049l\u001b[?25h\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?2004l\r\n"
-            + $"\u001b[2m──── ↻ {DateTime.Now:yyyy-MM-dd HH:mm} ────\u001b[0m\r\n");
-        var budget = Math.Max(0, replayLimit / 2 - marker.Length);
-        if (span.Length > budget) span = FromFirstFullLine(span[^budget..]);
-        var seed = new byte[span.Length + marker.Length];
-        span.CopyTo(seed);
-        marker.CopyTo(seed.AsSpan(span.Length));
+        var seed = ReplaySeed.Build(previous, replayLimit, rows, DateTime.Now);
         _replay.AddLast(new OutputFrame(0, seed));
         _replayBytes = seed.Length;
         _offset = seed.Length;
@@ -241,8 +228,38 @@ internal sealed class HostedSession
             }
             if (_exitCode.HasValue) sub.Enqueue(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
             _subscriber = sub;
+            if (_replayTrimmed && !_exitCode.HasValue) _ = RepaintAfterAttachAsync(sub);
             return (new AttachResult(InfoLocked(), _offset - _replayBytes, _offset), sub);
         }
+    }
+
+    /// <summary>
+    /// A program that redraws only what changed (Codex, Claude Code, vim) drew its screen once, long before the
+    /// bytes the replay still holds, so a pane attached later shows only the changes: numbers without their labels.
+    /// Changing the size by a row and back makes the console host and the program draw the whole screen again.
+    /// It waits for the pane to send its own size first, and is skipped if that client has gone.
+    /// </summary>
+    private async Task RepaintAfterAttachAsync(Subscription sub)
+    {
+        try
+        {
+            await Task.Delay(400);
+            int columns, rows;
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_subscriber, sub) || _exitCode.HasValue) return;
+                (columns, rows) = (_columns, _rows);
+                _pty.Resize(columns, rows > 2 ? rows - 1 : rows + 1);
+            }
+            await Task.Delay(80);
+            lock (_gate)
+            {
+                if (_exitCode.HasValue) return;
+                // The pane may have resized meanwhile: put back whatever size it last asked for.
+                _pty.Resize(_columns, _rows);
+            }
+        }
+        catch (Exception ex) { _log.Write($"repaint after attach: {ex.GetType().Name}"); }
     }
 
     public void Detach(Subscription subscription)
@@ -355,6 +372,7 @@ internal sealed class HostedSession
                     _replayBytes += read;
                     while (_replayBytes > _replayLimit && _replay.Count > 0)
                     {
+                        _replayTrimmed = true;
                         var first = _replay.First!.Value;
                         var excess = _replayBytes - _replayLimit;
                         if (first.Data.Length <= excess)

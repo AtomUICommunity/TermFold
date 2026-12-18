@@ -111,7 +111,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         {
             var data = File.ReadAllBytes(ScrollbackPath(id));
             // A full file was cut from longer output: start at its first whole line.
-            return data.Length >= ScrollbackBytes ? HostedSession.FromFirstFullLine(data).ToArray() : data;
+            return data.Length >= ScrollbackBytes ? ReplaySeed.FromFirstFullLine(data).ToArray() : data;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }

@@ -18,6 +18,10 @@
     <ProjectReference Include="../../src/TermFold.Desktop/TermFold.Desktop.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The host is an executable with a PTY; only its pure replay helper is compiled in here. -->
+    <Compile Include="../../src/TermFold.SessionHost/ReplaySeed.cs" Link="Linked/ReplaySeed.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
