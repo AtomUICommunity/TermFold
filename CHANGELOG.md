@@ -4,6 +4,13 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.64 - 2026-12-18
+- Hold Ctrl+Tab for a workspace switcher, as Alt+Tab works: each press moves the pick and releasing Ctrl switches once, so the workspaces in between are no longer opened; a quick tap goes straight back to the previous workspace. Cards draw each workspace's split layout to scale with every terminal's status and folder (shortened, last folder always whole)
+- Up/Down in the switcher moves to another project's workspaces, and holding Ctrl+Shift+] / [ lists the projects; settings choose most-recent or sidebar order, include every project, or switch at once without a panel
+- With the sidebar hidden, the status bar shows a chip per workspace with its status (working, finished, waiting for you); click one to switch
+- While the window is in front, a notice says when a terminal in another workspace finishes or needs you, with a button that goes there
+- Project folders show an open or closed folder icon, and OSC 8 links get a subtle dotted underline
+
 ## 0.2.63 - 2026-12-18
 - Powerline rounded caps (`U+E0B4`..`U+E0B7`) now match the row height cleanly with no top or bottom step, and prompt icons keep a breathing gap instead of overlapping adjacent text
 - Dark themes keep original foreground colors on colored prompt segments (such as white text on orange or blue) instead of forcing them to black, while light themes keep minimum contrast protection
