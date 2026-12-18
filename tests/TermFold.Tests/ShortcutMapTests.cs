@@ -8,7 +8,7 @@ public sealed class ShortcutMapTests
 {
     private const KeyModifiers Ctrl = KeyModifiers.Control, Shift = KeyModifiers.Shift, Alt = KeyModifiers.Alt;
 
-    [Fact]
+    [StandardKeysFact]
     public void ParsesSeveralKeysAndRoundTrips()
     {
         Assert.True(ShortcutMap.TryParseChords("ctrl+shift+v / shift+insert", out var chords));
@@ -30,7 +30,7 @@ public sealed class ShortcutMapTests
         Assert.Equal("none", ShortcutMap.Compact(new Dictionary<string, string> { ["terminal.new"] = text })["terminal.new"]);
     }
 
-    [Theory]
+    [StandardKeysTheory]
     [InlineData("")]
     [InlineData("Ctrl+")]
     [InlineData("Ctrl+T / Bogus+K")]
@@ -51,7 +51,7 @@ public sealed class ShortcutMapTests
         Assert.Null(ShortcutMap.ActionFor(map, Key.T, Ctrl | Shift));
     }
 
-    [Fact]
+    [StandardKeysFact]
     public void CompactDropsOverridesEqualToTheDefaults()
     {
         var fullscreen = ShortcutMap.Commands.First(c => c.Id == "window.fullscreen");
@@ -64,7 +64,7 @@ public sealed class ShortcutMapTests
         Assert.Equal("Ctrl+Alt+T / F9", compact["terminal.new"]);
     }
 
-    [Fact]
+    [StandardKeysFact]
     public void TheFormerAliasesAreDefaultKeysAndCanBeRemoved()
     {
         var defaults = ShortcutMap.Resolve(null);
@@ -132,7 +132,7 @@ public sealed class ShortcutMapTests
         Assert.Equal([new KeyChord(Key.F, cmd | Ctrl)], Of(true, false, "window.fullscreen"));
     }
 
-    [Theory]
+    [StandardKeysTheory]
     [InlineData("Toggle · {key:sidebar.toggle}", "Toggle · Ctrl+B")]
     [InlineData("Toggle · {key:no.such}", "Toggle")]
     [InlineData("Zoom Pane ({key:no.such})", "Zoom Pane")]
@@ -182,4 +182,19 @@ public sealed class ShortcutMapTests
         Assert.True(ShortcutMap.IsTerminalOwned("terminal.copy-or-interrupt"));
         Assert.False(ShortcutMap.IsTerminalOwned("terminal.paste"));
     }
+}
+
+/// <summary>
+/// The Windows and Linux key map and its "Ctrl+B" spelling. macOS has its own defaults and ⌘ symbols, checked by
+/// PlatformDefaults here and by tests/MacShortcutChecks on a Mac.
+/// </summary>
+public sealed class StandardKeysFactAttribute : FactAttribute
+{
+    public StandardKeysFactAttribute() { if (OperatingSystem.IsMacOS()) Skip = "Windows and Linux key map"; }
+}
+
+/// <inheritdoc cref="StandardKeysFactAttribute"/>
+public sealed class StandardKeysTheoryAttribute : TheoryAttribute
+{
+    public StandardKeysTheoryAttribute() { if (OperatingSystem.IsMacOS()) Skip = "Windows and Linux key map"; }
 }

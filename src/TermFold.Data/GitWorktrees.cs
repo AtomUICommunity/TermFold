@@ -68,9 +68,32 @@ public sealed class GitWorktrees(GitService git)
     public static string MapDirectory(ManagedWorktree worktree, string directory)
     {
         var relative = Path.GetRelativePath(worktree.Repository, directory);
-        if (relative == "." || relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative)) return worktree.Path;
+        // Git reports the repository by its real path: on macOS a temp folder under /var is /private/var to git.
+        if (IsOutside(relative)) relative = Path.GetRelativePath(RealPath(worktree.Repository), RealPath(directory));
+        if (relative == "." || IsOutside(relative)) return worktree.Path;
         var mapped = Path.Combine(worktree.Path, relative);
         return Directory.Exists(mapped) ? mapped : worktree.Path;
+    }
+
+    private static bool IsOutside(string relative) => relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative);
+
+    /// <summary>The path with every symbolic link along it resolved; a part that cannot be read is kept as written.</summary>
+    internal static string RealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full) ?? "";
+        var current = root;
+        foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
+            {
+                if (new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true) is { } target) current = target.FullName;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return current;
     }
 
     public async Task<WorktreeState> GetStateAsync(ManagedWorktree worktree, CancellationToken cancellationToken = default)
