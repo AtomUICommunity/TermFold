@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.66 - 2026-12-18
+- Codex, Claude Code and other programs that redraw only what changed no longer show a broken screen (numbers without their labels) after a long session is reopened: when the kept output no longer reaches back to the full draw, the terminal is asked to redraw the whole screen
+- Output restored after a restart is moved into the scrollback before the new shell starts, so the new prompt is no longer drawn over it; restores with nothing typed in between no longer stack up their markers
+
 ## 0.2.65 - 2026-12-18
 - Settings are reorganized into eight pages listed down the left side (General, Appearance, Terminal, Workspace, Notifications, Sessions & recovery, Network & environment, Advanced), each split into short groups, with a search box that narrows the pages to matching settings; tools, data, PATH and update entries read as a description with a button
 - Restore after restart "Never" now keeps workspaces and split layouts: restored terminals stay as exited panes you can restart instead of being closed, so workspaces no longer disappear after a reboot
