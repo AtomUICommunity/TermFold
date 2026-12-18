@@ -27,8 +27,10 @@ namespace Iciclecreek.Terminal
         /// One filled rectangle, in 24ths of the cell, drawn at <see cref="Alpha"/> of the foreground --
         /// or, when <see cref="Points"/> is set, the polygon through those x,y pairs instead.
         /// </summary>
+        internal enum ArcKind : byte { None, RightSolid, RightOutline, LeftSolid, LeftOutline }
+
         internal readonly record struct Shape(byte X0, byte Y0, byte X1, byte Y1, float Alpha = 1f,
-                                              byte[]? Points = null)
+                                              byte[]? Points = null, ArcKind Arc = ArcKind.None)
         {
             public bool IsPolygon => Points is not null;
         }
@@ -51,7 +53,7 @@ namespace Iciclecreek.Terminal
         public static bool IsBlock(int codePoint)
             => (codePoint >= 0x2580 && codePoint <= 0x259F) || (codePoint >= 0x1FB00 && codePoint <= 0x1FB8B)
                || (codePoint >= 0x2500 && codePoint <= 0x257F && Shapes.ContainsKey(codePoint))
-               || (codePoint >= 0xE0B0 && codePoint <= 0xE0B3);
+               || (codePoint >= 0xE0B0 && codePoint <= 0xE0B7);
 
         /// <summary>The rectangles that make up <paramref name="codePoint"/>, if it is a block character.</summary>
         public static bool TryGet(int codePoint, out Shape[] shapes)
@@ -213,6 +215,10 @@ namespace Iciclecreek.Terminal
             map[0xE0B1] = Polygon(0, 0, 24, 12, 0, 24, 0, 22, 20, 12, 0, 2);  // right chevron
             map[0xE0B2] = Polygon(24, 0, 0, 12, 24, 24);                      // left solid
             map[0xE0B3] = Polygon(24, 0, 0, 12, 24, 24, 24, 22, 4, 12, 24, 2); // left chevron
+            map[0xE0B4] = new[] { new Shape(0, 0, 0, 0, 1f, null, ArcKind.RightSolid) };   // right half-circle solid
+            map[0xE0B5] = new[] { new Shape(0, 0, 0, 0, 1f, null, ArcKind.RightOutline) }; // right half-circle outline
+            map[0xE0B6] = new[] { new Shape(0, 0, 0, 0, 1f, null, ArcKind.LeftSolid) };    // left half-circle solid
+            map[0xE0B7] = new[] { new Shape(0, 0, 0, 0, 1f, null, ArcKind.LeftOutline) };  // left half-circle outline
         }
 
         // Arm weights of a box-drawing glyph.

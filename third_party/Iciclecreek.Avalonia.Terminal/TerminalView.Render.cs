@@ -905,6 +905,11 @@ namespace Iciclecreek.Terminal
                 var col = run.StartX + i;
                 foreach (var shape in shapes)
                 {
+                    if (shape.Arc != BlockGlyphs.ArcKind.None)
+                    {
+                        DrawBlockArc(context, brush, shape.Arc, col, startYPos, rowHeight, scale);
+                        continue;
+                    }
                     if (shape.IsPolygon)
                     {
                         DrawBlockPolygon(context, brush, shape.Points!, col, startYPos, rowHeight, scale);
@@ -961,6 +966,48 @@ namespace Iciclecreek.Terminal
             }
 
             context.DrawGeometry(brush, null, geometry);
+        }
+
+        /// <summary>
+        /// A Powerline half-circle cap (U+E0B4..E0B7): snapped to the exact cell edges so the flat
+        /// side meets the neighbouring segment's background fill with no top or bottom step.
+        /// </summary>
+        private void DrawBlockArc(DrawingContext context, IBrush brush, BlockGlyphs.ArcKind arc, int col,
+                                  double startYPos, double rowHeight, double scale)
+        {
+            var left = Snap(col * _charWidth, scale);
+            var right = Snap((col + 1) * _charWidth, scale);
+            var top = Snap(startYPos, scale);
+            var bottom = Snap(startYPos + rowHeight, scale);
+            var w = right - left;
+            var h = bottom - top;
+            if (w <= 0 || h <= 0)
+                return;
+
+            var isLeft = arc is BlockGlyphs.ArcKind.LeftSolid or BlockGlyphs.ArcKind.LeftOutline;
+            var isFilled = arc is BlockGlyphs.ArcKind.RightSolid or BlockGlyphs.ArcKind.LeftSolid;
+            var thickness = isFilled ? 0 : Math.Max(1.0 / scale, Snap(Math.Max(1.0, _charWidth / 10.0), scale));
+            var inset = thickness / 2.0;
+
+            var anchorX = isLeft ? right : left;
+            var radiusX = Math.Max(0.5, w - inset);
+            var radiusY = Math.Max(0.5, h / 2.0 - inset);
+            var startY = top + inset;
+            var endY = bottom - inset;
+            var sweep = isLeft ? SweepDirection.CounterClockwise : SweepDirection.Clockwise;
+
+            var geometry = new StreamGeometry();
+            using (var g = geometry.Open())
+            {
+                g.BeginFigure(new Point(anchorX, startY), isFilled: isFilled);
+                g.ArcTo(new Point(anchorX, endY), new Size(radiusX, radiusY), 0, isLargeArc: false, sweep);
+                g.EndFigure(isClosed: isFilled);
+            }
+
+            if (isFilled)
+                context.DrawGeometry(brush, null, geometry);
+            else
+                context.DrawGeometry(null, new Pen(brush, thickness), geometry);
         }
 
         /// <summary>
@@ -1869,13 +1916,16 @@ namespace Iciclecreek.Terminal
             // By the INK, not the advance. A symbol font's advance carries generous side bearings --
             // U+23F5's is nearly two cells, its ink well under one -- and fitting the advance drew
             // the glyph at half the size it needed to be.
-            // The width it may use: its own cell, or two when it took the blank after it.
+            // The width it may use: its own cell, or two when it took the blank after it. When two cells
+            // were taken (icon + trailing space), reserve a small breathing gap on the right so the icon
+            // does not butt right up against the character in cell 2.
             var available = _charWidth * Math.Max(1, cellCount);
+            var fitWidth = cellCount >= 2 ? _charWidth * (cellCount - 0.35) : available;
             var size = EffectiveFontSize;
-            if (fallback.InkWidthEm * size > available)
-                size = available / fallback.InkWidthEm;
+            if (fallback.InkWidthEm * size > fitWidth)
+                size = fitWidth / fallback.InkWidthEm;
 
-            var offset = (available - fallback.InkWidthEm * size) / 2 - fallback.InkLeftEm * size;
+            var offset = (fitWidth - fallback.InkWidthEm * size) / 2 - fallback.InkLeftEm * size;
             var glyphs = new[] { new GlyphInfo(fallback.Glyph, 0, available, new Vector(offset, 0)) };
             return new GlyphRun(fallback.Typeface, size, text.AsMemory(), glyphs,
                                 baselineOrigin: new Point(0, _baseline));

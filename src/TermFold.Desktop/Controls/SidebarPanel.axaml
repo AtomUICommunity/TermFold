@@ -92,7 +92,7 @@
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Settings}" Icon="{antdicons:AntDesignIconProvider Kind=SettingOutlined}" Command="{Binding SettingsCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Rename}" Icon="{antdicons:AntDesignIconProvider Kind=TagOutlined}" Command="{Binding RenameCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Relocate}" Icon="{antdicons:AntDesignIconProvider Kind=EditOutlined}" Command="{Binding RelocateCommand}"/>
-                      <Separator/>
+                      <atom:MenuSeparator/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Remove}" IsDanger="True" Icon="{antdicons:AntDesignIconProvider Kind=DeleteOutlined}" Command="{Binding RemoveCommand}"/>
                     </atom:ContextMenu>
                   </Border.ContextMenu>
@@ -140,7 +140,7 @@
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.Rename}" Command="{Binding RenameCommand}"/>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.MoveUp}" Command="{Binding MoveUpCommand}"/>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.MoveDown}" Command="{Binding MoveDownCommand}"/>
-                            <Separator/>
+                            <atom:MenuSeparator/>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.RestartAll}" Command="{Binding RestartCommand}"/>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.Close}" Command="{Binding CloseCommand}"/>
                           </atom:ContextMenu>

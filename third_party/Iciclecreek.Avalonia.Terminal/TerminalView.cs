@@ -578,13 +578,23 @@ namespace Iciclecreek.Terminal
         internal static bool IsPrivateUseCodePoint(int codePoint)
             => (codePoint >= 0xE000 && codePoint <= 0xF8FF) || codePoint >= 0xF0000;
 
+        /// <summary>Powerline separators (arrows, rounded caps, flames) that must fill their cell without icon fitting.</summary>
+        internal static bool IsPowerlineSeparator(int codePoint)
+            => codePoint >= 0xE0B0 && codePoint <= 0xE0BF;
+
         private static bool NeedsFallback(BufferCell cell, global::Avalonia.Media.Fonts.Tables.Cmap.CharacterToGlyphMap? map)
         {
             if (cell.ClusterId != 0 || cell.CodePoint <= 0)
                 return false;
             if (PrimaryGlyphProbe is { } probe)
                 return !probe(cell.CodePoint);
-            return map is not null && !(map.Value.TryGetGlyph(cell.CodePoint, out var glyph) && glyph != 0);
+            if (map is null)
+                return false;
+            // Primary-font PUA icons (e.g. Cascadia Mono's U+E0A0 branch symbol) can still exceed one
+            // cell in ink width; routing them through TryBuildFallbackGlyphRun fits them to the cell.
+            if (IsPrivateUseCodePoint(cell.CodePoint) && !IsPowerlineSeparator(cell.CodePoint))
+                return true;
+            return !(map.Value.TryGetGlyph(cell.CodePoint, out var glyph) && glyph != 0);
         }
 
         /// <summary>

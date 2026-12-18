@@ -858,12 +858,15 @@ public sealed partial class MainWindow : Window
         return theme;
     }
 
+    private double EffectiveMinimumContrastRatio()
+        => string.Equals(_settings.Theme, "light", StringComparison.OrdinalIgnoreCase) ? 4.5 : 1.0;
+
     private XTerm.Options.TerminalOptions BuildTerminalOptions(int? cols = null, int? rows = null)
     {
         var options = new XTerm.Options.TerminalOptions
         {
             Theme = BuildTerminalTheme(),
-            MinimumContrastRatio = 4.5
+            MinimumContrastRatio = EffectiveMinimumContrastRatio()
         };
         if (cols is > 1) options.Cols = cols.Value;
         if (rows is > 0) options.Rows = rows.Value;
@@ -1580,7 +1583,7 @@ public sealed partial class MainWindow : Window
                 if (terminal.Terminal is { } xt
                     && !(_appliedPalettes.TryGetValue(xt, out var applied) && applied == paletteSignature))
                 {
-                    xt.Options.MinimumContrastRatio = 4.5;
+                    xt.Options.MinimumContrastRatio = EffectiveMinimumContrastRatio();
                     xt.Colors.ApplyTheme(terminalTheme);
                     _appliedPalettes.AddOrUpdate(xt, paletteSignature);
                     terminal.InvalidateVisual();

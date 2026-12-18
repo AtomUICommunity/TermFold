@@ -326,7 +326,7 @@ internal sealed class TerminalPaneView : Border
             markerMenu.Items.Add(item);
         }
 
-        var menuItems = new List<object> { copyItem, pasteItem, findItem, new Separator(), renameItem };
+        var menuItems = new List<object> { copyItem, pasteItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
         _restoreTitleItem = new MenuItem
         {
             Header = Localization.Strings.T("Pane.Menu.RestoreTitle"),
@@ -335,7 +335,7 @@ internal sealed class TerminalPaneView : Border
         };
         _restoreTitleItem.Click += async (_, _) => await actions.RestoreTitleAsync();
         menuItems.Add(_restoreTitleItem);
-        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, zoomItem, exportItem, new Separator(), restartItem });
+        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, zoomItem, exportItem, new AtomUI.Desktop.Controls.MenuSeparator(), restartItem });
         if (AgentResume.CanResume(session))
         {
             var resumeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Resume"), Icon = ThemeTokens.Icon(AntDesignIconKind.HistoryOutlined) };
