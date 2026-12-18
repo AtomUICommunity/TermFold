@@ -4,6 +4,11 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.63 - 2026-12-18
+- Powerline rounded caps (`U+E0B4`..`U+E0B7`) now match the row height cleanly with no top or bottom step, and prompt icons keep a breathing gap instead of overlapping adjacent text
+- Dark themes keep original foreground colors on colored prompt segments (such as white text on orange or blue) instead of forcing them to black, while light themes keep minimum contrast protection
+- Sidebar and pane right-click menus render dividers as separator lines rather than blank menu items
+
 ## 0.2.62 - 2026-12-18
 - Launching TermFold from another terminal tab, the app menu or autostart on Linux and macOS now brings the existing window to the front instead of opening a second one
 
