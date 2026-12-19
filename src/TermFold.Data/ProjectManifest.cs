@@ -41,7 +41,7 @@ public sealed class ProjectManifest
         {
             var info = new FileInfo(path);
             if (info.Length > MaxFileBytes) { error = "Project manifest is too large."; return null; }
-            var manifest = JsonSerializer.Deserialize<ProjectManifest>(File.ReadAllText(path), JsonOptions);
+            var manifest = JsonSerializer.Deserialize(File.ReadAllText(path), DataJsonContext.Instance.ProjectManifest);
             if (manifest is null) { error = "Project manifest is empty."; return null; }
             if (manifest.SchemaVersion != 1) { error = $"Unsupported manifest schema {manifest.SchemaVersion}."; return null; }
             if (manifest.Environment is null) manifest.Environment = new();
