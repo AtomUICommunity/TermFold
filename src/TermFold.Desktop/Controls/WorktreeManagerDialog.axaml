@@ -1,0 +1,35 @@
+<atom:Window xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:atom="https://atomui.net"
+             xmlns:antdicons="https://atomui.net/icons/antdesign"
+             xmlns:l10n="clr-namespace:TermFold.Desktop.Localization"
+             x:Class="TermFold.Desktop.Controls.WorktreeManagerDialog"
+             Width="860" Height="580" CanResize="True" ShowInTaskbar="False"
+             IsMinimizeCaptionButtonVisible="False" IsMaximizeCaptionButtonVisible="False"
+             WindowStartupLocation="CenterOwner">
+  <Border Background="{DynamicResource SurfaceContainer}">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="18,12,18,14" RowSpacing="8">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+        <atom:TextBlock Text="{l10n:Tr Worktree.ManagerTitle}" FontSize="{atom:SharedTokenResource FontSizeLG}"
+                        FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <atom:Button Grid.Column="1" Name="RefreshButton" SizeType="Small" ButtonType="Text"
+                     Content="{l10n:Tr Worktree.ManagerRefresh}" Icon="{antdicons:AntDesignIconProvider Kind=ReloadOutlined}"
+                     Click="RefreshClick"/>
+        <atom:Button Grid.Column="2" Name="PruneButton" SizeType="Small" ButtonType="Text"
+                     Content="{l10n:Tr Worktree.ManagerPrune}" Icon="{antdicons:AntDesignIconProvider Kind=ClearOutlined}"
+                     Click="PruneClick"/>
+        <atom:Button Grid.Column="3" Name="CloseButton" SizeType="Small" ButtonType="Text"
+                     Content="{l10n:Tr Dialog.Close}" Click="CloseClick"/>
+      </Grid>
+      <atom:TextBlock Grid.Row="1" Name="StatusMessage" Classes="secondary status" TextWrapping="Wrap" IsVisible="False"/>
+      <Grid Grid.Row="2">
+        <atom:ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Name="ListPanel" Spacing="6"/>
+        </atom:ScrollViewer>
+        <atom:Empty Name="EmptyState" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    PresetImage="Simple" SizeType="Small"/>
+      </Grid>
+      <atom:TextBlock Grid.Row="3" Text="{l10n:Tr Worktree.ManagerNote}" Classes="secondary status" TextWrapping="Wrap"/>
+    </Grid>
+  </Border>
+</atom:Window>

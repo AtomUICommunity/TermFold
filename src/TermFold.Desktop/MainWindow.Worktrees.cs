@@ -20,13 +20,15 @@ public partial class MainWindow
         if (await _worktrees.FindRepositoryAsync(project.Directory) is null) { Notice(Localization.Strings.T("Worktree.NotARepo"), true); return; }
         var dialog = new FormDialog(Localization.Strings.T("Worktree.NewTitle"), 520);
         var name = dialog.Text(Localization.Strings.T("Worktree.NameLabel"), "", Localization.Strings.T("Worktree.NameHint"));
+        var baseRef = dialog.Text(Localization.Strings.T("Worktree.BaseRef"), "HEAD", Localization.Strings.T("Worktree.BaseRefHint"));
+        var attachExisting = dialog.Check(Localization.Strings.T("Worktree.AttachExisting"), false);
         var tool = dialog.Select(Localization.Strings.T("ToolSession.Tool"), _tools.Select(t => t.Name),
             Math.Max(0, _tools.FindIndex(t => t.Id == ResolveDefaultToolProfile().Id)));
         dialog.Note(Localization.Strings.T("Worktree.Note"));
         dialog.Actions(async () =>
         {
             var preset = _tools[Math.Clamp(tool.SelectedIndex, 0, _tools.Count - 1)];
-            var worktree = await CreateWorktreeAsync(project, name.Text);
+            var worktree = await CreateWorktreeAsync(project, name.Text, baseRef.Text, attachExisting.IsChecked == true);
             await _createLock.WaitAsync();
             await _refreshGate.WaitAsync();
             try
@@ -38,6 +40,8 @@ public partial class MainWindow
                 _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
                 _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
                 SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
+                if (!string.IsNullOrWhiteSpace(project.WorktreeSetupCommand))
+                    _ = RunWorktreeSetupCommandAsync(session.Id, project.WorktreeSetupCommand);
             }
             finally { _refreshGate.Release(); _createLock.Release(); }
         }, Localization.Strings.T("Worktree.CreateBtn"));
@@ -45,14 +49,133 @@ public partial class MainWindow
     }
 
     /// <summary>Creates a worktree for <paramref name="project"/> and remembers it for clean-up.</summary>
-    internal async Task<ManagedWorktree> CreateWorktreeAsync(ProjectProfile project, string? name)
+    internal async Task<ManagedWorktree> CreateWorktreeAsync(ProjectProfile project, string? name, string? baseRef = null, bool attachExistingBranch = false)
     {
-        var worktree = await _worktrees.CreateAsync(project.Directory, string.IsNullOrWhiteSpace(name) ? "" : name);
+        var worktree = await _worktrees.CreateAsync(project.Directory, string.IsNullOrWhiteSpace(name) ? "" : name,
+            baseRef: baseRef, attachExistingBranch: attachExistingBranch);
         _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, worktree.Path));
         _settings.Worktrees.Add(worktree);
         _store.SaveSettings(_settings);
         Notice(Localization.Strings.F("Worktree.CreatedNotice", worktree.Branch, worktree.Path));
         return worktree;
+    }
+
+    private async Task RunWorktreeSetupCommandAsync(string sessionId, string command)
+    {
+        try
+        {
+            await Task.Delay(900, _windowClosedCts.Token);
+            if (_sessions.All(s => s.Id != sessionId) || string.IsNullOrWhiteSpace(command)) return;
+            await _client.WriteInputAsync(sessionId, System.Text.Encoding.UTF8.GetBytes(command.TrimEnd() + "\r"));
+        }
+        catch (Exception ex) { Log.Debug(ex, "Worktree setup command failed for {SessionId}", sessionId); }
+    }
+
+    private async Task OpenWorktreeTerminalAsync(ProjectProfile project, string directory, string? workspaceName = null)
+    {
+        var existing = _sessions.FirstOrDefault(s => s.ProjectId == project.Id && s.State == SessionStates.Running
+            && !string.IsNullOrWhiteSpace(s.WorkingDirectory)
+            && (PathEquals(s.WorkingDirectory, directory) || IsUnder(s.WorkingDirectory, directory)));
+        if (existing is not null) { await JumpToSessionAsync(existing); return; }
+        var preset = ResolveDefaultToolProfile();
+        await _createLock.WaitAsync();
+        await _refreshGate.WaitAsync();
+        try
+        {
+            var spec = await BuildLaunchSpecAsync(preset, project, directory,
+                name: $"{preset.Name} · {workspaceName ?? Path.GetFileName(directory)}");
+            var session = await _client.CreateAsync(spec);
+            BeginWorkspace(project.Id, session.Id, workspaceName ?? Path.GetFileName(directory));
+            _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
+            _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
+            SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
+            if (!string.IsNullOrWhiteSpace(project.WorktreeSetupCommand))
+                _ = RunWorktreeSetupCommandAsync(session.Id, project.WorktreeSetupCommand);
+        }
+        finally { _refreshGate.Release(); _createLock.Release(); }
+    }
+
+    internal async Task ShowWorktreeManagerAsync()
+    {
+        if (Project is not { } project) { Notice(Localization.Strings.T("Notice.AddProjectFirst")); return; }
+        if (await _worktrees.FindRepositoryAsync(project.Directory) is null) { Notice(Localization.Strings.T("Worktree.NotARepo"), true); return; }
+        var dialog = new Controls.WorktreeManagerDialog();
+        async Task ReloadAsync()
+        {
+            var list = await _worktrees.ListAsync(project.Directory, _windowClosedCts.Token);
+            var main = list.FirstOrDefault(w => w.IsMain)?.Path ?? project.Directory;
+            var rows = new List<Controls.WorktreeManagerRow>();
+            foreach (var info in list)
+            {
+                WorktreeState? state = null;
+                if (!info.IsBare && Directory.Exists(info.Path))
+                {
+                    try
+                    {
+                        state = await _worktrees.GetStateAsync(new ManagedWorktree
+                        {
+                            Path = info.Path, Repository = main, Branch = info.Branch ?? ""
+                        }, _windowClosedCts.Token);
+                    }
+                    catch (Exception ex) { Log.Debug(ex, "Worktree state failed for {Path}", info.Path); }
+                }
+                var terminals = _sessions.Count(s => s.ProjectId == project.Id && !string.IsNullOrWhiteSpace(s.WorkingDirectory)
+                    && (PathEquals(s.WorkingDirectory, info.Path) || IsUnder(s.WorkingDirectory, info.Path)));
+                rows.Add(new Controls.WorktreeManagerRow(info, state, terminals));
+            }
+            dialog.SetRows(rows);
+        }
+        dialog.RefreshRequested = async () => { await Guard(ReloadAsync); };
+        dialog.PruneRequested = async () => await Guard(async () =>
+        {
+            var result = await _worktrees.PruneAsync(project.Directory, _windowClosedCts.Token);
+            dialog.SetStatusMessage(result.Succeeded
+                ? Localization.Strings.T("Worktree.PrunedNotice")
+                : result.Error ?? Localization.Strings.T("Worktree.ActionFailed"), !result.Succeeded);
+            await ReloadAsync();
+        });
+        dialog.OpenRequested = async info => await Guard(() => OpenWorktreeTerminalAsync(project, info.Path));
+        dialog.DiffRequested = async info => await Guard(() => OpenGitDiffForDirectoryAsync(info.Path));
+        dialog.MergeRequested = async info => await Guard(async () =>
+        {
+            if (info.Branch is null) return;
+            var list = await _worktrees.ListAsync(project.Directory, _windowClosedCts.Token);
+            var main = list.FirstOrDefault(w => w.IsMain)?.Path ?? project.Directory;
+            var result = await _worktrees.MergeIntoAsync(main, info.Branch, _windowClosedCts.Token);
+            if (!result.Succeeded)
+            {
+                dialog.SetStatusMessage(Localization.Strings.T("Worktree.MergeConflict"), true);
+                Notice(Localization.Strings.T("Worktree.MergeConflict"), true);
+                await OpenWorktreeTerminalAsync(project, main);
+                return;
+            }
+            dialog.SetStatusMessage(Localization.Strings.T("Worktree.MergedNotice"));
+            await ReloadAsync();
+        });
+        dialog.DeleteRequested = async info => await Guard(async () =>
+        {
+            if (info.Branch is null) return;
+            var list = await _worktrees.ListAsync(project.Directory, _windowClosedCts.Token);
+            var main = list.FirstOrDefault(w => w.IsMain)?.Path ?? project.Directory;
+            if (!await ConfirmAsync(Localization.Strings.T("Worktree.ManagerDeleteTitle"),
+                    Localization.Strings.F("Worktree.ManagerDeleteConfirm", info.Path, info.Branch), dialog)) return;
+            var worktree = new ManagedWorktree { Path = info.Path, Repository = main, Branch = info.Branch };
+            var state = await _worktrees.GetStateAsync(worktree, _windowClosedCts.Token);
+            if (!state.IsClean && !await ConfirmAsync(Localization.Strings.T("Worktree.ManagerForceTitle"),
+                    Localization.Strings.F("Worktree.ManagerForceConfirm", info.Path, state.ChangedFiles, state.UnmergedCommits), dialog)) return;
+            try
+            {
+                var branchDeleted = await _worktrees.RemoveAsync(worktree, force: !state.IsClean, _windowClosedCts.Token);
+                _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, info.Path));
+                _store.SaveSettings(_settings);
+                dialog.SetStatusMessage(Localization.Strings.F(branchDeleted
+                    ? "Worktree.RemovedNotice" : "Worktree.RemovedKeptBranchNotice", info.Path, info.Branch));
+                await ReloadAsync();
+            }
+            catch (Exception ex) { dialog.SetStatusMessage(ex.Message, true); }
+        });
+        await Guard(ReloadAsync);
+        await dialog.ShowDialog(this);
     }
 
     /// <summary>The managed worktree <paramref name="directory"/> is in, if any.</summary>

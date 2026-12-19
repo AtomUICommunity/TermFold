@@ -7,6 +7,8 @@ public sealed class ProjectProfile
     public string Directory { get; set; } = "";
     public bool IsFavorite { get; set; }
     public Dictionary<string, string> Environment { get; set; } = new();
+    /// <summary>Optional command run in a newly created worktree after its first terminal opens.</summary>
+    public string WorktreeSetupCommand { get; set; } = "";
 
     public ProjectProfile() { }
     public ProjectProfile(string id, string name, string directory, bool isFavorite = false)

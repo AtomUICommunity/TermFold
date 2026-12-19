@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     private bool _gitDrawerInitialized;
     private string? _gitDrawerPath;
     private bool _gitDrawerStaged;
+    private string? _gitDrawerDirectoryOverride;
 
     private Task RefreshGitStatusAsync(bool force = false)
     {
@@ -91,6 +92,7 @@ public sealed partial class MainWindow
 
     private string? ResolveGitStatusDirectory()
     {
+        if (_gitDrawerDirectoryOverride is not null) return _gitDrawerDirectoryOverride;
         var project = Project;
         if (project is null) return null;
         var session = Session;
@@ -162,10 +164,12 @@ public sealed partial class MainWindow
         drawer.CommitRequested += message => Guard(() => CommitGitAsync(message));
         drawer.SendPathRequested += text => Guard(() => SendTextToActivePaneAsync(text));
         drawer.SendDiffRequested += text => Guard(() => SendTextToActivePaneAsync(text));
+        drawer.Closed += () => { _gitDrawerDirectoryOverride = null; _gitDrawerPath = null; };
     }
 
     private void UpdateGitDrawerStatus(GitStatusResult status)
     {
+        if (_gitDrawerDirectoryOverride is not null) return;
         if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { IsVisible: true } drawer) return;
         var branch = status.IsDetached ? "HEAD" : status.Branch;
         drawer.SetStatus(branch, status.Entries);
@@ -175,6 +179,7 @@ public sealed partial class MainWindow
     {
         InitializeGitDrawer();
         if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { } drawer) return;
+        _gitDrawerDirectoryOverride = null;
         drawer.IsVisible = true;
         await RefreshGitStatusAsync(force: true);
         if (_gitStatus is { Succeeded: true } status)
@@ -188,6 +193,25 @@ public sealed partial class MainWindow
         {
             drawer.SetStatusMessage(error, true);
         }
+    }
+
+    internal async Task OpenGitDiffForDirectoryAsync(string directory)
+    {
+        InitializeGitDrawer();
+        if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { } drawer) return;
+        _gitDrawerDirectoryOverride = directory;
+        _gitDrawerPath = null;
+        drawer.ClearDiff();
+        drawer.IsVisible = true;
+        var status = await _git.GetStatusAsync(directory, _windowClosedCts.Token);
+        if (!status.Succeeded)
+        {
+            drawer.SetStatusMessage(status.Error ?? Localization.Strings.T("GitDiff.LoadFailed"), true);
+            return;
+        }
+        drawer.SetStatus(status.IsDetached ? "HEAD" : status.Branch, status.Entries);
+        var rows = Controls.GitDiffDrawer.BuildRows(status.Entries);
+        if (rows.Count > 0) await LoadGitFileDiffAsync(rows[0].Path, rows[0].Staged);
     }
 
     private async Task LoadGitFileDiffAsync(string path, bool staged)

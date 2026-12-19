@@ -9,6 +9,13 @@ public sealed record WorktreeState(bool Exists, int ChangedFiles, int UnmergedCo
     public bool IsClean => ChangedFiles == 0 && UnmergedCommits == 0;
 }
 
+/// <summary>One entry from <c>git worktree list --porcelain</c>.</summary>
+public sealed record GitWorktreeInfo(
+    string Path, string Head, string? Branch, bool IsBare, bool IsDetached, bool IsPrunable, bool IsLocked, bool IsMain)
+{
+    public bool IsMainWorktree => IsMain;
+}
+
 /// <summary>
 /// Git worktrees for parallel agents: each task gets its own folder and branch, so two agents never edit the
 /// same files. A worktree lives beside the repository in "&lt;repo&gt;-worktrees/&lt;name&gt;" on branch "tf/&lt;name&gt;".
@@ -47,8 +54,9 @@ public sealed class GitWorktrees(GitService git)
         return Path.Combine(parent, Path.GetFileName(root) + "-worktrees", name);
     }
 
-    /// <summary>Creates the worktree and its branch from the repository's current commit.</summary>
-    public async Task<ManagedWorktree> CreateAsync(string directory, string name, CancellationToken cancellationToken = default)
+    /// <summary>Creates a worktree from <paramref name="baseRef"/>, or attaches an existing branch.</summary>
+    public async Task<ManagedWorktree> CreateAsync(string directory, string name, CancellationToken cancellationToken = default,
+        string? baseRef = null, bool attachExistingBranch = false)
     {
         var repository = await FindRepositoryAsync(directory, cancellationToken)
             ?? throw new InvalidOperationException("The project folder is not in a Git repository.");
@@ -57,12 +65,71 @@ public sealed class GitWorktrees(GitService git)
         if (Directory.Exists(path) || File.Exists(path)) throw new IOException($"'{path}' already exists. Pick another name.");
         var branch = BranchPrefix + name;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var added = await git.RunAsync(repository, ["worktree", "add", "-b", branch, "--", path, "HEAD"], cancellationToken);
+        GitCommandResult added;
+        if (attachExistingBranch)
+        {
+            added = await git.RunAsync(repository, ["worktree", "add", "--", path, branch], cancellationToken);
+        }
+        else
+        {
+            var start = string.IsNullOrWhiteSpace(baseRef) ? "HEAD" : baseRef.Trim();
+            added = await git.RunAsync(repository, ["worktree", "add", "-b", branch, "--", path, start], cancellationToken);
+        }
         if (!added.Succeeded) throw new InvalidOperationException($"git worktree add failed: {added.Error}");
         CopyIncludedFiles(repository, path);
         // Work under a subfolder of the repository continues in the same subfolder of the worktree.
         return new ManagedWorktree { Path = path, Repository = repository, Branch = branch };
     }
+
+    /// <summary>Parses the porcelain output of <c>git worktree list</c>.</summary>
+    public static IReadOnlyList<GitWorktreeInfo> ParseListOutput(string output)
+    {
+        var result = new List<GitWorktreeInfo>();
+        if (string.IsNullOrWhiteSpace(output)) return result;
+        string? path = null, head = "";
+        string? branch = null;
+        bool bare = false, detached = false, prunable = false, locked = false;
+        var first = true;
+        void Flush()
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var label = branch is null ? null : branch.StartsWith("refs/heads/", StringComparison.Ordinal) ? branch[11..] : branch;
+            result.Add(new GitWorktreeInfo(path, head, label, bare, detached, prunable, locked, first));
+            first = false;
+            path = null; head = ""; branch = null; bare = detached = prunable = locked = false;
+        }
+        foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            if (line.Length == 0) { Flush(); continue; }
+            if (line.StartsWith("worktree ", StringComparison.Ordinal)) { Flush(); path = line[9..]; }
+            else if (line.StartsWith("HEAD ", StringComparison.Ordinal)) head = line[5..];
+            else if (line.StartsWith("branch ", StringComparison.Ordinal)) branch = line[7..];
+            else if (line == "bare") bare = true;
+            else if (line == "detached") detached = true;
+            else if (line == "prunable" || line.StartsWith("prunable ", StringComparison.Ordinal)) prunable = true;
+            else if (line == "locked" || line.StartsWith("locked ", StringComparison.Ordinal)) locked = true;
+        }
+        Flush();
+        return result;
+    }
+
+    public async Task<IReadOnlyList<GitWorktreeInfo>> ListAsync(string directory, CancellationToken cancellationToken = default)
+    {
+        var repository = await FindRepositoryAsync(directory, cancellationToken) ?? directory;
+        var result = await git.RunAsync(repository, ["worktree", "list", "--porcelain"], cancellationToken);
+        return result.Succeeded ? ParseListOutput(result.Output) : [];
+    }
+
+    public Task<GitCommandResult> MergeIntoAsync(string mainRepository, string branch, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mainRepository);
+        ArgumentException.ThrowIfNullOrWhiteSpace(branch);
+        return git.RunAsync(mainRepository, ["merge", "--no-edit", "--", branch], cancellationToken);
+    }
+
+    public Task<GitCommandResult> PruneAsync(string repository, CancellationToken cancellationToken = default)
+        => git.RunAsync(repository, ["worktree", "prune"], cancellationToken);
 
     /// <summary>The folder in the worktree that matches <paramref name="directory"/> in the repository.</summary>
     public static string MapDirectory(ManagedWorktree worktree, string directory)

@@ -650,6 +650,7 @@ public sealed partial class MainWindow
         var d = new FormDialog(Localization.Strings.T("Project.Title"));
         var name = d.Text(Localization.Strings.T("Project.Name"),project.Name); var directory = d.Path(Localization.Strings.T("Project.Dir"), project.Directory, null, d, folder: true);
         var favorite = d.Check(Localization.Strings.T("Project.Favorite"),project.IsFavorite);
+        var worktreeSetup = d.Text(Localization.Strings.T("Project.WorktreeSetup"), project.WorktreeSetupCommand, Localization.Strings.T("Project.WorktreeSetupHint"));
         var env = d.Text(Localization.Strings.T("Project.Env"),FormDialog.FormatEnvironment(project.Environment),Localization.Strings.T("Settings.EnvHint"),true);
         var remove = new Button { Content = Localization.Strings.T("Project.Remove"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         // One confirmation, the same one the sidebar menu asks, shown over this dialog.
@@ -670,6 +671,7 @@ public sealed partial class MainWindow
                 p.Directory = directory.Text!;
                 p.Name = name.Text ?? "";
                 p.IsFavorite = favorite.IsChecked == true;
+                p.WorktreeSetupCommand = (worktreeSetup.Text ?? "").Trim();
                 p.Environment = FormDialog.ParseEnvironment(env.Text);
             });
             return Task.CompletedTask;
@@ -898,6 +900,7 @@ public sealed partial class MainWindow
             P("Palette.ReopenClosed",ReopenLastClosedAsync),
             P("Palette.NextAttention",JumpToNextAttentionAsync),
             P("Palette.NewWorktree",NewWorktreeSessionAsync),
+            P("Palette.ManageWorktrees",ShowWorktreeManagerAsync),
             P("Palette.RunTemplate",ShowRunTemplateDialogAsync),
             P("Palette.ManageTemplates",ShowCommandTemplatesDialogAsync),
             P("Palette.Broadcast",() => { ToggleBroadcastInput(); return Task.CompletedTask; }),
