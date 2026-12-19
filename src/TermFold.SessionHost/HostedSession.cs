@@ -38,6 +38,8 @@ internal sealed class HostedSession
     private string? _notice;
     private DateTimeOffset? _noticeAt;
     private string? _usageLimit;
+    private string? _detectedUrl;
+    private readonly TriggerMatcher? _triggerMatcher;
     /// <summary>The end of output that mentioned a limit without the rest of the message: a read may split it.</summary>
     private byte[] _limitTail = [];
     private readonly Task _pump;
@@ -58,6 +60,7 @@ internal sealed class HostedSession
     {
         Launch = launch;
         _directories = new OscDirectoryTracker(WslDistroOf(launch));
+        _triggerMatcher = launch.Triggers is { Count: > 0 } triggerRules ? new TriggerMatcher(triggerRules) : null;
         _agentSessionId = carried?.AgentSessionId;
         _agentKind = carried?.AgentKind;
         if (previousOutput is { Length: > 0 } && replayLimit > 0) SeedReplay(previousOutput, replayLimit, launch.Rows);
@@ -124,6 +127,7 @@ internal sealed class HostedSession
         Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, TitleSource = _titleSource,
         AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
         AgentSessionId = _agentSessionId, AgentKind = _agentKind, Notice = _notice, NoticeAt = _noticeAt, UsageLimit = _usageLimit,
+        DetectedUrl = _detectedUrl,
         Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
     };
 
@@ -413,9 +417,31 @@ internal sealed class HostedSession
                 var limit = FindUsageLimit(buffer.AsSpan(0, read));
                 var now = DateTimeOffset.UtcNow;
                 var heuristicState = _heuristic.OnOutput(buffer.AsSpan(0, read), now);
+                var triggerEvents = _triggerMatcher?.Observe(buffer.AsSpan(0, read), now);
                 lock (_gate)
                 {
                     var heuristicChanged = false;
+                    var triggerChanged = false;
+                    if (triggerEvents is { Count: > 0 })
+                    {
+                        foreach (var trigger in triggerEvents)
+                        {
+                            if (trigger.Url is { Length: > 0 } url)
+                            {
+                                _detectedUrl = url;
+                                triggerChanged = true;
+                            }
+                            if (trigger.Attention)
+                            {
+                                _attentionAt = now;
+                                _agentState = AgentStates.Blocked;
+                                _stateSource = "trigger";
+                                _notice = string.IsNullOrWhiteSpace(trigger.Name) ? trigger.Line : trigger.Name;
+                                _noticeAt = now;
+                                triggerChanged = true;
+                            }
+                        }
+                    }
                     var frame = new OutputFrame(_offset, buffer.AsSpan(0, read).ToArray());
                     _offset += read;
                     _replay.AddLast(frame);
@@ -469,7 +495,7 @@ internal sealed class HostedSession
                     if (reported.AgentKind is not null) _agentKind = reported.AgentKind;
                     var limitChanged = limit is not null && limit != _usageLimit;
                     if (limitChanged) _usageLimit = limit;
-                    if (dirChanged || reported.HasAny || limitChanged || heuristicChanged)
+                    if (dirChanged || reported.HasAny || limitChanged || heuristicChanged || triggerChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }

@@ -25,6 +25,18 @@ public sealed record LaunchSpec
     public string? PlaceNear { get; init; }
     /// <summary>"right" or "down", with <see cref="PlaceNear"/>.</summary>
     public string? PlaceDirection { get; init; }
+    /// <summary>Per-project output triggers loaded from .termfold.json.</summary>
+    public IReadOnlyList<TriggerDefinition> Triggers { get; init; } = [];
+}
+
+/// <summary>A regex rule matching terminal output lines: emits Attention or extracts a URL.</summary>
+public sealed record TriggerDefinition
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Pattern { get; init; } = "";
+    /// <summary>"attention" or "url".</summary>
+    public string Action { get; init; } = "attention";
 }
 
 public sealed record SessionInfo
@@ -57,6 +69,8 @@ public sealed record SessionInfo
     public DateTimeOffset? NoticeAt { get; init; }
     /// <summary>An agent's usage-limit message seen in the output ("resets 3pm"), until the agent works again.</summary>
     public string? UsageLimit { get; init; }
+    /// <summary>A URL extracted by a project trigger rule.</summary>
+    public string? DetectedUrl { get; init; }
     public int Columns { get; init; }
     public int Rows { get; init; }
     public DateTimeOffset CreatedAt { get; init; }

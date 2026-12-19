@@ -24,6 +24,8 @@ namespace TermFold.Protocol;
 [JsonSerializable(typeof(ExitFrame))]
 [JsonSerializable(typeof(AttachResult))]
 [JsonSerializable(typeof(SessionEvent))]
+[JsonSerializable(typeof(TriggerDefinition))]
+[JsonSerializable(typeof(List<TriggerDefinition>))]
 [JsonSerializable(typeof(LaunchSpec[]))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(int))]

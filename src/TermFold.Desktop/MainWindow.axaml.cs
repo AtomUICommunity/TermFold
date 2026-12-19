@@ -157,6 +157,7 @@ public sealed partial class MainWindow : Window
                 _layout.SelectedProjectId = _catalog.OpenOrAdd(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).Id;
             }
             if (Project is null) { _layout.SelectedProjectId = _projects[0].Id; }
+            if (Project is { } manifestProject) await LoadProjectManifestAsync(manifestProject);
             Closed += (_, _) => _windowClosedCts.Cancel();
             Activated += (_, _) =>
             {
@@ -278,7 +279,8 @@ public sealed partial class MainWindow : Window
             || old.Name != s.Name || old.State != s.State || old.Pid != s.Pid || old.ExitCode != s.ExitCode
             || old.WorkingDirectory != s.WorkingDirectory || old.RestoredFromState != s.RestoredFromState || old.OscTitle != s.OscTitle
             || old.AgentState != s.AgentState || old.TitleSource != s.TitleSource || old.LastCommandExitCode != s.LastCommandExitCode || old.AttentionAt != s.AttentionAt
-            || old.NoticeAt != s.NoticeAt || old.UsageLimit != s.UsageLimit || old.AgentSessionId != s.AgentSessionId);
+            || old.NoticeAt != s.NoticeAt || old.UsageLimit != s.UsageLimit || old.AgentSessionId != s.AgentSessionId
+            || old.DetectedUrl != s.DetectedUrl);
         if (!IsActive && _sessions.FirstOrDefault(s => s.AttentionAt is not null && (!previous.TryGetValue(s.Id, out var old) || old.AttentionAt < s.AttentionAt)) is { } attentionSession)
         {
             Notice(Localization.Strings.F("Notice.Attention", DisplayPaneTitle(attentionSession)), true);
@@ -1201,9 +1203,13 @@ public sealed partial class MainWindow : Window
         // Persist and stream only explicit overrides: the inherited process environment can contain
         // tokens and proxies and must not land in the host state file or every list response.
         var overrides = EnvironmentResolver.Resolve(_settings, preset, project, includeProcessEnvironment: false);
+        var manifest = ManifestFor(project);
+        if (manifest is not null)
+            foreach (var (key, value) in manifest.SafeEnvironment) overrides[key] = value;
         await RegionGuard.VerifyLaunchAsync(preset, overrides);
         return new LaunchSpec { Name = name ?? preset.Name, ProjectId = project.Id, Executable = executable, Arguments = args,
-            ResumeArguments = preset.ResumeArguments.ToList(), WorkingDirectory = directory, Environment = overrides };
+            ResumeArguments = preset.ResumeArguments.ToList(), WorkingDirectory = directory, Environment = overrides,
+            Triggers = manifest?.Triggers?.ToArray() ?? [] };
     }
 
     /// <summary>
@@ -2319,6 +2325,7 @@ public sealed partial class MainWindow : Window
 
     private async Task SelectProjectAsync(ProjectProfile target)
     {
+        await LoadProjectManifestAsync(target);
         SaveWorkspaceSnapshot();
         _layout.SelectedProjectId = target.Id;
         _collapsedProjectIds.Remove(target.Id);

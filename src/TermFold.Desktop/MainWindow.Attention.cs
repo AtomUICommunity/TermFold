@@ -53,6 +53,15 @@ public partial class MainWindow
         if (session.UsageLimit is { } limit && limit != prev.UsageLimit)
             NotifyAbout(session, Localization.Strings.F("Notify.UsageLimitTitle", title),
                 Localization.Strings.F("Notify.UsageLimitBody", limit), urgent: false);
+        if (session.DetectedUrl is { Length: > 0 } url && !string.Equals(url, prev.DetectedUrl, StringComparison.Ordinal)
+            && IsSafeExternalUrl(url, out _))
+        {
+            Notice(Localization.Strings.F("Trigger.UrlFound", url), Localization.Strings.T("Trigger.OpenUrl"), () =>
+            {
+                OpenExternalUrl(url);
+                return Task.CompletedTask;
+            }, persist: true);
+        }
     }
 
     private void NotifyAbout(SessionInfo session, string title, string body, bool urgent)

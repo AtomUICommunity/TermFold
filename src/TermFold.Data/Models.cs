@@ -9,6 +9,8 @@ public sealed class ProjectProfile
     public Dictionary<string, string> Environment { get; set; } = new();
     /// <summary>Optional command run in a newly created worktree after its first terminal opens.</summary>
     public string WorktreeSetupCommand { get; set; } = "";
+    /// <summary>Hash of the .termfold.json content the user trusted for this project.</summary>
+    public string TrustedManifestHash { get; set; } = "";
 
     public ProjectProfile() { }
     public ProjectProfile(string id, string name, string directory, bool isFavorite = false)

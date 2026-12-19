@@ -40,8 +40,8 @@ public partial class MainWindow
                 _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
                 _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
                 SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
-                if (!string.IsNullOrWhiteSpace(project.WorktreeSetupCommand))
-                    _ = RunWorktreeSetupCommandAsync(session.Id, project.WorktreeSetupCommand);
+                if (!string.IsNullOrWhiteSpace(WorktreeSetupCommandFor(project)))
+                    _ = RunWorktreeSetupCommandAsync(session.Id, WorktreeSetupCommandFor(project));
             }
             finally { _refreshGate.Release(); _createLock.Release(); }
         }, Localization.Strings.T("Worktree.CreateBtn"));
@@ -89,8 +89,8 @@ public partial class MainWindow
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
             _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
             SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
-            if (!string.IsNullOrWhiteSpace(project.WorktreeSetupCommand))
-                _ = RunWorktreeSetupCommandAsync(session.Id, project.WorktreeSetupCommand);
+            if (!string.IsNullOrWhiteSpace(WorktreeSetupCommandFor(project)))
+                _ = RunWorktreeSetupCommandAsync(session.Id, WorktreeSetupCommandFor(project));
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
