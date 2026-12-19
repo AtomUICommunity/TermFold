@@ -1,4 +1,4 @@
-using AtomUI;
+﻿using AtomUI;
 using AtomUI.Controls;
 using AtomUI.Desktop.Controls;
 using Avalonia;
@@ -27,6 +27,8 @@ internal sealed partial class WorktreeManagerDialog : Window
     public Func<GitWorktreeInfo, Task>? OpenRequested { get; set; }
     public Func<GitWorktreeInfo, Task>? DiffRequested { get; set; }
     public Func<GitWorktreeInfo, Task>? MergeRequested { get; set; }
+    public Func<GitWorktreeInfo, Task>? RebaseRequested { get; set; }
+    public Func<GitWorktreeInfo, Task>? PullRequestRequested { get; set; }
     public Func<GitWorktreeInfo, Task>? DeleteRequested { get; set; }
 
     public WorktreeManagerDialog()
@@ -123,6 +125,14 @@ internal sealed partial class WorktreeManagerDialog : Window
             actions.Children.Add(RowButton("Worktree.ManagerMerge", async () =>
             {
                 if (MergeRequested is not null) await MergeRequested(info);
+            }));
+            actions.Children.Add(RowButton("Worktree.ManagerRebase", async () =>
+            {
+                if (RebaseRequested is not null) await RebaseRequested(info);
+            }));
+            actions.Children.Add(RowButton("Worktree.ManagerPullRequest", async () =>
+            {
+                if (PullRequestRequested is not null) await PullRequestRequested(info);
             }));
             actions.Children.Add(RowButton("Worktree.ManagerDelete", async () =>
             {

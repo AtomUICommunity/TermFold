@@ -3,6 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace TermFold.Data;
 
+/// <summary>Result of a merge, rebase or push helper.</summary>
+public sealed record WorktreeOperationResult(bool Succeeded, string Message, bool HasConflicts = false);
+
 /// <summary>What closing a worktree's last terminal would throw away.</summary>
 public sealed record WorktreeState(bool Exists, int ChangedFiles, int UnmergedCommits)
 {
@@ -249,4 +252,194 @@ public sealed class GitWorktrees(GitService git)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
+    /// <summary>Picks the branch a worktree should merge back into: origin/HEAD, main, master or the current branch.</summary>
+    public async Task<string> ResolveDefaultBaseBranchAsync(string repository, CancellationToken ct = default)
+    {
+        var remoteHead = await git.RunAsync(repository, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], ct, trimOutput: true);
+        if (remoteHead.Succeeded && remoteHead.Output.Length > 0)
+        {
+            var name = remoteHead.Output.Trim();
+            if (name.StartsWith("origin/", StringComparison.Ordinal)) name = name["origin/".Length..];
+            if (name.Length > 0 && name != "HEAD") return name;
+        }
+        foreach (var candidate in new[] { "main", "master" })
+        {
+            var exists = await git.RunAsync(repository, ["show-ref", "--verify", "--quiet", $"refs/heads/{candidate}"], ct);
+            if (exists.Succeeded) return candidate;
+        }
+        var current = await git.RunAsync(repository, ["rev-parse", "--abbrev-ref", "HEAD"], ct, trimOutput: true);
+        if (current.Succeeded && current.Output.Trim() is { Length: > 0 } branch && branch != "HEAD") return branch;
+        return "main";
+    }
+
+    /// <summary>
+    /// Merges <paramref name="sourceBranch"/> into <paramref name="targetBranch"/> in the main repository.
+    /// Refuses when the main working tree is dirty; on a conflict it aborts the merge and restores the
+    /// checkout so no half-merged state is left behind.
+    /// </summary>
+    public async Task<WorktreeOperationResult> MergeIntoBaseAsync(string repository, string sourceBranch, string targetBranch,
+        bool squash = false, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(repository) || string.IsNullOrWhiteSpace(sourceBranch) || string.IsNullOrWhiteSpace(targetBranch))
+            return new(false, "Repository, source branch and target branch are required.");
+        sourceBranch = sourceBranch.Trim();
+        targetBranch = targetBranch.Trim();
+
+        var status = await git.RunAsync(repository, ["status", "--porcelain"], ct);
+        if (!status.Succeeded)
+            return new(false, string.IsNullOrWhiteSpace(status.Error) ? "git status failed." : status.Error);
+        if (!string.IsNullOrWhiteSpace(status.Output))
+            return new(false, "The main repository has uncommitted changes. Commit or stash them before merging.");
+
+        var currentResult = await git.RunAsync(repository, ["rev-parse", "--abbrev-ref", "HEAD"], ct, trimOutput: true);
+        var originalBranch = currentResult.Succeeded ? currentResult.Output.Trim() : "";
+        var switched = false;
+        if (originalBranch != targetBranch)
+        {
+            var checkout = await git.RunAsync(repository, ["checkout", targetBranch], ct);
+            if (!checkout.Succeeded)
+                return new(false, $"Could not switch to {targetBranch}: {Describe(checkout)}");
+            switched = true;
+        }
+
+        GitCommandResult merge;
+        if (squash)
+        {
+            merge = await git.RunAsync(repository, ["merge", "--squash", "--", sourceBranch], ct);
+            if (merge.Succeeded)
+            {
+                var staged = await git.RunAsync(repository, ["status", "--porcelain"], ct);
+                if (!staged.Succeeded)
+                    merge = staged;
+                else if (!string.IsNullOrWhiteSpace(staged.Output))
+                {
+                    var commit = await git.RunAsync(repository, ["commit", "-m", $"Merge branch '{sourceBranch}' into {targetBranch} (squash)"], ct);
+                    if (!commit.Succeeded) merge = commit;
+                }
+            }
+        }
+        else
+        {
+            merge = await git.RunAsync(repository, ["merge", "--no-edit", "--", sourceBranch], ct);
+        }
+
+        if (merge.Succeeded)
+            return new(true, $"Merged {sourceBranch} into {targetBranch}.");
+
+        var hasConflicts = await HasConflictsAsync(repository, ct) || LooksLikeConflict(merge);
+        if (hasConflicts)
+        {
+            if (squash)
+                await git.RunAsync(repository, ["reset", "--merge"], ct);
+            else
+            {
+                var abort = await git.RunAsync(repository, ["merge", "--abort"], ct);
+                if (!abort.Succeeded) await git.RunAsync(repository, ["reset", "--merge"], ct);
+            }
+        }
+        if (switched && originalBranch.Length > 0 && originalBranch != "HEAD")
+            await git.RunAsync(repository, ["checkout", originalBranch], ct);
+        return new(false, hasConflicts ? $"Merge of {sourceBranch} into {targetBranch} has conflicts." : $"Merge failed: {Describe(merge)}", hasConflicts);
+    }
+
+    /// <summary>Rebases a worktree branch onto <paramref name="targetBranch"/>.</summary>
+    public async Task<WorktreeOperationResult> RebaseOntoBaseAsync(string worktreePath, string targetBranch, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(worktreePath) || string.IsNullOrWhiteSpace(targetBranch))
+            return new(false, "Worktree path and target branch are required.");
+        var result = await git.RunAsync(worktreePath, ["rebase", "--", targetBranch.Trim()], ct);
+        if (result.Succeeded)
+            return new(true, $"Rebased onto {targetBranch.Trim()}.");
+        var conflicts = await HasConflictsAsync(worktreePath, ct) || LooksLikeConflict(result);
+        return new(false, conflicts ? $"Rebase onto {targetBranch.Trim()} has conflicts." : $"Rebase failed: {Describe(result)}", conflicts);
+    }
+
+    /// <summary>
+    /// Builds the web compare / new pull request page for GitHub, GitLab or Gitee from an HTTPS or SSH
+    /// remote URL. Null when the URL is not one of those hosts.
+    /// </summary>
+    public static string? BuildPullRequestUrl(string remoteUrl, string baseBranch, string headBranch)
+    {
+        if (string.IsNullOrWhiteSpace(remoteUrl)) return null;
+        var url = remoteUrl.Trim();
+        string host;
+        string path;
+        if (url.StartsWith("git@", StringComparison.OrdinalIgnoreCase))
+        {
+            var colon = url.IndexOf(':');
+            if (colon <= 4) return null;
+            host = url[4..colon];
+            path = url[(colon + 1)..];
+        }
+        else if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                 (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == "ssh" || uri.Scheme == "git"))
+        {
+            host = uri.Host;
+            path = uri.AbsolutePath;
+        }
+        else return null;
+
+        host = host.ToLowerInvariant();
+        path = path.Trim('/');
+        if (path.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) path = path[..^4];
+        path = path.Trim('/');
+        if (path.Length == 0 || !path.Contains('/')) return null;
+        var lastSlash = path.LastIndexOf('/');
+        var repo = path[(lastSlash + 1)..];
+        var owner = path[..lastSlash];
+        if (repo.Length == 0 || owner.Length == 0) return null;
+        var baseName = (baseBranch ?? "").Trim();
+        var headName = (headBranch ?? "").Trim();
+        if (baseName.Length == 0 || headName.Length == 0) return null;
+
+        return host switch
+        {
+            "github.com" => $"https://github.com/{owner}/{repo}/compare/{baseName}...{headName}?expand=1",
+            "gitlab.com" => $"https://gitlab.com/{owner}/{repo}/-/merge_requests/new?merge_request[source_branch]={headName}&merge_request[target_branch]={baseName}",
+            "gitee.com" => $"https://gitee.com/{owner}/{repo}/compare/{baseName}...{headName}",
+            _ => null
+        };
+    }
+
+    /// <summary>Returns the URL of the named remote, or null when the repository has none.</summary>
+    public async Task<string?> GetRemoteUrlAsync(string repository, string remote = "origin", CancellationToken ct = default)
+    {
+        var result = await git.RunAsync(repository, ["remote", "get-url", remote], ct, trimOutput: true);
+        return result.Succeeded && result.Output.Trim().Length > 0 ? result.Output.Trim() : null;
+    }
+
+    /// <summary>Whether origin already has a remote-tracking branch for <paramref name="branch"/>.</summary>
+    public async Task<bool> HasRemoteBranchAsync(string repository, string branch, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(branch)) return false;
+        var result = await git.RunAsync(repository, ["show-ref", "--verify", "--quiet", $"refs/remotes/origin/{branch.Trim()}"], ct);
+        return result.Succeeded;
+    }
+
+    /// <summary>Pushes <paramref name="branch"/> and sets its upstream on origin.</summary>
+    public async Task<WorktreeOperationResult> PushBranchAsync(string worktreePath, string branch, CancellationToken ct = default)
+    {
+        var result = await git.RunAsync(worktreePath, ["push", "-u", "origin", branch], ct);
+        return result.Succeeded
+            ? new(true, $"Pushed {branch} to origin.")
+            : new(false, $"Push failed: {Describe(result)}");
+    }
+
+    private async Task<bool> HasConflictsAsync(string directory, CancellationToken ct)
+    {
+        var unmerged = await git.RunAsync(directory, ["diff", "--name-only", "--diff-filter=U"], ct);
+        return unmerged.Succeeded && !string.IsNullOrWhiteSpace(unmerged.Output);
+    }
+
+    private static bool LooksLikeConflict(GitCommandResult result) =>
+        result.Output.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase)
+        || result.Error?.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase) == true
+        || result.Output.Contains("Automatic merge failed", StringComparison.OrdinalIgnoreCase);
+
+    private static string Describe(GitCommandResult result)
+    {
+        var text = string.IsNullOrWhiteSpace(result.Output) ? result.Error : result.Output;
+        return string.IsNullOrWhiteSpace(text) ? $"git exited with code {result.ExitCode}" : text.Trim();
+    }
+
 }

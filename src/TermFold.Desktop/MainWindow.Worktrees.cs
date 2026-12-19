@@ -1,4 +1,4 @@
-using Serilog;
+﻿using Serilog;
 using TermFold.Data;
 using TermFold.Protocol;
 
@@ -141,16 +141,115 @@ public partial class MainWindow
             if (info.Branch is null) return;
             var list = await _worktrees.ListAsync(project.Directory, _windowClosedCts.Token);
             var main = list.FirstOrDefault(w => w.IsMain)?.Path ?? project.Directory;
-            var result = await _worktrees.MergeIntoAsync(main, info.Branch, _windowClosedCts.Token);
+            var defaultBase = await _worktrees.ResolveDefaultBaseBranchAsync(main, _windowClosedCts.Token);
+            var mergeDialog = new FormDialog(Localization.Strings.T("Worktree.MergeDialogTitle"), 460);
+            var target = mergeDialog.Text(Localization.Strings.T("Worktree.MergeTarget"), defaultBase);
+            var squash = mergeDialog.Check(Localization.Strings.T("Worktree.MergeSquash"), false);
+            mergeDialog.Note(Localization.Strings.T("Worktree.MergeNote"));
+            mergeDialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Worktree.MergeBtn"));
+            if (!await mergeDialog.ShowDialog<bool>(dialog)) return;
+            var targetBranch = (target.Text ?? defaultBase).Trim();
+            if (targetBranch.Length == 0) targetBranch = defaultBase;
+            var result = await _worktrees.MergeIntoBaseAsync(main, info.Branch, targetBranch, squash.IsChecked == true, _windowClosedCts.Token);
             if (!result.Succeeded)
             {
-                dialog.SetStatusMessage(Localization.Strings.T("Worktree.MergeConflict"), true);
-                Notice(Localization.Strings.T("Worktree.MergeConflict"), true);
-                await OpenWorktreeTerminalAsync(project, main);
+                var message = result.HasConflicts
+                    ? Localization.Strings.T("Worktree.MergeConflictAborted")
+                    : Localization.Strings.F("Worktree.MergeFailed", result.Message);
+                dialog.SetStatusMessage(message, true);
+                Notice(message, true);
                 return;
             }
-            dialog.SetStatusMessage(Localization.Strings.T("Worktree.MergedNotice"));
+            var merged = Localization.Strings.F("Worktree.MergedIntoNotice", targetBranch);
+            dialog.SetStatusMessage(merged);
+            Notice(merged);
             await ReloadAsync();
+            if (!await ConfirmAsync(Localization.Strings.T("Worktree.MergeCleanupTitle"),
+                    Localization.Strings.F("Worktree.MergeCleanupConfirm", targetBranch, info.Path), dialog)) return;
+            var worktree = new ManagedWorktree { Path = info.Path, Repository = main, Branch = info.Branch };
+            var state = await _worktrees.GetStateAsync(worktree, _windowClosedCts.Token);
+            if (!state.IsClean && !await ConfirmAsync(Localization.Strings.T("Worktree.ManagerForceTitle"),
+                    Localization.Strings.F("Worktree.ManagerForceConfirm", info.Path, state.ChangedFiles, state.UnmergedCommits), dialog)) return;
+            try
+            {
+                var branchDeleted = await _worktrees.RemoveAsync(worktree, force: !state.IsClean, _windowClosedCts.Token);
+                _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, info.Path));
+                _store.SaveSettings(_settings);
+                dialog.SetStatusMessage(Localization.Strings.F(branchDeleted
+                    ? "Worktree.RemovedNotice" : "Worktree.RemovedKeptBranchNotice", info.Path, info.Branch));
+                await ReloadAsync();
+            }
+            catch (Exception ex) { dialog.SetStatusMessage(ex.Message, true); }
+        });
+        dialog.RebaseRequested = async info => await Guard(async () =>
+        {
+            if (info.Branch is null) return;
+            var list = await _worktrees.ListAsync(project.Directory, _windowClosedCts.Token);
+            var main = list.FirstOrDefault(w => w.IsMain)?.Path ?? project.Directory;
+            var defaultBase = await _worktrees.ResolveDefaultBaseBranchAsync(main, _windowClosedCts.Token);
+            var rebaseDialog = new FormDialog(Localization.Strings.T("Worktree.RebaseDialogTitle"), 460);
+            var target = rebaseDialog.Text(Localization.Strings.T("Worktree.MergeTarget"), defaultBase);
+            rebaseDialog.Note(Localization.Strings.T("Worktree.RebaseNote"));
+            rebaseDialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Worktree.RebaseBtn"));
+            if (!await rebaseDialog.ShowDialog<bool>(dialog)) return;
+            var targetBranch = (target.Text ?? defaultBase).Trim();
+            if (targetBranch.Length == 0) targetBranch = defaultBase;
+            var result = await _worktrees.RebaseOntoBaseAsync(info.Path, targetBranch, _windowClosedCts.Token);
+            if (!result.Succeeded)
+            {
+                var message = result.HasConflicts
+                    ? Localization.Strings.T("Worktree.RebaseConflict")
+                    : Localization.Strings.F("Worktree.RebaseFailed", result.Message);
+                dialog.SetStatusMessage(message, true);
+                Notice(message, true);
+                if (result.HasConflicts) await OpenWorktreeTerminalAsync(project, info.Path);
+                return;
+            }
+            var done = Localization.Strings.F("Worktree.RebaseDoneNotice", info.Branch, targetBranch);
+            dialog.SetStatusMessage(done);
+            await ReloadAsync();
+        });
+        dialog.PullRequestRequested = async info => await Guard(async () =>
+        {
+            if (info.Branch is null) return;
+            var list = await _worktrees.ListAsync(project.Directory, _windowClosedCts.Token);
+            var main = list.FirstOrDefault(w => w.IsMain)?.Path ?? project.Directory;
+            var baseBranch = await _worktrees.ResolveDefaultBaseBranchAsync(main, _windowClosedCts.Token);
+            var remoteUrl = await _worktrees.GetRemoteUrlAsync(main, "origin", _windowClosedCts.Token);
+            var compareUrl = GitWorktrees.BuildPullRequestUrl(remoteUrl ?? "", baseBranch, info.Branch);
+            if (compareUrl is null)
+            {
+                var message = Localization.Strings.T("Worktree.PrNoRemote");
+                dialog.SetStatusMessage(message, true);
+                Notice(message, true);
+                return;
+            }
+            if (!await _worktrees.HasRemoteBranchAsync(main, info.Branch, _windowClosedCts.Token))
+            {
+                if (!await ConfirmAsync(Localization.Strings.T("Worktree.PrDialogTitle"),
+                        Localization.Strings.F("Worktree.PrPushConfirm", info.Branch), dialog)) return;
+                var push = await _worktrees.PushBranchAsync(info.Path, info.Branch, _windowClosedCts.Token);
+                if (!push.Succeeded)
+                {
+                    var message = Localization.Strings.F("Worktree.PrPushFailed", push.Message);
+                    dialog.SetStatusMessage(message, true);
+                    Notice(message, true);
+                    return;
+                }
+            }
+            try
+            {
+                OpenExternalUrl(compareUrl);
+                var opened = Localization.Strings.T("Worktree.PrOpened");
+                dialog.SetStatusMessage(opened);
+                Notice(opened);
+            }
+            catch (Exception ex)
+            {
+                var message = Localization.Strings.F("Worktree.PrOpenFailed", ex.Message);
+                dialog.SetStatusMessage(message, true);
+                Notice(message, true);
+            }
         });
         dialog.DeleteRequested = async info => await Guard(async () =>
         {
