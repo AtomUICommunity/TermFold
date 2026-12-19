@@ -1,5 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Iciclecreek.Terminal;
@@ -37,6 +39,7 @@ public sealed partial class MainWindow
             finally
             {
                 deferral.Dispose();
+                FocusActiveTerminal();
             }
         });
     }
@@ -56,14 +59,26 @@ public sealed partial class MainWindow
         });
         dialog.Add(new Border
         {
-            Padding = new Avalonia.Thickness(10, 8),
+            Padding = new Avalonia.Thickness(12, 10),
             CornerRadius = new Avalonia.CornerRadius(6),
+            ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = new SolidColorBrush(Color.FromArgb(36, 128, 128, 128)),
-            Child = new TextBlock
+            BorderThickness = new Avalonia.Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(48, 128, 128, 128)),
+            Child = new ScrollViewer
             {
-                Text = preview,
-                FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
-                TextWrapping = TextWrapping.NoWrap
+                MaxHeight = 240,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new TextBlock
+                {
+                    Text = preview,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
+                    FontSize = 12,
+                    LineHeight = 18,
+                    TextWrapping = TextWrapping.Wrap
+                }
             }
         });
         var dontAsk = dialog.Check(Localization.Strings.T("Paste.DontAskAgain"), false);
