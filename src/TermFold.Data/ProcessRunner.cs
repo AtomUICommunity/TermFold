@@ -8,7 +8,7 @@ internal sealed record ProcessResult(int? ExitCode, string Output, string Standa
 
 internal static class ProcessRunner
 {
-    private const int OutputLimit = 128 * 1024;
+    private const int OutputLimit = 256 * 1024;
 
     public static async Task<ProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments, string cwd,
         IReadOnlyDictionary<string, string>? environment, TimeSpan timeout, CancellationToken cancellationToken,

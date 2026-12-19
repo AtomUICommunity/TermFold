@@ -69,6 +69,7 @@ internal static class ShortcutMap
         new("session.reopen", "重开最近关闭的终端", Key.T, Ctrl | Shift | Alt),
         new("pane.broadcast", "切换广播输入", Key.I, Ctrl | Alt),
         new("pane.zoom", "放大 / 还原当前窗格", Key.Z, Ctrl | Shift),
+        new("git.diff", "打开 Git Diff 审阅抽屉", Key.G, Ctrl | Shift),
         new("pane.focus-previous", "回到上一个用过的窗格", Key.Left, Ctrl | Alt),
         new("terminal.copy", "复制选中内容", Key.C, Ctrl | Shift) { Alternates = [C(Key.Insert, Ctrl)] },
         new("terminal.copy-or-interrupt", "有选中内容时复制，否则中断程序", Key.C, Ctrl),
@@ -165,7 +166,7 @@ internal static class ShortcutMap
         || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
         || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
         || command.Id == "terminal.clear-screen"
-        || command.Id is "terminal.previous-prompt" or "terminal.next-prompt"
+        || command.Id is "terminal.previous-prompt" or "terminal.next-prompt" or "git.diff"
         || command.Id.StartsWith("terminal.zoom-", StringComparison.Ordinal)
         || command.Id.StartsWith("window.opacity-", StringComparison.Ordinal)));
 

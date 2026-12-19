@@ -555,6 +555,7 @@ public sealed partial class MainWindow
             {
                 Localization.Strings.SetLanguage(updated.Language, Application.Current);
                 this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.RefreshLocalization();
+                this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl")?.RefreshLocalization();
                 UpdateUpdateChip();
                 ApplySidebarState();
                 RebuildTray();

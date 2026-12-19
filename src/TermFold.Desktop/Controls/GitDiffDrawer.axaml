@@ -1,0 +1,65 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:atom="https://atomui.net"
+             xmlns:antdicons="https://atomui.net/icons/antdesign"
+             xmlns:l10n="clr-namespace:TermFold.Desktop.Localization"
+             x:Class="TermFold.Desktop.Controls.GitDiffDrawer">
+  <UserControl.Styles>
+    <Style Selector="Border.file-row">
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Padding" Value="6,4"/>
+    </Style>
+    <Style Selector="Border.file-row.selected">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorPrimaryBg}"/>
+    </Style>
+    <Style Selector="Border.file-row:pointerover">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorBgTextHover}"/>
+    </Style>
+  </UserControl.Styles>
+  <Border Name="DrawerRoot" Background="{DynamicResource SurfaceContainer}"
+          BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="1,0,0,0">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="14,10,8,6">
+        <StackPanel Spacing="1" VerticalAlignment="Center">
+          <atom:TextBlock Text="{l10n:Tr GitDiff.Title}" FontSize="{atom:SharedTokenResource FontSizeLG}" FontWeight="SemiBold"/>
+          <atom:TextBlock Name="BranchText" Classes="secondary status" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <atom:Button Grid.Column="1" Name="PinButton" ButtonType="Text" SizeType="Small"
+                     Icon="{antdicons:AntDesignIconProvider Kind=PushpinOutlined}" Click="PinClick"
+                     atom:ToolTip.Tip="{l10n:Tr GitDiff.PinTip}" AutomationProperties.Name="{l10n:Tr GitDiff.PinTip}"/>
+        <atom:Button Grid.Column="2" Name="CloseButton" ButtonType="Text" SizeType="Small"
+                     Icon="{antdicons:AntDesignIconProvider Kind=CloseOutlined}" Click="CloseClick"
+                     atom:ToolTip.Tip="{l10n:Tr GitDiff.CloseTip}" AutomationProperties.Name="{l10n:Tr GitDiff.CloseTip}"/>
+      </Grid>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="14,0,14,6">
+        <atom:Button Name="CopyPathButton" SizeType="Small" Content="{l10n:Tr GitDiff.CopyPath}"
+                     Icon="{antdicons:AntDesignIconProvider Kind=FileTextOutlined}" Click="CopyPathClick"/>
+        <atom:Button Name="CopyDiffButton" SizeType="Small" Content="{l10n:Tr GitDiff.CopyDiff}"
+                     Icon="{antdicons:AntDesignIconProvider Kind=CopyOutlined}" Click="CopyDiffClick"/>
+      </StackPanel>
+      <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="14,0,14,6">
+        <atom:LineEdit Name="CommitInput" SizeType="Small" PlaceholderText="{l10n:Tr GitDiff.CommitPlaceholder}"/>
+        <atom:Button Grid.Column="1" Name="CommitButton" SizeType="Small" ButtonType="Primary"
+                     Content="{l10n:Tr GitDiff.CommitBtn}" Click="CommitClick"/>
+      </Grid>
+      <atom:TextBlock Grid.Row="3" Name="StatusMessage" Classes="secondary status" Margin="14,0,14,6" TextWrapping="Wrap" IsVisible="False"/>
+      <Grid Grid.Row="4" ColumnDefinitions="210,*">
+        <Border Grid.Column="0" BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="0,0,1,0" Padding="6">
+          <atom:ScrollViewer HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Name="FileListPanel" Spacing="2"/>
+          </atom:ScrollViewer>
+        </Border>
+        <Grid Grid.Column="1" RowDefinitions="Auto,*">
+          <Grid ColumnDefinitions="*,Auto" Margin="10,6,10,4" ColumnSpacing="6">
+            <atom:TextBlock Name="DiffTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <atom:Button Grid.Column="1" Name="OpenExternalButton" SizeType="Small" ButtonType="Text"
+                         Content="{l10n:Tr GitDiff.OpenExternal}" Click="OpenExternalClick" IsVisible="False"/>
+          </Grid>
+          <atom:ScrollViewer Grid.Row="1" Name="DiffScroll" HorizontalScrollBarVisibility="Auto" Margin="10,0,10,10">
+            <StackPanel Name="DiffPanel" Spacing="1"/>
+          </atom:ScrollViewer>
+        </Grid>
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

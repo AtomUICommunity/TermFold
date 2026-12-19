@@ -86,6 +86,34 @@ public sealed class GitService
         return RunAsync(workingDirectory, arguments, cancellationToken);
     }
 
+    public Task<GitCommandResult> GetFileDiffAsync(string workingDirectory, string path, bool staged,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return GetDiffAsync(workingDirectory, path, staged, cancellationToken);
+    }
+
+    public Task<GitCommandResult> StageFileAsync(string workingDirectory, string path, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return RunAsync(workingDirectory, new[] { "add", "--", path }, cancellationToken);
+    }
+
+    public async Task<GitCommandResult> UnstageFileAsync(string workingDirectory, string path, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var result = await RunAsync(workingDirectory, new[] { "reset", "-q", "HEAD", "--", path }, cancellationToken);
+        if (result.Succeeded) return result;
+        // Unborn branch has no HEAD to reset against; remove the path from the index instead.
+        return await RunAsync(workingDirectory, new[] { "rm", "--cached", "-q", "--", path }, cancellationToken);
+    }
+
+    public Task<GitCommandResult> CommitAsync(string workingDirectory, string message, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(message)) throw new ArgumentException("Commit message is empty.", nameof(message));
+        return RunAsync(workingDirectory, new[] { "commit", "-m", message.Trim() }, cancellationToken);
+    }
+
     /// <summary>Runs git with the same isolation as the queries; <see cref="GitWorktrees"/> uses it for its few writes.</summary>
     internal async Task<GitCommandResult> RunAsync(string cwd, IReadOnlyList<string> arguments, CancellationToken cancellationToken, bool trimOutput = false)
     {

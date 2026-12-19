@@ -17,6 +17,9 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, (string Branch, int Dirty, int Ahead, int Behind, DateTimeOffset At)> _projectGitBadges = new(StringComparer.Ordinal);
     private Task _sidebarGitTask = Task.CompletedTask;
     private DateTimeOffset _sidebarGitLastScan;
+    private bool _gitDrawerInitialized;
+    private string? _gitDrawerPath;
+    private bool _gitDrawerStaged;
 
     private Task RefreshGitStatusAsync(bool force = false)
     {
@@ -146,6 +149,108 @@ public sealed partial class MainWindow
             (status.Truncated ? Localization.Strings.T("Git.Truncated") : "");
         ToolTip.SetTip(button, detail + Localization.Strings.T("Git.ClickTip"));
         C<TextBlock>("GitText").Text = detail;
+        UpdateGitDrawerStatus(status);
+    }
+
+    private void InitializeGitDrawer()
+    {
+        if (_gitDrawerInitialized || this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { } drawer) return;
+        _gitDrawerInitialized = true;
+        drawer.FileSelected += async (path, staged) => await Guard(() => LoadGitFileDiffAsync(path, staged));
+        drawer.StageRequested += path => Guard(() => StageGitFileAsync(path));
+        drawer.UnstageRequested += path => Guard(() => UnstageGitFileAsync(path));
+        drawer.CommitRequested += message => Guard(() => CommitGitAsync(message));
+        drawer.SendPathRequested += text => Guard(() => SendTextToActivePaneAsync(text));
+        drawer.SendDiffRequested += text => Guard(() => SendTextToActivePaneAsync(text));
+    }
+
+    private void UpdateGitDrawerStatus(GitStatusResult status)
+    {
+        if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { IsVisible: true } drawer) return;
+        var branch = status.IsDetached ? "HEAD" : status.Branch;
+        drawer.SetStatus(branch, status.Entries);
+    }
+
+    internal async Task OpenGitDiffDrawerAsync()
+    {
+        InitializeGitDrawer();
+        if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { } drawer) return;
+        drawer.IsVisible = true;
+        await RefreshGitStatusAsync(force: true);
+        if (_gitStatus is { Succeeded: true } status)
+        {
+            UpdateGitDrawerStatus(status);
+            var rows = Controls.GitDiffDrawer.BuildRows(status.Entries);
+            if (rows.Count > 0 && _gitDrawerPath is null)
+                await LoadGitFileDiffAsync(rows[0].Path, rows[0].Staged);
+        }
+        else if (_gitStatus is null && _gitStatusError is { Length: > 0 } error)
+        {
+            drawer.SetStatusMessage(error, true);
+        }
+    }
+
+    private async Task LoadGitFileDiffAsync(string path, bool staged)
+    {
+        var directory = ResolveGitStatusDirectory();
+        if (directory is null) return;
+        _gitDrawerPath = path;
+        _gitDrawerStaged = staged;
+        var result = await _git.GetFileDiffAsync(directory, path, staged, _windowClosedCts.Token);
+        if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is { } drawer)
+            drawer.SetDiff(path, staged, result);
+    }
+
+    private async Task StageGitFileAsync(string path)
+    {
+        var directory = ResolveGitStatusDirectory();
+        var drawer = this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl");
+        if (directory is null || drawer is null) return;
+        var result = await _git.StageFileAsync(directory, path, _windowClosedCts.Token);
+        if (!result.Succeeded)
+        {
+            drawer.SetStatusMessage(result.Error ?? Localization.Strings.T("GitDiff.ActionFailed"), true);
+            return;
+        }
+        _gitDrawerPath = null;
+        drawer.ClearDiff();
+        drawer.SetStatusMessage(Localization.Strings.T("GitDiff.StagedNotice"));
+        await RefreshGitStatusAsync(force: true);
+    }
+
+    private async Task UnstageGitFileAsync(string path)
+    {
+        var directory = ResolveGitStatusDirectory();
+        var drawer = this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl");
+        if (directory is null || drawer is null) return;
+        var result = await _git.UnstageFileAsync(directory, path, _windowClosedCts.Token);
+        if (!result.Succeeded)
+        {
+            drawer.SetStatusMessage(result.Error ?? Localization.Strings.T("GitDiff.ActionFailed"), true);
+            return;
+        }
+        _gitDrawerPath = null;
+        drawer.ClearDiff();
+        drawer.SetStatusMessage(Localization.Strings.T("GitDiff.UnstagedNotice"));
+        await RefreshGitStatusAsync(force: true);
+    }
+
+    private async Task CommitGitAsync(string message)
+    {
+        var directory = ResolveGitStatusDirectory();
+        var drawer = this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl");
+        if (directory is null || drawer is null) return;
+        var result = await _git.CommitAsync(directory, message, _windowClosedCts.Token);
+        if (!result.Succeeded)
+        {
+            drawer.SetStatusMessage(result.Error ?? Localization.Strings.T("GitDiff.CommitFailed"), true);
+            return;
+        }
+        drawer.ClearCommitInput();
+        _gitDrawerPath = null;
+        drawer.ClearDiff();
+        drawer.SetStatusMessage(Localization.Strings.T("GitDiff.Committed"));
+        await RefreshGitStatusAsync(force: true);
     }
 
     private async Task RefreshSidebarGitBadgesAsync()
@@ -191,7 +296,6 @@ public sealed partial class MainWindow
 
     private async void GitStatusClick(object? sender, RoutedEventArgs e)
     {
-        C<Border>("Inspector").IsVisible = true;
-        await RefreshGitStatusAsync(force: true);
+        await OpenGitDiffDrawerAsync();
     }
 }

@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         sidebar.ClearFilterRequested += ClearProjectFilterClick;
         sidebar.FilterTextChanged += FilterChanged;
         InitializeNoticeMotion();
+        InitializeGitDrawer();
         sidebar.FilterKeyDownRequested += FilterKeyDown;
 
         Opened += async (_, _) =>
@@ -2202,6 +2203,7 @@ public sealed partial class MainWindow : Window
             case "session.reopen": await ReopenLastClosedAsync(); break;
             case "pane.broadcast": ToggleBroadcastInput(); break;
             case "pane.zoom": TogglePaneZoom(); break;
+            case "git.diff": await OpenGitDiffDrawerAsync(); break;
             case "pane.focus-previous": FocusPreviousPane(); break;
             case "window.fullscreen": ToggleFullScreen(); break;
             case "window.settings": SettingsClick(this, new RoutedEventArgs()); break;
