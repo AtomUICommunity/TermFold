@@ -2211,6 +2211,8 @@ public sealed partial class MainWindow : Window
             case "terminal.scroll-page-up": RunTerminal(terminal => terminal.ScrollPageUp()); break;
             case "terminal.scroll-page-down": RunTerminal(terminal => terminal.ScrollPageDown()); break;
             case "terminal.clear-screen": RunTerminal(terminal => terminal.ClearScreen()); break;
+            case "terminal.previous-prompt": RunTerminal(terminal => terminal.ScrollToPreviousPrompt()); break;
+            case "terminal.next-prompt": RunTerminal(terminal => terminal.ScrollToNextPrompt()); break;
             case "workspace.new": await NewWorkspaceAsync(); break;
             case "pane.split-vertical": await CreateShellAsync("vertical"); break;
             case "pane.split-horizontal": await CreateShellAsync("horizontal"); break;

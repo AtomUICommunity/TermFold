@@ -58,18 +58,29 @@ internal static class ShellIntegration
                 $global:__termfoldPromptHooked = $true
                 $global:__termfoldOrigPrompt = $function:prompt
                 function global:prompt {
+                    $lastExit = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
+                    [Console]::Write("$([char]27)]133;D;$lastExit$([char]7)$([char]27)]133;A$([char]7)")
                     # Back at the prompt: drop keyboard encodings (Kitty keys, modifyOtherKeys) that a program
                     # such as an agent turned on and did not turn off, or PowerShell receives keys it cannot read.
                     [Console]::Write("$([char]27)[=0;1u$([char]27)[<99u$([char]27)[>4m")
                     if ($PWD.Provider.Name -eq 'FileSystem') {
                         [Console]::Write("$([char]27)]9;9;$($PWD.ProviderPath)$([char]7)")
                     }
-                    if ($global:__termfoldOrigPrompt) {
+                    $text = if ($global:__termfoldOrigPrompt) {
                         & $global:__termfoldOrigPrompt
                     } else {
                         "PS $($executionContext.SessionState.Path.CurrentLocation)> "
                     }
+                    return "$text$([char]27)]133;B$([char]7)"
                 }
+                try {
+                    if (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue) {
+                        Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
+                            [Console]::Write("$([char]27)]133;C$([char]7)")
+                            [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+                        }
+                    }
+                } catch { }
             }
             """);
 
@@ -113,6 +124,8 @@ internal static class ShellIntegration
               [ -r ~/.bashrc ] && . ~/.bashrc
             fi
             __termfold_osc7() {
+              local ec=$?
+              printf '\033]133;D;%s\007\033]133;A\007' "$ec"
               # Back at the prompt: drop keyboard encodings a program left on (Kitty keys, modifyOtherKeys).
               printf '\033[=0;1u\033[<99u\033[>4m'
               local p="$PWD"
@@ -130,6 +143,14 @@ internal static class ShellIntegration
             case ";${PROMPT_COMMAND:-};" in
               *";__termfold_osc7;"*) ;;
               *) PROMPT_COMMAND="__termfold_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+            esac
+            case "${PS1:-}" in
+              *'133;B'*) ;;
+              *) PS1="${PS1-}\[\033]133;B\007\]" ;;
+            esac
+            case "${PS0:-}" in
+              *'133;C'*) ;;
+              *) PS0="${PS0-}\[\033]133;C\007\]" ;;
             esac
             """);
 
@@ -169,12 +190,22 @@ internal static class ShellIntegration
             _tf_z="${TERMFOLD_ORIG_ZDOTDIR:-$HOME}"
             [ -r "$_tf_z/.zshrc" ] && ZDOTDIR="$_tf_z" . "$_tf_z/.zshrc"
             __termfold_osc7() {
+              local ec=$?
+              printf '\033]133;D;%s\007\033]133;A\007' "$ec"
               # Back at the prompt: drop keyboard encodings a program left on (Kitty keys, modifyOtherKeys).
               printf '\033[=0;1u\033[<99u\033[>4m'
               printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$PWD"
             }
-            typeset -ga precmd_functions
+            __termfold_preexec() {
+              printf '\033]133;C\007'
+            }
+            typeset -ga precmd_functions preexec_functions
             (( ${precmd_functions[(Ie)__termfold_osc7]} )) || precmd_functions+=(__termfold_osc7)
+            (( ${preexec_functions[(Ie)__termfold_preexec]} )) || preexec_functions+=(__termfold_preexec)
+            case "${PS1-}" in
+              *']133;B'*) ;;
+              *) PS1="${PS1-}"$'%{\e]133;B\a%}' ;;
+            esac
             """);
         EnsureFile(Path.Combine("zsh", ".zlogin"), """
             _tf_z="${TERMFOLD_ORIG_ZDOTDIR:-$HOME}"

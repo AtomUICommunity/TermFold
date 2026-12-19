@@ -28,6 +28,9 @@ internal sealed record TerminalPaneActions(
     Func<Task> CopyAsync,
     Func<Task> PasteAsync,
     Action ClearScreen,
+    Func<Task> CopyLastOutputAsync,
+    Func<Task> RerunLastCommandAsync,
+    Func<Task> ExplainErrorAsync,
     Func<Task> DuplicateAsync,
     Action Find,
     Action ToggleZoom,
@@ -44,6 +47,7 @@ internal sealed class TerminalPaneView : Border
     private readonly Border _marker;
     private readonly Border _markerHit;
     private readonly MenuItem _restoreTitleItem;
+    private readonly Button _diagnoseButton;
     public LineEdit TitleEditor { get; }
     public Control ContentControl { get; }
     /// <summary>The header bar: dragging it moves the pane (see MainWindow.PaneDrag).</summary>
@@ -57,6 +61,9 @@ internal sealed class TerminalPaneView : Border
             ? Localization.Strings.T("Pane.EditorTipManual")
             : Localization.Strings.T("Pane.EditorTipAuto"));
         _restoreTitleItem.IsVisible = session.TitleSource == "manual";
+        _diagnoseButton.IsVisible = session.LastCommandExitCode is not null and not 0;
+        if (_diagnoseButton.IsVisible)
+            ToolTip.SetTip(_diagnoseButton, Localization.Strings.F("Pane.Header.ExplainErrorCode", session.LastCommandExitCode ?? 0));
         _marker.Background = new SolidColorBrush(markerColor);
         ToolTip.SetTip(_markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
         // The pane's dot breathes while a command runs in it, so a busy pane stands out among several.
@@ -133,6 +140,17 @@ internal sealed class TerminalPaneView : Border
 
         static string WithShortcut(string label, string gesture) => string.IsNullOrWhiteSpace(gesture) ? label : $"{label} · {gesture}";
 
+        _diagnoseButton = new Button
+        {
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small,
+            Icon = ThemeTokens.Icon(AntDesignIconKind.MedicineBoxOutlined),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = session.LastCommandExitCode is not null and not 0
+        };
+        ToolTip.SetTip(_diagnoseButton, Localization.Strings.T("Pane.Header.ExplainError"));
+        _diagnoseButton.Click += async (_, _) => { actions.Activate(); await actions.ExplainErrorAsync(); };
+
         var findButton = new Button
         {
             ButtonType = ButtonType.Text,
@@ -200,7 +218,7 @@ internal sealed class TerminalPaneView : Border
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = showHeaderActions,
             Opacity = 0.25,
-            Children = { findButton, splitRightButton, splitDownButton, zoomButton, closeButton }
+            Children = { _diagnoseButton, findButton, splitRightButton, splitDownButton, zoomButton, closeButton }
         };
 
         var headerActions = new StackPanel
@@ -290,6 +308,12 @@ internal sealed class TerminalPaneView : Border
         pasteItem.Click += async (_, _) => { actions.Activate(); await actions.PasteAsync(); };
         var clearItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.ClearScreen"), Icon = ThemeTokens.Icon(AntDesignIconKind.ClearOutlined) };
         clearItem.Click += (_, _) => { actions.Activate(); actions.ClearScreen(); };
+        var copyLastOutputItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.CopyLastOutput"), Icon = ThemeTokens.Icon(AntDesignIconKind.CopyOutlined) };
+        copyLastOutputItem.Click += async (_, _) => { actions.Activate(); await actions.CopyLastOutputAsync(); };
+        var rerunLastItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RerunLastCommand"), Icon = ThemeTokens.Icon(AntDesignIconKind.ReloadOutlined) };
+        rerunLastItem.Click += async (_, _) => { actions.Activate(); await actions.RerunLastCommandAsync(); };
+        var explainErrorItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.ExplainError"), Icon = ThemeTokens.Icon(AntDesignIconKind.MedicineBoxOutlined) };
+        explainErrorItem.Click += async (_, _) => { actions.Activate(); await actions.ExplainErrorAsync(); };
         var findItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Find"), Icon = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined) };
         findItem.Click += (_, _) => { actions.Activate(); actions.Find(); };
         var renameItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
@@ -342,7 +366,7 @@ internal sealed class TerminalPaneView : Border
             markerMenu.Items.Add(item);
         }
 
-        var menuItems = new List<object> { copyItem, pasteItem, clearItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
+        var menuItems = new List<object> { copyItem, pasteItem, clearItem, copyLastOutputItem, rerunLastItem, explainErrorItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
         _restoreTitleItem = new MenuItem
         {
             Header = Localization.Strings.T("Pane.Menu.RestoreTitle"),

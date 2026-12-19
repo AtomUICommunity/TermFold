@@ -313,6 +313,7 @@ public sealed partial class MainWindow
         var cursorColor = terminalTab.Text(T("Settings.CursorColor"), _settings.CursorColor, T("Settings.CursorColorHint"));
         var confirmMultiLinePaste = terminalTab.Check(T("Settings.ConfirmMultiLinePaste"), _settings.ConfirmMultiLinePaste);
         var showPromptGutter = terminalTab.Check(T("Settings.ShowPromptGutter"), _settings.ShowPromptGutter);
+        var errorExplainCommand = terminalTab.Text(T("Settings.ErrorExplainCommand"), _settings.ErrorExplainCommand, T("Settings.ErrorExplainHint"));
         CheckBox hideSinglePaneHeader = null!;
         // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
         // font's own line height, Campbell on #0C0C0C, WT's 8px padding and no pane header over a lone pane.
@@ -457,6 +458,7 @@ public sealed partial class MainWindow
             updated.CursorColor = TerminalAppearanceSettings.NormalizeCursorColor(cursorColorText);
             updated.ConfirmMultiLinePaste = confirmMultiLinePaste.IsChecked == true;
             updated.ShowPromptGutter = showPromptGutter.IsChecked == true;
+            updated.ErrorExplainCommand = (errorExplainCommand.Text ?? "").Trim();
             updated.EnableAnimations = animations.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
             updated.HideSinglePaneHeader = hideSinglePaneHeader.IsChecked == true;
@@ -586,7 +588,7 @@ public sealed partial class MainWindow
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
             scrollbackLines.Value = 10000m; ligatures.IsChecked = false; cursorStyle.SelectedIndex = 0; cursorColor.Text = "";
-            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true;
+            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true; errorExplainCommand.Text = "";
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;

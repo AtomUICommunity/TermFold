@@ -58,6 +58,8 @@ public sealed class AppSettings
     public string CursorColor { get; set; } = "";
     public bool ConfirmMultiLinePaste { get; set; } = true;
     public bool ShowPromptGutter { get; set; } = true;
+    /// <summary>Optional local command that explains the last failed command; empty disables it.</summary>
+    public string ErrorExplainCommand { get; set; } = "";
     /// <summary>Space around the terminal text in pixels, all four sides; 0 keeps the default inset (12, 6, 8, 8).</summary>
     public double TerminalPadding { get; set; }
     public string FontFamily { get; set; } = "Cascadia Mono";
