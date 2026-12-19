@@ -25,6 +25,16 @@ Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · B
   <sub>Dark (English) &amp; Light (简体中文) presets · AtomUI native chrome · Recursive split panes · Attention inbox · Live Git status bar · <code>termfold</code> CLI control plane</sub>
 </p>
 
+<p align="center">
+  <img src="docs/images/workspace-switcher.png" width="32%" alt="Ctrl+Tab visual workspace switcher" />
+  <img src="docs/images/workspace-strip.png" width="32%" alt="Collapsed sidebar with status-bar workspace chips and Nerd Font prompt" />
+  <img src="docs/images/settings.png" width="32%" alt="Searchable 9-tab AtomUI settings dialog" />
+</p>
+
+<p align="center">
+  <sub>Visual <code>Ctrl+Tab</code> workspace switcher · Status-bar workspace strip &amp; bundled Nerd Fonts · 9-page searchable Settings (with Agent Integration)</sub>
+</p>
+
 ---
 
 ## English
@@ -37,16 +47,18 @@ Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · B
 
 - **Sessions Outlive the UI**  
   Choose **Quit UI** to close the window while builds, dev servers, shells, and AI agents keep running in `TermFold.SessionHost`. Reopen TermFold at any time to reattach with bounded output replay (configurable or disableable). Choose **Quit TermFold** when you want to stop the host and all background PTYs.
-- **Per-Pane Identity & Attention Inbox**  
-  Tracks `OSC 0/2` dynamic titles, `OSC 7` working directories, `OSC 133/633` command boundaries and exit codes, `OSC 9/99/777/1337` notifications and `OSC 7501` agent status. Sessions waiting for input or reporting failed commands surface in the sidebar **Needs Attention** inbox (with the agent's own question), each project shows how many terminals wait for you, and `Ctrl+Shift+J` jumps to the next one. Background terminals raise system notifications on Windows, macOS and Linux; clicking one opens that terminal, and the taskbar button flashes when an agent needs an answer. A usage limit an agent prints (Claude Code, Codex) shows on its pane with the time it resets.
+- **Per-Pane Identity, Attention Inbox & AI Agent Ecosystem**  
+  Tracks `OSC 0/2` dynamic titles, `OSC 7` working directories, `OSC 133/633` command boundaries and exit codes (with prompt jumping and **inline error diagnosis** on non-zero exits), `OSC 9/99/777/1337` notifications and `OSC 7501` agent status. Ships built-in presets for **Claude Code, Codex, Gemini CLI, OpenCode, and Aider**, plus heuristic state fallback and project-level `.termfold.json` manifests with regex **output triggers**. Sessions waiting for input or reporting failed commands surface in the sidebar **Needs Attention** inbox (with the agent's own question), `Ctrl+Shift+J` jumps to the next one, background terminals raise non-blocking native notifications (Windows toast, macOS, Linux), and agent usage limits show directly on the pane with reset times.
 - **Programmable CLI Control Plane (`termfold`)**  
-  Every spawned session receives `TERMFOLD_SESSION_ID` and `TERMFOLD_PIPE`. Scripts and agents can drive or observe panes over Protocol v2 using `termfold list`, `new [--split <id> --dir right|down]`, `send`, `read`, `notify`, `stop`, `restart [--resume]`, `wait`, `events`, `state`, `explain`, and `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`. The Claude Code and Codex integrations report each turn (working, needs you, done) together with the agent's conversation id, so **Resume** continues exactly that conversation, also after a reboot.
-- **Structured Multi-Pane Workspaces**  
-  Organize work by project directory and workspace tabs with recursive vertical/horizontal splits, panes you rearrange by dragging their header, tiling presets (`grid` / `tall` / `fat`), layout templates that keep the whole pane tree with each pane's command and folder (exportable as JSON), resume-on-restart (`ResumeArguments`), terminal output kept across reboots, three-scope command templates, and opt-in workspace broadcast input.
-- **Parallel Agents in Git Worktrees**  
-  Start a task in its own worktree and branch (`<repo>-worktrees/<name>`, `tf/<name>`) from the project menu or the command palette; ignored files listed in `.worktreeinclude` (such as `.env`) are copied in. Closing its last terminal offers to remove the worktree and says first what would be lost; a branch with commits found nowhere else is kept.
+  Every spawned session receives `TERMFOLD_SESSION_ID` and `TERMFOLD_PIPE`. Scripts and agents can drive or observe panes over Protocol v2 using `termfold list`, `new [--split <id> --dir right|down]`, `send` (non-attaching RPC safe for concurrent automation), `read`, `notify`, `stop`, `restart [--resume]`, `wait`, `events`, `state`, `explain`, and `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`. The Claude Code and Codex integrations report each turn together with the agent's conversation id, so **Resume** continues exactly that conversation even after a reboot.
+- **Structured Multi-Pane Workspaces & Modern Terminal Ergonomics**  
+  Organize work by project directory (with favorites pinning) and workspace tabs with recursive splits, drag-to-rearrange headers, tiling presets (`grid` / `tall` / `fat`), single-pane **Zoom** (`Ctrl+Shift+Z`), opt-in workspace **Broadcast** input, move-pane-to-workspace, `Ctrl+Tab` visual workspace switcher, and status-bar workspace chips when the sidebar is collapsed. The terminal engine supports **Alternate Scroll** (mouse wheel in `opencode`, `less`, `git log`), configurable scrollback (default 10,000 lines), regex/whole-word search (`Ctrl+Shift+F`), ligatures, multi-line paste confirmation, hovered URL preview, and a multi-prefix command palette (`!` attention, `#` snippets, `>` actions & global history).
+- **Built-in Git Diff Review Drawer & Worktree Lifecycle Manager**  
+  Review working-tree changes in a slide-out **Git Diff drawer** (stage, unstage, commit, pin open, or send file paths / diffs straight into an AI agent pane). Start parallel tasks in isolated Git worktrees (`<repo>-worktrees/<name>`, `tf/<name>`) with `.worktreeinclude` copying and manage or safely clean them up from the centralized **Worktree Manager**.
+- **SSH, Docked SFTP Sidebar, WSL & Fast Git Bash**  
+  Auto-discovers hosts from `~/.ssh/config` (including `Include` directives) and detects child `ssh` sessions launched inside PowerShell or Bash panes. Opens a docked **SFTP file browser** alongside the terminal with live remote CPU/memory bars, full keyboard navigation (`Up`/`Down`/`Left`/`Right`/`Enter`/`Shift+F10`/`Esc`), drag-and-drop upload, download progress & speed with Reveal in Explorer, one-click SSH working directory sync, and disconnect reconnect. Also includes WSL `--cd` / OSC 7 path mapping and fast non-`--login`, zero-fork Git Bash startup on Windows.
 - **Official AtomUI Desktop Experience**  
-  Built natively on [AtomUI](https://github.com/AtomUICommunity/AtomUI) with Ant Design design tokens, five colour presets in light/dark compact density, customisable keybindings with Windows Terminal parity, live **English / 简体中文 / 繁體中文** switching, single-instance guard, native Windows system tray (`Shell_NotifyIcon`), and **Native AOT** release builds.
+  Built natively on [AtomUI](https://github.com/AtomUICommunity/AtomUI) with Ant Design design tokens, five colour presets in light/dark compact density, a 9-page searchable Settings dialog, customisable keybindings with Windows Terminal parity, live **English / 简体中文 / 繁體中文** switching, single-instance guard, native Windows system tray (`Shell_NotifyIcon`), and **Native AOT** release builds.
 - **Prompt Themes Work Out of the Box**  
   Ships the Nerd Fonts symbol font, so Oh My Posh, Starship and Powerline prompts draw their icons with no font installed. A Nerd Font you install yourself is used first, and every font can be overridden in Settings.
 
@@ -88,14 +100,17 @@ Default Windows / Linux bindings. **Every key is rebindable** in Settings → Cu
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Shift+P` | Open Command Palette (type `!` for cross-project attention filter) |
+| `Ctrl+Shift+P` | Open Command Palette (`!` attention · `#` snippets · `>` actions & history) |
 | `Ctrl+Shift+J` | Go to the next terminal waiting for you (`⇧⌘U` on macOS) |
+| `Ctrl+Shift+F` | Find in active terminal (literal, regex, case-sensitive, whole-word) |
+| `Ctrl+Shift+Z` | Toggle single-pane temporary zoom (maximize focused pane) |
 | `Ctrl+Shift+Space` | Pick a tool preset for a new terminal |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | New terminal in workspace / new workspace |
 | `Ctrl+Shift+D` | Duplicate focused pane (same directory & program) |
 | `Alt+Shift++` / `Alt+Shift+-` | Split vertically / horizontally |
 | `Alt+Arrows` / `Alt+Shift+Arrows` | Move focus between panes / resize split |
-| `Ctrl+Tab` / `Ctrl+Alt+1..8` / `Ctrl+Alt+9` | Next workspace / jump to workspace N / last workspace |
+| `Ctrl+Tab` / `Ctrl+Alt+1..8` / `Ctrl+Alt+9` | Hold for visual workspace switcher (`↑`/`↓` across projects) / jump to workspace N / last |
+| `Ctrl+B` | Toggle sidebar (reveals status-bar workspace chips when collapsed) |
 | `F2` / `Shift+F2` | Rename pane / workspace inline |
 | `Ctrl+Shift+Alt+T` | Reopen last closed terminal |
 | `Ctrl` + Numpad `+` / `-` / `0` | Zoom in / out / reset terminal font |
@@ -145,7 +160,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 - **Session recovery**: Reopening the UI reattaches to running sessions. After a reboot or host crash, TermFold restores launch specs and layout geometry, not process memory. Damaged history files are backed up locally as `*.invalid-<id>` before replacement (treat backups as private).
 - **Platform notes**: Windows desktop acceptance runs in CI; macOS Command mappings pass automated key-map tests, while physical Mac title bar / gesture verification is tracked in [macOS Keyboard Guide](docs/macos-keyboard.md).
-- **Documentation**: [Architecture Review](docs/architecture-review.md) · [AtomUI Migration](docs/atomui-migration.md) · [Optimization Backlog](docs/optimization-backlog.md) · [Roadmap](docs/roadmap.md) · [Proxy Guard](docs/proxy-guard.md) · [i18n Plan](docs/i18n-plan.md) · [Release Process](scripts/RELEASING.md) · [Gitee Mirror](docs/gitee-mirror-plan.md)
+- **Documentation**: [Architecture Review](docs/architecture-review.md) · [AtomUI Migration](docs/atomui-migration.md) · [Optimization Backlog](docs/optimization-backlog.md) · [Roadmap](docs/roadmap.md) · [Detailed Design](docs/roadmap-detailed-design.md) · [Release Checklist](docs/release-checklist.md) · [Terminal Upstream Sync](docs/terminal-upstream-sync-guide.md) · [Proxy Guard](docs/proxy-guard.md) · [i18n Plan](docs/i18n-plan.md) · [Release Process](scripts/RELEASING.md) · [Gitee Mirror](docs/gitee-mirror-plan.md)
 
 ---
 
@@ -161,16 +176,18 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 - **界面退出，任务不停**  
   选择「退出界面」时，构建任务、开发服务器、Shell 与 AI Agent 继续在 `TermFold.SessionHost` 中运行，再次打开即可无损重连（支持有界输出回放或关闭回放）；需要彻底结束后台会话时可选择「退出 TermFold」。
-- **窗格级状态中枢与注意力收件箱**  
-  原生解析 `OSC 0/2` 动态标题、`OSC 7` 工作目录、`OSC 133/633` 命令边界与退出码、`OSC 9/99/777/1337` 通知以及 `OSC 7501` Agent 状态。等待输入或命令失败的会话会自动聚合到侧边栏「需要你」收件箱（附带 Agent 的原话），每个项目显示有几个终端在等你，`Ctrl+Shift+J` 直接跳到下一个。后台终端在 Windows、macOS、Linux 上都会发系统通知，点击通知即打开对应终端；Agent 等你回答时任务栏按钮会闪烁。Agent 打印的用量上限（Claude Code、Codex）会显示在窗格上，并注明恢复时间。
+- **窗格级状态中枢、注意力收件箱与 AI Agent 生态**  
+  原生解析 `OSC 0/2` 动态标题、`OSC 7` 工作目录、`OSC 133/633` 命令边界与退出码（支持命令提示符跳转及非零退出码 **行内报错诊断**）、`OSC 9/99/777/1337` 通知以及 `OSC 7501` Agent 状态。内置 **Claude Code、Codex、Gemini CLI、OpenCode、Aider** 预设与启发式状态兜底，并支持项目级 `.termfold.json` 清单与正则 **输出触发器**。等待输入或命令失败的会话会自动聚合到侧边栏「需要你」收件箱，`Ctrl+Shift+J` 直达下一个；后台终端发送非阻塞原生系统通知（Windows Toast / macOS / Linux），Agent 用量上限与恢复时间直接展示在窗格上。
 - **面向脚本与 Agent 的 CLI 控制面（`termfold`）**  
-  每个子进程默认注入 `TERMFOLD_SESSION_ID` 与 `TERMFOLD_PIPE`。通过 Protocol v2 可直接执行 `termfold list`、`new [--split <id> --dir right|down]`、`send`、`read`、`notify`、`stop`、`restart [--resume]`、`wait`、`events`、`state`、`explain` 以及 `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`。Claude Code 与 Codex 集成会上报每一轮的状态（工作中、需要你、已完成）以及 Agent 自己的会话 ID，「续接会话」因此能精确接上那一段对话，重启电脑后也一样。
-- **结构化多窗格工作区**  
-  按项目目录与工作区组织会话，支持递归嵌套分屏、拖动窗格标题栏重新排列、平铺预设（`grid` / `tall` / `fat`）、保存整棵分屏树及每个窗格命令与目录的布局模板（可导出为 JSON）、退出续接（`ResumeArguments`）、重启电脑后保留终端输出、三级作用域命令模板以及按需开启的工作区广播输入。
-- **多 Agent 并行：Git worktree**  
-  在项目右键菜单或命令面板中「在新 worktree 中开始任务」，获得独立目录与分支（`<仓库>-worktrees/<名称>`、`tf/<名称>`）；`.worktreeinclude` 中列出的被忽略文件（如 `.env`）会一并复制。关闭该目录最后一个终端时会询问是否删除，并先说明会丢失什么；含有其他分支没有的提交的分支会保留。
+  每个子进程默认注入 `TERMFOLD_SESSION_ID` 与 `TERMFOLD_PIPE`。通过 Protocol v2 可直接执行 `termfold list`、`new [--split <id> --dir right|down]`、`send`（无订阅锁冲突的安全 RPC 写入）、`read`、`notify`、`stop`、`restart [--resume]`、`wait`、`events`、`state`、`explain` 以及 `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`。Claude Code 与 Codex 集成会上报每轮状态与会话 ID，「续接会话」重启电脑后依然精确接回原对话。
+- **结构化多窗格工作区与现代终端交互**  
+  按项目目录（支持收藏置顶）与工作区组织会话，支持递归嵌套分屏、拖动标题栏重排、平铺预设（`grid` / `tall` / `fat`）、单窗格临时最大化 **Zoom**（`Ctrl+Shift+Z`）、工作区 **广播输入** 状态徽章、跨工作区移动窗格、按住 `Ctrl+Tab` 呼出可视化工作区切换卡片，以及收起侧边栏时在左下角显示状态栏工作区标签条。终端引擎支持备用屏滚轮滚动 **Alternate Scroll**（`opencode` / `less` / `git log`）、可配置回滚行数（默认 10,000 行）、正则/全词查找浮条（`Ctrl+Shift+F`）、连字、多行粘贴保护、悬停 URL 预览，以及多前缀命令面板（`!` 待处理、`#` 代码片段、`>` 动作与全局历史）。
+- **内置 Git Diff 审阅抽屉与 Worktree 生命周期管理**  
+  点击状态栏 Git 分支即可滑出 **Git Diff 审阅抽屉**（支持暂存、取消暂存、提交、图钉固定、一键将文件路径或 Diff 发送给当前 AI Agent 窗格）。支持在独立 Git worktree（`<仓库>-worktrees/<名称>`、`tf/<名称>`）中并行开发，自动复制 `.worktreeinclude` 列表文件，并通过集中式 **Worktree 管理器** 一键查看与安全清理。
+- **SSH、停靠式 SFTP 侧边栏、WSL 与极速 Git Bash**  
+  自动发现 `~/.ssh/config`（支持 `Include`）并在 PowerShell / Bash 窗格内自动检测子进程 `ssh` 会话；打开右侧停靠式 **SFTP 文件浏览器**，内置远程 CPU / 内存实时进度条、全键盘导航（上下左右 / 回车 / `Shift+F10` / `Esc`）、拖拽上传、下载进度与速率显示及一键定位资源管理器、一键同步当前 SSH 工作目录与断线重连。同时支持 WSL `--cd` 与 OSC 7 路径映射，以及 Windows 下免 `--login`、零 `fork` 的极速 Git Bash 启动。
 - **原生 AtomUI 桌面体验**  
-  采用官方 AtomUI 控件与 5 套 Ant Design Token 配色方案（深色 / 浅色紧凑密度），内置 Windows Terminal 习惯键位与自定义改绑、**简体中文 / 繁体中文 / English** 实时切换、按数据目录单实例唤起、Windows 原生托盘菜单（`Shell_NotifyIcon`）及全平台 **Native AOT** 发布包。
+  采用官方 AtomUI 控件与 5 套 Ant Design Token 配色方案（深色 / 浅色紧凑密度），内置 9 页可搜索设置面板、Windows Terminal 习惯键位与全量自定义改绑、**简体中文 / 繁体中文 / English** 实时切换、按数据目录单实例唤起、Windows 原生托盘菜单（`Shell_NotifyIcon`）及全平台 **Native AOT** 发布包。
 - **提示符主题开箱即用**  
   内置 Nerd Fonts 图标字体，Oh My Posh、Starship、Powerline 提示符无需另装字体即可正常显示图标；已自行安装的 Nerd Font 优先使用，所有字体均可在设置中更换。
 
@@ -212,14 +229,17 @@ termfold new --split . --dir down -- npm run dev
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `Ctrl+Shift+P` | 打开命令面板（输入 `!` 跨项目筛选待处理会话） |
+| `Ctrl+Shift+P` | 打开命令面板（`!` 待处理 · `#` 代码片段 · `>` 动作与全局历史） |
 | `Ctrl+Shift+J` | 跳到下一个等你的终端（macOS 为 `⇧⌘U`） |
+| `Ctrl+Shift+F` | 终端内查找（支持正则、大小写敏感、全词匹配） |
+| `Ctrl+Shift+Z` | 单窗格临时最大化 / 恢复分屏（Pane Zoom） |
 | `Ctrl+Shift+Space` | 选择工具预设新建终端 |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | 当前工作区新建终端 / 新建工作区 |
 | `Ctrl+Shift+D` | 复制当前焦点窗格（同目录、同程序） |
 | `Alt+Shift++` / `Alt+Shift+-` | 左右分屏 / 上下分屏 |
 | `Alt+方向键` / `Alt+Shift+方向键` | 切换焦点窗格 / 调整分割比例 |
-| `Ctrl+Tab` / `Ctrl+Alt+1..8` / `Ctrl+Alt+9` | 下一工作区 / 跳到第 N 个工作区 / 最后一个工作区 |
+| `Ctrl+Tab` / `Ctrl+Alt+1..8` / `Ctrl+Alt+9` | 按住呼出可视化工作区切换面板（`↑`/`↓` 跨项目）/ 跳到第 N 个 / 最后一个 |
+| `Ctrl+B` | 折叠/展开侧边栏（收起时在状态栏显示工作区标签条） |
 | `F2` / `Shift+F2` | 就地重命名终端 / 工作区 |
 | `Ctrl+Shift+Alt+T` | 重开最近关闭的终端 |
 | `Ctrl` + 小键盘 `+` / `-` / `0` | 放大 / 缩小 / 重置终端字号 |
@@ -269,7 +289,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 
 - **会话恢复与限制**：连接中断时重开界面即可重连运行中的会话；系统重启或宿主异常退出后可恢复启动配置与分屏布局，无法恢复进程内存。若历史文件包含损坏记录，替换前会自动备份为同目录 `*.invalid-<id>`（包含路径/环境信息，请勿公开）。
 - **平台验证说明**：Windows 桌面验收已接入 CI；macOS Command 键位已通过自动化映射测试，真机标题栏与手势验收进度见 [macOS 键位指南](docs/macos-keyboard.md)。
-- **文档导航**：[架构评审](docs/architecture-review.md) · [AtomUI 迁移](docs/atomui-migration.md) · [优化清单](docs/optimization-backlog.md) · [版本规划](docs/roadmap.md) · [代理预检说明](docs/proxy-guard.md) · [多语言方案](docs/i18n-plan.md) · [发布流程](scripts/RELEASING.md) · [Gitee 镜像](docs/gitee-mirror-plan.md)
+- **文档导航**：[架构评审](docs/architecture-review.md) · [AtomUI 迁移](docs/atomui-migration.md) · [优化清单](docs/optimization-backlog.md) · [版本规划](docs/roadmap.md) · [详细设计](docs/roadmap-detailed-design.md) · [发布门禁](docs/release-checklist.md) · [终端上游同步](docs/terminal-upstream-sync-guide.md) · [代理预检说明](docs/proxy-guard.md) · [多语言方案](docs/i18n-plan.md) · [发布流程](scripts/RELEASING.md) · [Gitee 镜像](docs/gitee-mirror-plan.md)
 
 ---
 
