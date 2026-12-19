@@ -39,6 +39,7 @@ internal sealed class HostedSession
     private DateTimeOffset? _noticeAt;
     private string? _usageLimit;
     private string? _detectedUrl;
+    private string? _remoteDirectory;
     private readonly TriggerMatcher? _triggerMatcher;
     /// <summary>The end of output that mentioned a limit without the rest of the message: a read may split it.</summary>
     private byte[] _limitTail = [];
@@ -122,7 +123,7 @@ internal sealed class HostedSession
     private SessionInfo InfoLocked() => new()
     {
         Id = Launch.Id!, Name = _name, ProjectId = Launch.ProjectId, Executable = Launch.Executable,
-        Arguments = Launch.Arguments, WorkingDirectory = Launch.WorkingDirectory, Pid = _pid,
+        Arguments = Launch.Arguments, WorkingDirectory = Launch.WorkingDirectory, RemoteDirectory = _remoteDirectory, Pid = _pid,
         State = _exitCode.HasValue ? SessionStates.Exited : SessionStates.Running, ExitCode = _exitCode, ExitSignal = _exitSignal,
         Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, TitleSource = _titleSource,
         AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
@@ -493,7 +494,9 @@ internal sealed class HostedSession
                     if (reported.AgentKind is not null) _agentKind = reported.AgentKind;
                     var limitChanged = limit is not null && limit != _usageLimit;
                     if (limitChanged) _usageLimit = limit;
-                    if (dirChanged || reported.HasAny || limitChanged || triggerChanged)
+                    var remoteDirChanged = reported.RemoteDirectory is { Length: > 0 } remoteDir && remoteDir != _remoteDirectory;
+                    if (remoteDirChanged) _remoteDirectory = reported.RemoteDirectory;
+                    if (dirChanged || remoteDirChanged || reported.HasAny || limitChanged || triggerChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }

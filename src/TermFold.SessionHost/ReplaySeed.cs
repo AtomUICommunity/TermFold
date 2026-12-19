@@ -25,11 +25,11 @@ internal static class ReplaySeed
     {
         var span = WithoutIdleRestore(previous);
         var marker = Encoding.UTF8.GetBytes(
-            "\u001b[0m\u001b[?1049l\u001b[?25h\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?2004l"
+            "\u001b[0m\u001b[r\u001b[?1049l\u001b[?25h\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?2004l"
             // Keyboard encodings an agent asked for (Kitty flags, modifyOtherKeys): the shell that follows cannot read them.
             + "\u001b[=0;1u\u001b[<99u\u001b[>4m\r\n"
             + $"\u001b[2m{RestoreMarker} {now:yyyy-MM-dd HH:mm} ────\u001b[0m\u001b[9999;1H"
-            + new string('\n', Math.Clamp(rows, 1, 500)) + "\u001b[H");
+            + new string('\n', Math.Clamp(rows, 1, 500)) + "\u001b[2J\u001b[H");
         var budget = Math.Max(0, replayLimit / 2 - marker.Length);
         if (span.Length > budget) span = FromFirstFullLine(span[^budget..]);
         var seed = new byte[span.Length + marker.Length];

@@ -47,6 +47,8 @@ public sealed record SessionInfo
     public required string Executable { get; init; }
     public required IReadOnlyList<string> Arguments { get; init; }
     public required string WorkingDirectory { get; init; }
+    /// <summary>Last remote Unix path reported via OSC 7 from an SSH session, if any.</summary>
+    public string? RemoteDirectory { get; init; }
     public int Pid { get; init; }
     public string State { get; init; } = SessionStates.Running;
     public int? ExitCode { get; init; }

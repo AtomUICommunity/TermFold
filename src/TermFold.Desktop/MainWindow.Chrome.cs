@@ -99,8 +99,12 @@ public sealed partial class MainWindow
             // The field was hidden until now; focus it once layout has run, or the request can be dropped.
             Avalonia.Threading.Dispatcher.UIThread.Post(() => { filter.Focus(); filter.SelectAll(); }, Avalonia.Threading.DispatcherPriority.Loaded);
         }
-        else if (!string.IsNullOrEmpty(filter.Text)) { filter.Text = ""; }
-        else RenderNavigation();
+        else
+        {
+            if (!string.IsNullOrEmpty(filter.Text)) filter.Text = "";
+            else RenderNavigation();
+            FocusActiveTerminal();
+        }
     }
 
     private void FilterKeyDown(object? sender, KeyEventArgs e)

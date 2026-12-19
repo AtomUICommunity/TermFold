@@ -5,6 +5,7 @@ using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Iciclecreek.Terminal;
 using XTerm.Search;
@@ -50,6 +51,10 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             PlaceholderText = Localization.Strings.T("TerminalFind.Placeholder")
         };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+        }, RoutingStrategies.Tunnel);
         _queryBox.TextChanged += (_, _) => ScheduleSearch();
         _queryBox.KeyDown += (_, e) =>
         {

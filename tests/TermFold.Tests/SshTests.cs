@@ -128,4 +128,49 @@ public sealed class SshTests
         };
         Assert.Equal("-P 2200 alice@host", TermFold.Desktop.MainWindow.SshHostSpecFor(session));
     }
+
+    [Fact]
+    public void TryInferSshTargetFromTitle_extracts_user_and_host()
+    {
+        Assert.Equal("root@10.0.0.5", TermFold.Desktop.MainWindow.TryInferSshTargetFromTitle("ssh -p 2222 root@10.0.0.5"));
+        Assert.Equal("alice@prod-box", TermFold.Desktop.MainWindow.TryInferSshTargetFromTitle("alice@prod-box: ~/app"));
+        Assert.Null(TermFold.Desktop.MainWindow.TryInferSshTargetFromTitle("PowerShell 7"));
+    }
+
+    [Fact]
+    public void SftpService_ParseList_handles_acl_suffix_and_iso_dates()
+    {
+        var sample = """
+            sftp> ls -la
+            drwx******    ? root     root         4096 Dec 19 13:55 .
+            drwx******    ? root     root         4096 Dec  3 17:46 ..
+            drwxr-xr-x+   2 root root 4096 Dec 17 16:00 .cache
+            -rw-******    ? root     root     37410944 Dec 17 10:09 TermFold-0.2.54-win-x64.zip
+            -rw-r--r--    1 root root 12345 2026-12-19 13:42 TermFold.zip
+            """;
+        var entries = SftpService.ParseList(sample);
+        Assert.Equal(3, entries.Count);
+        Assert.True(entries[0].IsDirectory);
+        Assert.Equal(".cache", entries[0].Name);
+        Assert.False(entries[1].IsDirectory);
+        Assert.Equal("TermFold-0.2.54-win-x64.zip", entries[1].Name);
+        Assert.Equal(37410944, entries[1].Size);
+        Assert.False(entries[2].IsDirectory);
+        Assert.Equal("TermFold.zip", entries[2].Name);
+        Assert.Equal(12345, entries[2].Size);
+    }
+
+    [Fact]
+    public void Remote_osc7_and_title_cd_paths_are_extracted_without_breaking_local_ignore()
+    {
+        var tracker = new OscDirectoryTracker();
+        var obs = tracker.FeedAll("\u001b]7;file://prod-server/var/log/nginx\u0007"u8);
+        Assert.Null(obs.Directory);
+        Assert.Equal("/var/log/nginx", obs.RemoteDirectory);
+        Assert.Equal("/etc/nginx", TermFold.Desktop.MainWindow.TryExtractRemotePathFromTitle("root@box: /etc/nginx"));
+        Assert.Equal("app", TermFold.Desktop.MainWindow.TryExtractRemotePathFromTitle("root@box:~/app"));
+        Assert.Equal("/var/log", TermFold.Desktop.MainWindow.TryExtractLastCdPath("-> ~ cd /etc\n-> etc cd /var/log\n"));
+        Assert.Equal("/etc", TermFold.Desktop.MainWindow.TryExtractLastCdPath("➜  ~ cd /etc\n➜  etc "));
+        Assert.Equal("/etc/nginx", TermFold.Desktop.MainWindow.TryExtractLastCdPath("➜  nginx pwd\n/etc/nginx\n➜  nginx "));
+    }
 }

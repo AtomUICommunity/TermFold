@@ -17,7 +17,8 @@
     </Style>
   </UserControl.Styles>
   <Border Name="DrawerRoot" Background="{DynamicResource SurfaceContainer}"
-          BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="1,0,0,0">
+          BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="1,0,0,0"
+          BoxShadow="-4 0 20 0 #33000000">
     <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="14,10,8,6">
         <StackPanel Spacing="1" VerticalAlignment="Center">

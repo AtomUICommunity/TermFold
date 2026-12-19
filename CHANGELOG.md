@@ -4,6 +4,11 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.70 - 2026-12-19
+- SSH & SFTP sidebar: automatic child `ssh` detection in PowerShell/Bash panes (zero-fork Win32 inspection), docked mutually exclusive right sidebar with live CPU/MEM bars, full keyboard navigation (Up/Down/Left/Right/Enter/Shift+F10/Esc), download progress/speed with Reveal in Explorer, and one-click SSH working directory sync
+- Restored PowerShell sessions: fixed cursor row desync where typing appeared at the top line of a restored pane by clearing the visible viewport after moving history into scrollback and triggering a resize nudge for PSReadLine
+- UI & UX polish: Git Diff drawer no longer covers the status bar, respects pin state and light/dark theme contrast; TerminalFindBar card styling; Escape closes all drawers/dialogs and returns focus to the active terminal; improved broadcast badge tokens, error-diagnose visibility, Worktree manager empty state, and command palette prefix hints (`!`/`#`/`>`)
+
 ## 0.2.69 - 2026-12-19
 - Terminal control: added Alternate Scroll (translating mouse wheel to Up/Down arrows on alternate screen), reusable `DispatcherTimer` with `DispatcherPriority.Input` in `TerminalRenderThrottle`, fallback `GlyphRun` disposal, and SGR 2 faint weight fix
 - Engine wiring & UX: configurable scrollback (default 10,000 lines), ligatures, cursor style/color, multi-line paste confirmation, hovered URL preview, ClearScreen, project favorites, regex/whole-word find bar, Zoom/Broadcast status badges, and move-pane-to-workspace

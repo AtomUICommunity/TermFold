@@ -1034,6 +1034,7 @@ public sealed partial class MainWindow
             P("Palette.NextAttention",JumpToNextAttentionAsync),
             P("Palette.NewWorktree",NewWorktreeSessionAsync),
             P("Palette.ManageWorktrees",ShowWorktreeManagerAsync),
+            P("Palette.OpenSftp",OpenSftpPanelAsync),
             P("Palette.RunTemplate",ShowRunTemplateDialogAsync),
             P("Palette.ManageTemplates",ShowCommandTemplatesDialogAsync),
             P("Palette.Broadcast",() => { ToggleBroadcastInput(); return Task.CompletedTask; }),

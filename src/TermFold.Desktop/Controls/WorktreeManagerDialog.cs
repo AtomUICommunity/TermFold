@@ -46,6 +46,11 @@ internal sealed partial class WorktreeManagerDialog : Window
         _empty = this.FindControl<AtomUI.Desktop.Controls.Empty>("EmptyState")!;
         _prune = this.FindControl<Button>("PruneButton")!;
         _refresh = this.FindControl<Button>("RefreshButton")!;
+        _empty.Description = Localization.Strings.T("Worktree.ManagerEmpty");
+        AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; Close(); }
+        }, RoutingStrategies.Tunnel);
     }
 
     public void SetStatusMessage(string? message, bool error = false)
@@ -106,10 +111,12 @@ internal sealed partial class WorktreeManagerDialog : Window
         actions.Children.Add(RowButton("Worktree.ManagerOpen", async () =>
         {
             if (OpenRequested is not null) await OpenRequested(info);
+            Close();
         }));
         actions.Children.Add(RowButton("Worktree.ManagerDiff", async () =>
         {
             if (DiffRequested is not null) await DiffRequested(info);
+            Close();
         }));
         if (!info.IsMain && !info.IsBare && !info.IsDetached && info.Branch is not null)
         {
@@ -137,18 +144,27 @@ internal sealed partial class WorktreeManagerDialog : Window
             ButtonType = ButtonType.Text,
             IsDanger = danger
         };
-        button.Click += async (_, _) => await onClick();
+        button.Click += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            try { await onClick(); }
+            finally { button.IsEnabled = true; }
+        };
         return button;
     }
 
     private async void RefreshClick(object? sender, RoutedEventArgs e)
     {
-        if (RefreshRequested is not null) await RefreshRequested();
+        _refresh.IsEnabled = false;
+        try { if (RefreshRequested is not null) await RefreshRequested(); }
+        finally { _refresh.IsEnabled = true; }
     }
 
     private async void PruneClick(object? sender, RoutedEventArgs e)
     {
-        if (PruneRequested is not null) await PruneRequested();
+        _prune.IsEnabled = false;
+        try { if (PruneRequested is not null) await PruneRequested(); }
+        finally { _prune.IsEnabled = true; }
     }
 
     private void CloseClick(object? sender, RoutedEventArgs e) => Close();

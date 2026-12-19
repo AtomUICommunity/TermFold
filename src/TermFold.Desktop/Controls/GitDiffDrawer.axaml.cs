@@ -61,6 +61,10 @@ internal sealed partial class GitDiffDrawer : UserControl
         {
             if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; await SubmitCommitAsync(); }
         };
+        AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; CloseClick(this, new RoutedEventArgs()); }
+        }, RoutingStrategies.Tunnel);
         _copyPathButton.IsEnabled = false;
         _copyDiffButton.IsEnabled = false;
         _openExternalButton.IsVisible = false;
@@ -231,29 +235,35 @@ internal sealed partial class GitDiffDrawer : UserControl
     {
         _diffPanel.Children.Clear();
         if (result is null) return;
+        var isLight = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Light;
+        var errColor = isLight ? Color.Parse("#CF222E") : Color.Parse("#F85149");
+        var addColor = isLight ? Color.Parse("#1A7F37") : Color.Parse("#3FB950");
+        var hunkColor = isLight ? Color.Parse("#57606A") : Color.Parse("#8B949E");
+        var textColor = isLight ? Color.Parse("#1F2328") : Color.Parse("#C9D1D9");
+        var warnColor = isLight ? Color.Parse("#9A6700") : Color.Parse("#E5C07B");
         if (!result.Succeeded)
         {
             _diffPanel.Children.Add(DiffLine(string.IsNullOrWhiteSpace(result.Error)
-                ? Localization.Strings.T("GitDiff.LoadFailed") : result.Error!, Color.Parse("#E06C75")));
+                ? Localization.Strings.T("GitDiff.LoadFailed") : result.Error!, errColor));
             return;
         }
         if (string.IsNullOrEmpty(result.Output))
         {
-            _diffPanel.Children.Add(DiffLine(Localization.Strings.T("GitDiff.EmptyDiff"), Color.Parse("#8B949E")));
+            _diffPanel.Children.Add(DiffLine(Localization.Strings.T("GitDiff.EmptyDiff"), hunkColor));
         }
         else
         {
             foreach (var line in result.Output.Replace("\r\n", "\n").Split('\n'))
             {
-                var color = line.StartsWith('+') ? Color.Parse("#3FB950")
-                    : line.StartsWith('-') ? Color.Parse("#F85149")
-                    : line.StartsWith("@@") ? Color.Parse("#6E7681")
-                    : Color.Parse("#C9D1D9");
+                var color = line.StartsWith('+') ? addColor
+                    : line.StartsWith('-') ? errColor
+                    : line.StartsWith("@@") ? hunkColor
+                    : textColor;
                 _diffPanel.Children.Add(DiffLine(line, color));
             }
         }
         if (result.Truncated)
-            _diffPanel.Children.Add(DiffLine(Localization.Strings.T("GitDiff.Truncated"), Color.Parse("#E5C07B")));
+            _diffPanel.Children.Add(DiffLine(Localization.Strings.T("GitDiff.Truncated"), warnColor));
     }
 
     private static TextBlock DiffLine(string text, Color color) => new()
@@ -282,12 +292,20 @@ internal sealed partial class GitDiffDrawer : UserControl
 
     private async void CopyPathClick(object? sender, RoutedEventArgs e)
     {
-        if (_selectedPath is not null && SendPathRequested is not null) await SendPathRequested(_selectedPath);
+        if (_selectedPath is not null && SendPathRequested is not null)
+        {
+            await SendPathRequested(_selectedPath);
+            if (!IsPinned) CloseClick(this, new RoutedEventArgs());
+        }
     }
 
     private async void CopyDiffClick(object? sender, RoutedEventArgs e)
     {
-        if (_currentDiff is { Output.Length: > 0 } diff && SendDiffRequested is not null) await SendDiffRequested(diff.Output);
+        if (_currentDiff is { Output.Length: > 0 } diff && SendDiffRequested is not null)
+        {
+            await SendDiffRequested(diff.Output);
+            if (!IsPinned) CloseClick(this, new RoutedEventArgs());
+        }
     }
 
     private void OpenExternalClick(object? sender, RoutedEventArgs e)

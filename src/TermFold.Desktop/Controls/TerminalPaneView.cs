@@ -218,7 +218,7 @@ internal sealed class TerminalPaneView : Border
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = showHeaderActions,
             Opacity = 0.25,
-            Children = { _diagnoseButton, findButton, splitRightButton, splitDownButton, zoomButton, closeButton }
+            Children = { findButton, splitRightButton, splitDownButton, zoomButton, closeButton }
         };
 
         var headerActions = new StackPanel
@@ -226,7 +226,7 @@ internal sealed class TerminalPaneView : Border
             Orientation = Orientation.Horizontal,
             Spacing = 1,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { quickButtons, menuButton }
+            Children = { _diagnoseButton, quickButtons, menuButton }
         };
         headerChrome.PointerEntered += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 1.0; };
         headerChrome.PointerExited += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 0.25; };

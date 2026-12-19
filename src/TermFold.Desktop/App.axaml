@@ -213,5 +213,16 @@
       <Setter Property="MinWidth" Value="160"/>
       <Setter Property="MaxWidth" Value="280"/>
     </Style>
+
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource SurfaceElevated}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource SurfaceLine}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="BoxShadow" Value="0 6 18 0 #33000000"/>
+    </Style>
+    <Style Selector="Border.sftp-row:pointerover">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorFillTertiary}"/>
+    </Style>
   </Application.Styles>
 </Application>

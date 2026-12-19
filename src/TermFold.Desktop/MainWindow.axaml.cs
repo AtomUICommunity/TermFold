@@ -502,7 +502,30 @@ public sealed partial class MainWindow : Window
             // Terminal controls are detached on area.Children.Clear() during layout redraws, so
             // AttachedToVisualTree must re-attach the connection each time the control re-enters the tree;
             // _attachedTerminals ensures we only register one handler per session.
-            if (_attachedTerminals.Add(session.Id)) term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
+            if (_attachedTerminals.Add(session.Id))
+            {
+                term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
+                if (session.RestoredFromState && session.State == SessionStates.Running && OperatingSystem.IsWindows())
+                {
+                    var exeName = Path.GetFileNameWithoutExtension(session.Executable);
+                    if (exeName.Equals("pwsh", StringComparison.OrdinalIgnoreCase) || exeName.Equals("powershell", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await Task.Delay(350, _windowClosedCts.Token);
+                                var cols = Math.Max(20, term.Terminal.Cols);
+                                var rows = Math.Max(5, term.Terminal.Rows);
+                                connection.Resize(cols - 1, rows);
+                                await Task.Delay(30, _windowClosedCts.Token);
+                                connection.Resize(cols, rows);
+                            }
+                            catch { }
+                        });
+                    }
+                }
+            }
         }
         catch { _terminals.Remove(session.Id); throw; }
         return term;
@@ -1505,7 +1528,18 @@ public sealed partial class MainWindow : Window
             topLevel: owner ?? this);
         return result is DialogCode.Accepted;
     }
-    private void InspectorClick(object? s,RoutedEventArgs e) => C<Border>("Inspector").IsVisible = !C<Border>("Inspector").IsVisible;
+    private void InspectorClick(object? s, RoutedEventArgs e)
+    {
+        var inspector = C<Border>("Inspector");
+        var opening = !inspector.IsVisible;
+        if (opening && this.FindControl<Controls.SftpSidebarPanel>("SftpPanelControl") is { IsVisible: true } sftp)
+        {
+            _sftpDismissedSessionId = Session?.Id;
+            sftp.HidePanel();
+        }
+        inspector.IsVisible = opening;
+        if (!opening) FocusActiveTerminal();
+    }
     private void NoticeCloseRequest(object? sender, EventArgs e) => HideNotice();
     private async void RevealClick(object? s, RoutedEventArgs e) => await Guard(OpenWorkspaceFolderAsync);
     private string? ResolveWorkspaceDirectory()

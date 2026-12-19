@@ -23,8 +23,8 @@ public static class SftpService
             var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith("sftp>", StringComparison.Ordinal)) continue;
             // ls -la: drwxr-xr-x    2 user group   4096 Jan 01 12:00 name
-            var match = Regex.Match(line, @"^([\-dl])([rwxstST\-]{9})\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\d\d:\d\d\s+(.+)$");
-            if (!match.Success) match = Regex.Match(line, @"^([\-dl])([rwxstST\-]{9})\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\d{4}\s+(.+)$");
+            var match = Regex.Match(line, @"^([\-dl])([rwxstST\-\*]{9})[+@.]?\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(?:\d{1,2}:\d{2}|\d{4})\s+(.+)$");
+            if (!match.Success) match = Regex.Match(line, @"^([\-dl])([rwxstST\-\*]{9})[+@.]?\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$");
             if (!match.Success) continue;
             var name = match.Groups[4].Value.Trim();
             if (name is "." or "..") continue;
@@ -44,9 +44,11 @@ public static class SftpService
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false)
         };
-        foreach (var part in CommandLineParser.Split(hostSpec)) start.ArgumentList.Add(part);
+        start.ArgumentList.Add("-o");
+        start.ArgumentList.Add("BatchMode=yes");
         start.ArgumentList.Add("-b");
         start.ArgumentList.Add("-");
+        foreach (var part in CommandLineParser.Split(hostSpec)) start.ArgumentList.Add(part);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("sftp could not start.");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
@@ -60,6 +62,8 @@ public static class SftpService
             await process.WaitForExitAsync(cts.Token);
             var output = await stdout;
             var error = await stderr;
+            if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(output))
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"sftp exited with code {process.ExitCode}" : error.Trim());
             return string.IsNullOrWhiteSpace(output) ? error : output;
         }
         catch (OperationCanceledException)
@@ -75,8 +79,12 @@ public static class SftpService
     public static async Task<IReadOnlyList<SftpEntry>> ListAsync(string hostSpec, string remotePath, CancellationToken cancellationToken = default)
     {
         var safe = SanitizeBatchArg(remotePath);
-        var output = await RunBatchAsync(hostSpec, $"cd \"{safe}\"\nls -la\n", TimeSpan.FromSeconds(15), cancellationToken);
-        return ParseList(output);
+        var batch = safe is "" or "." ? "ls -la\n" : $"cd \"{safe}\"\nls -la\n";
+        var output = await RunBatchAsync(hostSpec, batch, TimeSpan.FromSeconds(15), cancellationToken);
+        var entries = ParseList(output);
+        if (entries.Count == 0 && output.Contains("Permission denied", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(output.Trim());
+        return entries;
     }
 
     public static Task UploadAsync(string hostSpec, string localPath, string remoteDirectory, CancellationToken cancellationToken = default)
@@ -84,6 +92,42 @@ public static class SftpService
 
     public static Task DownloadAsync(string hostSpec, string remotePath, string localPath, CancellationToken cancellationToken = default)
         => RunBatchAsync(hostSpec, $"get -r \"{SanitizeBatchArg(remotePath)}\" \"{SanitizeBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
+
+    public static async Task DownloadWithProgressAsync(
+        string hostSpec, string remotePath, string localPath,
+        IProgress<(long Bytes, double BytesPerSec)>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var sw = Stopwatch.StartNew();
+        var task = DownloadAsync(hostSpec, remotePath, localPath, cts.Token);
+        if (progress is not null)
+        {
+            while (!task.IsCompleted)
+            {
+                await Task.WhenAny(task, Task.Delay(250, cts.Token));
+                if (task.IsCompleted) break;
+                var bytes = MeasureLocalSize(localPath);
+                var secs = Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                progress.Report((bytes, bytes / secs));
+            }
+        }
+        await task;
+        var finalBytes = MeasureLocalSize(localPath);
+        progress?.Report((finalBytes, finalBytes / Math.Max(0.05, sw.Elapsed.TotalSeconds)));
+    }
+
+    private static long MeasureLocalSize(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) return new FileInfo(path).Length;
+            if (Directory.Exists(path))
+                return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+        }
+        catch { }
+        return 0;
+    }
 
     public static async Task<string> RunRemoteAsync(string hostSpec, string command, CancellationToken cancellationToken = default)
     {
@@ -106,6 +150,8 @@ public static class SftpService
             await process.WaitForExitAsync(cts.Token);
             var output = await stdout;
             var error = await stderr;
+            if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(output))
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"sftp exited with code {process.ExitCode}" : error.Trim());
             return string.IsNullOrWhiteSpace(output) ? error : output;
         }
         catch (OperationCanceledException)
@@ -117,12 +163,43 @@ public static class SftpService
 
     public static string SummarizeMetrics(string output)
     {
+        var (cpuPct, loadText, memUsed, memTotal) = ParseMetrics(output);
+        if (memTotal > 0)
+            return $"CPU {cpuPct}% (load {loadText}) · Mem {memUsed}/{memTotal} MB";
+        return loadText.Length > 0 ? $"load {loadText}" : output.Trim();
+    }
+
+    public static (int CpuPercent, string LoadText, int MemUsedMb, int MemTotalMb) ParseMetrics(string output)
+    {
         var lines = output.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var load = lines.FirstOrDefault(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3 && l.Contains('.', StringComparison.Ordinal));
-        var memTotal = lines.FirstOrDefault(l => l.StartsWith("Mem:", StringComparison.Ordinal));
-        var result = new List<string>();
-        if (load is not null) result.Add("load " + string.Join(' ', load.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(3)));
-        if (memTotal is not null) result.Add(memTotal);
-        return result.Count == 0 ? output.Trim() : string.Join(" · ", result);
+        var cores = 1;
+        var loadText = "";
+        double load1 = 0;
+        int memUsed = 0, memTotal = 0;
+        foreach (var line in lines)
+        {
+            if (int.TryParse(line, out var c) && c is > 0 and <= 1024 && loadText.Length == 0)
+            {
+                cores = c;
+                continue;
+            }
+            if (line.StartsWith("Mem:", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 3)
+                {
+                    int.TryParse(parts[1], out memTotal);
+                    int.TryParse(parts[2], out memUsed);
+                }
+                continue;
+            }
+            var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length >= 3 && double.TryParse(tokens[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out load1))
+            {
+                loadText = $"{tokens[0]} {tokens[1]} {tokens[2]}";
+            }
+        }
+        var cpuPct = (int)Math.Clamp(Math.Round(load1 / cores * 100.0), 0, 100);
+        return (cpuPct, loadText, memUsed, memTotal);
     }
 }

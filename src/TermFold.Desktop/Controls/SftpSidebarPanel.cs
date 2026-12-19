@@ -19,37 +19,88 @@ namespace TermFold.Desktop.Controls;
 internal sealed partial class SftpSidebarPanel : UserControl
 {
     private readonly LineEdit _pathInput;
+    private readonly ScrollViewer _listScroll;
     private readonly StackPanel _list;
     private readonly TextBlock _status;
-    private readonly TextBlock _metricsText;
+    private readonly StackPanel _metricsBox;
+    private readonly Border _cpuBarFill;
+    private readonly Border _memBarFill;
+    private readonly TextBlock _cpuValueText;
+    private readonly TextBlock _memValueText;
     private readonly CheckBox _metricsCheck;
+    private readonly AtomUI.Desktop.Controls.Button _downloadButton;
+    private readonly AtomUI.Desktop.Controls.Button _revealButton;
+    private readonly Avalonia.Threading.DispatcherTimer _metricsTimer;
+    private SftpEntry? _selectedEntry;
+    private Border? _selectedBorder;
+    private readonly List<(SftpEntry Entry, bool IsParent, Border Row)> _rows = new();
+    private int _selectedIndex = -1;
+    private string? _lastDownloadDir;
+    private string? _lastDownloadedPath;
     private string _hostSpec = "";
     private string _remotePath = ".";
     private bool _loading;
 
     public event Action? Closed;
+    public event Func<Task>? SyncDirectoryRequested;
 
     public SftpSidebarPanel()
     {
         AvaloniaXamlLoader.Load(this);
         _pathInput = this.FindControl<LineEdit>("PathInput")!;
+        _listScroll = this.FindControl<ScrollViewer>("ListScroll")!;
         _list = this.FindControl<StackPanel>("ListPanel")!;
         _status = this.FindControl<TextBlock>("StatusText")!;
-        _metricsText = this.FindControl<TextBlock>("MetricsText")!;
+        _metricsBox = this.FindControl<StackPanel>("MetricsBox")!;
+        _cpuBarFill = this.FindControl<Border>("CpuBarFill")!;
+        _memBarFill = this.FindControl<Border>("MemBarFill")!;
+        _cpuValueText = this.FindControl<TextBlock>("CpuValueText")!;
+        _memValueText = this.FindControl<TextBlock>("MemValueText")!;
         _metricsCheck = this.FindControl<CheckBox>("MetricsCheck")!;
+        _downloadButton = this.FindControl<AtomUI.Desktop.Controls.Button>("DownloadButton")!;
+        _revealButton = this.FindControl<AtomUI.Desktop.Controls.Button>("RevealButton")!;
+        _metricsTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _metricsTimer.Tick += async (_, _) => await RefreshMetricsAsync();
         _metricsCheck.IsCheckedChanged += (_, _) => MetricsChanged(this, new RoutedEventArgs());
         _pathInput.KeyDown += async (_, e) =>
         {
-            if (e.Key == Key.Enter) { e.Handled = true; await LoadAsync(_pathInput.Text ?? "."); }
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                await LoadAsync(_pathInput.Text ?? ".");
+                _listScroll.Focus();
+            }
+            else if (e.Key == Key.Down && _rows.Count > 0)
+            {
+                e.Handled = true;
+                SelectIndex(0);
+                _listScroll.Focus();
+            }
         };
+        _listScroll.AddHandler(KeyDownEvent, async (_, e) => await HandleListKeyDownAsync(e), Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseClick(this, new RoutedEventArgs());
+            }
+        }, RoutingStrategies.Tunnel);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, (_, e) =>
         {
-            e.DragEffects = e.DataTransfer.TryGetFiles() is { Length: > 0 } ? DragDropEffects.Copy : DragDropEffects.None;
+            var hasFiles = e.DataTransfer.TryGetFiles() is { Length: > 0 };
+            e.DragEffects = hasFiles ? DragDropEffects.Copy : DragDropEffects.None;
+            if (hasFiles && Content is Border root) root.BorderBrush = new SolidColorBrush(Color.Parse("#1677FF"));
             e.Handled = true;
+        });
+        AddHandler(DragDrop.DragLeaveEvent, (_, _) =>
+        {
+            if (Content is Border root) root.ClearValue(Border.BorderBrushProperty);
         });
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
+            if (Content is Border root) root.ClearValue(Border.BorderBrushProperty);
             var files = e.DataTransfer.TryGetFiles();
             if (files is null || files.Length == 0) return;
             e.Handled = true;
@@ -64,8 +115,12 @@ internal sealed partial class SftpSidebarPanel : UserControl
         {
             _hostSpec = hostSpec;
             _remotePath = ".";
-            _metricsText.Text = "";
+            _cpuValueText.Text = "";
+            _memValueText.Text = "";
+            _cpuBarFill.Width = 0;
+            _memBarFill.Width = 0;
         }
+        if (_metricsCheck.IsChecked == true && IsVisible) _ = RefreshMetricsAsync();
         _ = LoadAsync(_remotePath);
     }
 
@@ -93,20 +148,31 @@ internal sealed partial class SftpSidebarPanel : UserControl
     private void RenderEntries(IReadOnlyList<SftpEntry> entries)
     {
         _list.Children.Clear();
+        _rows.Clear();
+        _selectedIndex = -1;
+        _selectedEntry = null;
+        _selectedBorder = null;
+        _downloadButton.IsEnabled = false;
         if (_remotePath is not ("." or "/"))
         {
-            _list.Children.Add(BuildRow(new SftpEntry("..", true, 0, ""), parent: true));
+            var parentEntry = new SftpEntry("..", true, 0, "");
+            var row = BuildRow(parentEntry, parent: true);
+            _rows.Add((parentEntry, true, row));
+            _list.Children.Add(row);
         }
         foreach (var entry in entries)
         {
             var row = BuildRow(entry, parent: false);
+            _rows.Add((entry, false, row));
             _list.Children.Add(row);
         }
+        if (_rows.Count > 0) SelectIndex(0);
     }
 
     private Border BuildRow(SftpEntry entry, bool parent)
     {
-        var border = new Border { Padding = new Thickness(6, 4), CornerRadius = new CornerRadius(6) };
+        var border = new Border { Padding = new Thickness(6, 4), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
+        border.Classes.Add("sftp-row");
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
         grid.Children.Add(new PathIcon
         {
@@ -134,15 +200,22 @@ internal sealed partial class SftpSidebarPanel : UserControl
         border.Child = grid;
         border.PointerPressed += async (_, e) =>
         {
-            if (e.GetCurrentPoint(border).Properties.IsLeftButtonPressed && entry.IsDirectory)
+            if (!e.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+            _listScroll.Focus();
+            SelectEntry(parent ? null : entry, border);
+            if (entry.IsDirectory && (e.ClickCount >= 2 || parent))
+            {
                 await LoadAsync(parent ? ParentPath() : CombineRemote(_remotePath, entry.Name));
+                _listScroll.Focus();
+            }
         };
         border.ContextMenu = new ContextMenu
         {
             ItemsSource = new object[]
             {
                 MenuItem("Sftp.Refresh", () => _ = LoadAsync(_remotePath)),
-                MenuItem("Sftp.Download", () => _ = DownloadEntryAsync(entry))
+                MenuItem("Sftp.Download", () => _ = DownloadEntryAsync(entry)),
+                MenuItem("Sftp.CopyRemotePath", () => _ = CopyRemotePathAsync(entry))
             }
         };
         return border;
@@ -177,19 +250,156 @@ internal sealed partial class SftpSidebarPanel : UserControl
     {
         var top = TopLevel.GetTopLevel(this);
         if (top is null) return;
+        IStorageFolder? startFolder = null;
+        if (!string.IsNullOrWhiteSpace(_lastDownloadDir) && Directory.Exists(_lastDownloadDir))
+        {
+            try { startFolder = await top.StorageProvider.TryGetFolderFromPathAsync(_lastDownloadDir); } catch { }
+        }
         var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = Localization.Strings.T("Sftp.Download"), SuggestedFileName = entry.Name
+            Title = Localization.Strings.T("Sftp.Download"),
+            SuggestedFileName = entry.Name,
+            SuggestedStartLocation = startFolder
         });
         var local = file?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(local)) return;
+        _lastDownloadDir = Path.GetDirectoryName(local);
+        _revealButton.IsVisible = false;
         try
         {
-            _status.Text = Localization.Strings.T("Sftp.Downloading");
-            await SftpService.DownloadAsync(_hostSpec, CombineRemote(_remotePath, entry.Name), local);
-            _status.Text = Localization.Strings.F("Sftp.Downloaded", local);
+            _status.Text = $"{Localization.Strings.T("Sftp.Downloading")} -> {local}";
+            var progress = new Progress<(long Bytes, double BytesPerSec)>(p =>
+            {
+                _status.Text = $"{Localization.Strings.T("Sftp.Downloading")} ({FormatSize(p.Bytes)} · {FormatSize((long)p.BytesPerSec)}/s) -> {local}";
+            });
+            await SftpService.DownloadWithProgressAsync(_hostSpec, CombineRemote(_remotePath, entry.Name), local, progress);
+            var finalSize = File.Exists(local) ? new FileInfo(local).Length : entry.Size;
+            _lastDownloadedPath = local;
+            _revealButton.IsVisible = true;
+            _status.Text = $"{Localization.Strings.F("Sftp.Downloaded", local)} ({FormatSize(finalSize)})";
         }
         catch (Exception ex) { _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message); }
+    }
+
+    private async Task CopyRemotePathAsync(SftpEntry entry)
+    {
+        var top = TopLevel.GetTopLevel(this);
+        if (top?.Clipboard is null) return;
+        var remote = CombineRemote(_remotePath, entry.Name);
+        await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(top.Clipboard, remote);
+        _revealButton.IsVisible = false;
+        _status.Text = Localization.Strings.F("Sftp.CopiedPath", remote);
+    }
+
+    private void RevealClick(object? sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastDownloadedPath)) return;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{_lastDownloadedPath}\"");
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                System.Diagnostics.Process.Start("open", $"-R \"{_lastDownloadedPath}\"");
+            }
+            else
+            {
+                var dir = Path.GetDirectoryName(_lastDownloadedPath);
+                if (!string.IsNullOrWhiteSpace(dir)) System.Diagnostics.Process.Start("xdg-open", dir);
+            }
+        }
+        catch (Exception ex)
+        {
+            _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message);
+        }
+    }
+
+    private void SelectIndex(int index)
+    {
+        if (index < 0 || index >= _rows.Count) return;
+        var (entry, isParent, row) = _rows[index];
+        _selectedIndex = index;
+        SelectEntry(isParent ? null : entry, row);
+        row.BringIntoView();
+    }
+
+    private async Task HandleListKeyDownAsync(KeyEventArgs e)
+    {
+        if (_rows.Count == 0 && e.Key is not (Key.Left or Key.Back)) return;
+        switch (e.Key)
+        {
+            case Key.Up:
+                e.Handled = true;
+                SelectIndex(_selectedIndex <= 0 ? 0 : _selectedIndex - 1);
+                break;
+            case Key.Down:
+                e.Handled = true;
+                SelectIndex(_selectedIndex < 0 ? 0 : Math.Min(_rows.Count - 1, _selectedIndex + 1));
+                break;
+            case Key.Left:
+            case Key.Back:
+                if (_remotePath is not ("." or "/"))
+                {
+                    e.Handled = true;
+                    await LoadAsync(ParentPath());
+                    _listScroll.Focus();
+                }
+                break;
+            case Key.Right:
+                if (_selectedIndex >= 0 && _selectedIndex < _rows.Count)
+                {
+                    var (entry, isParent, _) = _rows[_selectedIndex];
+                    if (entry.IsDirectory)
+                    {
+                        e.Handled = true;
+                        await LoadAsync(isParent ? ParentPath() : CombineRemote(_remotePath, entry.Name));
+                        _listScroll.Focus();
+                    }
+                }
+                break;
+            case Key.Enter:
+                if (_selectedIndex >= 0 && _selectedIndex < _rows.Count)
+                {
+                    e.Handled = true;
+                    var (entry, isParent, _) = _rows[_selectedIndex];
+                    if (entry.IsDirectory)
+                    {
+                        await LoadAsync(isParent ? ParentPath() : CombineRemote(_remotePath, entry.Name));
+                        _listScroll.Focus();
+                    }
+                    else
+                    {
+                        await DownloadEntryAsync(entry);
+                        _listScroll.Focus();
+                    }
+                }
+                break;
+            case Key.Apps:
+            case Key.F10 when e.KeyModifiers.HasFlag(KeyModifiers.Shift):
+                if (_selectedIndex >= 0 && _selectedIndex < _rows.Count)
+                {
+                    e.Handled = true;
+                    _rows[_selectedIndex].Row.ContextMenu?.Open(_rows[_selectedIndex].Row);
+                }
+                break;
+        }
+    }
+
+    private void SelectEntry(SftpEntry? entry, Border rowBorder)
+    {
+        if (_selectedBorder is not null) _selectedBorder.Background = Brushes.Transparent;
+        _selectedEntry = entry;
+        _selectedBorder = rowBorder;
+        _selectedIndex = _rows.FindIndex(r => ReferenceEquals(r.Row, rowBorder));
+        rowBorder.Background = new SolidColorBrush(Color.FromArgb(40, 22, 119, 255));
+        _downloadButton.IsEnabled = entry is not null;
+    }
+
+    private async void DownloadClick(object? sender, RoutedEventArgs e)
+    {
+        if (_selectedEntry is { } entry) await DownloadEntryAsync(entry);
     }
 
     private async Task UploadFilesAsync(string[] paths)
@@ -207,9 +417,21 @@ internal sealed partial class SftpSidebarPanel : UserControl
     }
 
     private async void GoClick(object? sender, RoutedEventArgs e) => await LoadAsync(_pathInput.Text ?? ".");
+    private async void SyncDirClick(object? sender, RoutedEventArgs e)
+    {
+        if (SyncDirectoryRequested is not null) await SyncDirectoryRequested();
+    }
+
+    public void ShowStatus(string message) => _status.Text = message;
+    public void HidePanel()
+    {
+        _metricsTimer.Stop();
+        IsVisible = false;
+    }
+
     private void CloseClick(object? sender, RoutedEventArgs e)
     {
-        IsVisible = false;
+        HidePanel();
         Closed?.Invoke();
     }
 
@@ -226,12 +448,37 @@ internal sealed partial class SftpSidebarPanel : UserControl
 
     private async void MetricsChanged(object? sender, RoutedEventArgs e)
     {
-        if (_metricsCheck.IsChecked != true) { _metricsText.Text = ""; return; }
+        if (_metricsCheck.IsChecked != true)
+        {
+            _metricsTimer.Stop();
+            _metricsBox.IsVisible = false;
+            return;
+        }
+        _metricsBox.IsVisible = true;
+        _metricsTimer.Start();
+        await RefreshMetricsAsync();
+    }
+
+    private async Task RefreshMetricsAsync()
+    {
+        if (!IsVisible || _metricsCheck.IsChecked != true || string.IsNullOrWhiteSpace(_hostSpec)) return;
         try
         {
-            var output = await SftpService.RunRemoteAsync(_hostSpec, "cat /proc/loadavg; free -m");
-            _metricsText.Text = SftpService.SummarizeMetrics(output);
+            var output = await SftpService.RunRemoteAsync(_hostSpec, "nproc; cat /proc/loadavg; free -m");
+            var (cpuPct, loadText, memUsed, memTotal) = SftpService.ParseMetrics(output);
+            var barMaxWidth = _cpuBarFill.Parent is Border track && track.Bounds.Width > 20 ? track.Bounds.Width : 120.0;
+            _cpuBarFill.Width = Math.Max(4, barMaxWidth * cpuPct / 100.0);
+            _cpuBarFill.Background = new SolidColorBrush(Color.Parse(cpuPct >= 80 ? "#FF4D4F" : cpuPct >= 50 ? "#FAAD14" : "#52C41A"));
+            _cpuValueText.Text = $"{cpuPct}% ({loadText})";
+
+            var memPct = memTotal > 0 ? (int)Math.Clamp(Math.Round(memUsed * 100.0 / memTotal), 0, 100) : 0;
+            _memBarFill.Width = memTotal > 0 ? Math.Max(4, barMaxWidth * memPct / 100.0) : 0;
+            _memBarFill.Background = new SolidColorBrush(Color.Parse(memPct >= 85 ? "#FF4D4F" : memPct >= 65 ? "#FAAD14" : "#1677FF"));
+            _memValueText.Text = memTotal > 0 ? $"{memPct}% ({memUsed}/{memTotal}M)" : "--";
         }
-        catch (Exception ex) { _metricsText.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            _cpuValueText.Text = ex.Message;
+        }
     }
 }

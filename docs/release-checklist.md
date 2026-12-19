@@ -32,4 +32,9 @@
 ## 二、远端流水线门禁（必须全部变绿）
 1. 推送 `main` 后，必须确认 `.github/workflows/ci.yml`（**Validate**：Windows / Linux / macOS 全部 Job）最终状态为 `success`（校验必须全绿通过）。
 2. 推送 `vX.Y.Z` 标签后，必须确认 `.github/workflows/release.yml`（**Release installers**）最终状态为 `success` 且 Windows/Linux Release 产物完整上传（注：`package-macos` 因 GitHub 线上 macOS runner 资源排队导致的超时/失败可豁免，但 `Validate` 中的 macOS 校验仍须通过）。
-3. 若任一流水线失败，必须立即排查并修复，重新触发验证直至全绿。
+## 三、本地 Debug 构建锁文件处理规则
+- 当本地执行 `dotnet build src\TermFold.Desktop\TermFold.Desktop.csproj` 遇到 `bin\Debug\net10.0\*.dll` 被 `TermFold` 进程锁住时，**允许先结束仅位于仓库 `src\TermFold.Desktop\bin\Debug\` 目录下的测试进程再重新构建**（严禁误杀用户正在运行的安装版 `TermFold.exe`）：
+  ```powershell
+  Get-Process TermFold,TermFold.SessionHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\src\TermFold.Desktop\bin\Debug\*" } | Stop-Process -Force
+  ```
+

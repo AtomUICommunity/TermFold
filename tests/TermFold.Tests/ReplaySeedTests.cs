@@ -18,8 +18,8 @@ public sealed class ReplaySeedTests
         var seed = Seed("dir\r\nfile.txt\r\n" + Prompt, rows: 5);
         Assert.StartsWith("dir\r\nfile.txt\r\n", seed);
         Assert.Contains(ReplaySeed.RestoreMarker + " 2026-12-18 14:35", seed);
-        // From the bottom row one newline per row pushes everything into the scrollback, then home.
-        Assert.EndsWith("\u001b[9999;1H\n\n\n\n\n\u001b[H", seed);
+        // Scroll old output into scrollback, clear only the visible screen (keeping scrollback), then home.
+        Assert.EndsWith("\u001b[9999;1H\n\n\n\n\n\u001b[2J\u001b[H", seed);
     }
 
     [Fact]

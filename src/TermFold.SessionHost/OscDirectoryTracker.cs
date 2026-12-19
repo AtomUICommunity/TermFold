@@ -13,9 +13,10 @@ internal readonly record struct OscObservation(
     int? CommandExitCode = null,
     bool Attention = false,
     string? Notice = null,
-    string? AgentKind = null)
+    string? AgentKind = null,
+    string? RemoteDirectory = null)
 {
-    public bool HasAny => Directory is not null || Title is not null || AgentState is not null || CommandExitCode.HasValue || Attention
+    public bool HasAny => Directory is not null || RemoteDirectory is not null || Title is not null || AgentState is not null || CommandExitCode.HasValue || Attention
         || Notice is not null || AgentKind is not null;
 }
 
@@ -85,7 +86,8 @@ internal sealed class OscDirectoryTracker
             n.CommandExitCode ?? (n.AgentState == AgentStates.Working ? null : current.CommandExitCode),
             current.Attention || n.Attention,
             n.Notice ?? current.Notice,
-            n.AgentKind ?? current.AgentKind);
+            n.AgentKind ?? current.AgentKind,
+            n.RemoteDirectory ?? current.RemoteDirectory);
     }
 
     private State BeginOsc()
@@ -117,6 +119,8 @@ internal sealed class OscDirectoryTracker
             if (TryParseLocalDirectory(text[2..], out var directory)) return new OscObservation(Directory: directory);
             if (!string.IsNullOrWhiteSpace(_wslDistro) && TryParseWslDirectory(text[2..], _wslDistro, out directory))
                 return new OscObservation(Directory: directory);
+            if (TryParseRemoteUnixDirectory(text[2..], out var remoteDir))
+                return new OscObservation(RemoteDirectory: remoteDir);
             return null;
         }
         if (text.StartsWith("9;9;", StringComparison.Ordinal))
@@ -246,6 +250,20 @@ internal sealed class OscDirectoryTracker
             : Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") is { Length: > 0 } envDistro ? envDistro.Trim() : "Ubuntu";
         var tail = path.Trim('/').Replace('/', '\\');
         windowsPath = tail.Length == 0 ? $@"\\wsl$\{distroName}" : $@"\\wsl$\{distroName}\{tail}";
+        return true;
+    }
+
+    public static bool TryParseRemoteUnixDirectory(string uri, out string directory)
+    {
+        directory = "";
+        if (uri.Length is 0 or > MaxPayload) return false;
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile) return false;
+        string unixPath;
+        try { unixPath = Uri.UnescapeDataString(parsed.AbsolutePath); }
+        catch { return false; }
+        if (!unixPath.StartsWith('/') || unixPath.StartsWith("//", StringComparison.Ordinal) || unixPath.Contains('\0'))
+            return false;
+        directory = unixPath;
         return true;
     }
 
