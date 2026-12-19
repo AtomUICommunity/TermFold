@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -774,6 +774,9 @@ namespace Iciclecreek.Terminal
 
         /// <inheritdoc cref="TerminalView.SelectCommandOutput"/>
         public bool SelectCommandOutput(int bufferRow) => _terminalView?.SelectCommandOutput(bufferRow) ?? false;
+
+        /// <inheritdoc cref="TerminalView.BufferRowAtY"/>
+        public int BufferRowAtY(double y) => _terminalView?.BufferRowAtY(y) ?? 0;
 
         /// <inheritdoc cref="TerminalView.VisibleMarks"/>
         public IReadOnlyList<TerminalView.VisibleMark> VisibleMarks

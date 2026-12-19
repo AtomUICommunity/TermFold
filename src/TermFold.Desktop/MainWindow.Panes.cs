@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using AtomUI;
 using AtomUI.Controls;
 using AtomUI.Desktop.Controls;
@@ -550,6 +550,10 @@ public sealed partial class MainWindow
                     ClearScreen: () => { if (_terminals.TryGetValue(id, out var t)) t.ClearScreen(); },
                     CopyLastOutputAsync: () => Guard(() => CopyLastCommandOutputAsync(id)),
                     RerunLastCommandAsync: () => Guard(() => RerunLastCommandAsync(id)),
+                    CopyBlockOutputAsync: block => Guard(() => CopyLastCommandOutputAsync(id, block)),
+                    CopyBlockCommandAndOutputAsync: block => Guard(() => CopyCommandAndOutputAsync(id, block)),
+                    RerunBlockCommandAsync: block => Guard(() => RerunLastCommandAsync(id, block)),
+                    ViewBlockOutputAsync: block => Guard(() => ShowCommandBlockViewerAsync(id, block)),
                     ExplainErrorAsync: () => Guard(() => ExplainLastErrorAsync(id)),
                     DuplicateAsync: () => Guard(DuplicateSessionAsync),
                     Find: OpenTerminalFind,

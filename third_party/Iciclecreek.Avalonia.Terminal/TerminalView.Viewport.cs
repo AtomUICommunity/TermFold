@@ -373,6 +373,10 @@ namespace Iciclecreek.Terminal
             return true;
         }
 
+        /// <summary>The absolute buffer row under a Y coordinate in the view's own space.</summary>
+        public int BufferRowAtY(double y)
+            => _charHeight > 0 ? _terminal.Buffer.ViewportY + PointerRow(y) : _terminal.Buffer.ViewportY;
+
         /// <summary>Scrolls to the nearest prompt below what is on screen.</summary>
         /// <returns>False when there is no later prompt.</returns>
         public bool ScrollToNextPrompt()

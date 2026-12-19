@@ -475,7 +475,7 @@ public sealed partial class MainWindow : Window
             if (e.NewState != XTerm.Common.ShellState.Prompt || e.OldState != XTerm.Common.ShellState.Running) return;
             try
             {
-                var command = TerminalCommandBlock.LastCommandText(term.Terminal);
+                var command = TerminalCommandBlocks.LastCommandText(term.Terminal);
                 if (command is { Length: > 0 and <= 4000 } && !CommandTemplateEngine.IsSensitiveCommand(command))
                 {
                     var projectId = session.ProjectId;
@@ -2303,6 +2303,9 @@ public sealed partial class MainWindow : Window
             case "terminal.clear-screen": RunTerminal(terminal => terminal.ClearScreen()); break;
             case "terminal.previous-prompt": RunTerminal(terminal => terminal.ScrollToPreviousPrompt()); break;
             case "terminal.next-prompt": RunTerminal(terminal => terminal.ScrollToNextPrompt()); break;
+            case "Terminal.CopyLastCommandOutput":
+            case "terminal.copy-last-command-output":
+                if (Session is { } outputSession) await CopyLastCommandOutputAsync(outputSession.Id); break;
             case "workspace.new": await NewWorkspaceAsync(); break;
             case "pane.split-vertical": await CreateShellAsync("vertical"); break;
             case "pane.split-horizontal": await CreateShellAsync("horizontal"); break;

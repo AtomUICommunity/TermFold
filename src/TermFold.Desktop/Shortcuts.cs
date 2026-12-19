@@ -1,4 +1,4 @@
-using Avalonia.Input;
+﻿using Avalonia.Input;
 using TermFold.Data;
 
 namespace TermFold.Desktop;
@@ -83,6 +83,7 @@ internal static class ShortcutMap
         new("terminal.clear-screen", "清屏", Key.K, Ctrl | Shift),
         new("terminal.previous-prompt", "跳到上一条命令", Key.Up, Ctrl | Shift),
         new("terminal.next-prompt", "跳到下一条命令", Key.Down, Ctrl | Shift),
+        new("Terminal.CopyLastCommandOutput", "复制命令块的完整输出", Key.O, Ctrl | Shift),
         new("palette.open", "命令面板", Key.P, Ctrl | Shift),
         new("terminal.search", "搜索终端记录", Key.F, Ctrl | Shift),
         new("folder.open", "在资源管理器中打开当前目录", Key.E, Ctrl | Shift),
@@ -166,7 +167,7 @@ internal static class ShortcutMap
         || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
         || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
         || command.Id == "terminal.clear-screen"
-        || command.Id is "terminal.previous-prompt" or "terminal.next-prompt" or "git.diff"
+        || command.Id is "terminal.previous-prompt" or "terminal.next-prompt" or "Terminal.CopyLastCommandOutput" or "git.diff"
         || command.Id.StartsWith("terminal.zoom-", StringComparison.Ordinal)
         || command.Id.StartsWith("window.opacity-", StringComparison.Ordinal)));
 

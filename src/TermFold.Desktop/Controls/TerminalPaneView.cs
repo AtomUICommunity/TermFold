@@ -1,4 +1,4 @@
-using AtomUI;
+﻿using AtomUI;
 using AtomUI.Controls;
 using AtomUI.Desktop.Controls;
 using AtomUI.Icons.AntDesign;
@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Iciclecreek.Terminal;
+using TermFold.Data;
 using TermFold.Protocol;
 
 namespace TermFold.Desktop.Controls;
@@ -30,6 +31,10 @@ internal sealed record TerminalPaneActions(
     Action ClearScreen,
     Func<Task> CopyLastOutputAsync,
     Func<Task> RerunLastCommandAsync,
+    Func<TerminalCommandBlock?, Task> CopyBlockOutputAsync,
+    Func<TerminalCommandBlock?, Task> CopyBlockCommandAndOutputAsync,
+    Func<TerminalCommandBlock?, Task> RerunBlockCommandAsync,
+    Func<TerminalCommandBlock?, Task> ViewBlockOutputAsync,
     Func<Task> ExplainErrorAsync,
     Func<Task> DuplicateAsync,
     Action Find,
@@ -50,6 +55,7 @@ internal sealed class TerminalPaneView : Border
     private readonly Button _diagnoseButton;
     public LineEdit TitleEditor { get; }
     public Control ContentControl { get; }
+    private Point? _lastPressed;
     /// <summary>The header bar: dragging it moves the pane (see MainWindow.PaneDrag).</summary>
     public Border HeaderChrome { get; }
 
@@ -308,10 +314,23 @@ internal sealed class TerminalPaneView : Border
         pasteItem.Click += async (_, _) => { actions.Activate(); await actions.PasteAsync(); };
         var clearItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.ClearScreen"), Icon = ThemeTokens.Icon(AntDesignIconKind.ClearOutlined) };
         clearItem.Click += (_, _) => { actions.Activate(); actions.ClearScreen(); };
+        TerminalCommandBlock? ResolveBlock()
+        {
+            if (ContentControl is TerminalControl control && control.Terminal is { } terminal && _lastPressed is { } pressed
+                && this.TranslatePoint(pressed, control) is { } local)
+                return TerminalCommandBlocks.BlockAt(terminal, control.BufferRowAtY(local.Y));
+            if (ContentControl is TerminalControl fallback && fallback.Terminal is { } xt)
+                return TerminalCommandBlocks.BlockAt(xt);
+            return null;
+        }
         var copyLastOutputItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.CopyLastOutput"), Icon = ThemeTokens.Icon(AntDesignIconKind.CopyOutlined) };
-        copyLastOutputItem.Click += async (_, _) => { actions.Activate(); await actions.CopyLastOutputAsync(); };
+        copyLastOutputItem.Click += async (_, _) => { actions.Activate(); await actions.CopyBlockOutputAsync(ResolveBlock()); };
+        var copyCommandAndOutputItem = new MenuItem { Header = Localization.Strings.T("Block.CopyCommandAndOutput"), Icon = ThemeTokens.Icon(AntDesignIconKind.CopyOutlined) };
+        copyCommandAndOutputItem.Click += async (_, _) => { actions.Activate(); await actions.CopyBlockCommandAndOutputAsync(ResolveBlock()); };
         var rerunLastItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RerunLastCommand"), Icon = ThemeTokens.Icon(AntDesignIconKind.ReloadOutlined) };
-        rerunLastItem.Click += async (_, _) => { actions.Activate(); await actions.RerunLastCommandAsync(); };
+        rerunLastItem.Click += async (_, _) => { actions.Activate(); await actions.RerunBlockCommandAsync(ResolveBlock()); };
+        var viewBlockItem = new MenuItem { Header = Localization.Strings.T("Block.OpenInViewer"), Icon = ThemeTokens.Icon(AntDesignIconKind.EyeOutlined) };
+        viewBlockItem.Click += async (_, _) => { actions.Activate(); await actions.ViewBlockOutputAsync(ResolveBlock()); };
         var explainErrorItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.ExplainError"), Icon = ThemeTokens.Icon(AntDesignIconKind.MedicineBoxOutlined) };
         explainErrorItem.Click += async (_, _) => { actions.Activate(); await actions.ExplainErrorAsync(); };
         var findItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Find"), Icon = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined) };
@@ -366,7 +385,15 @@ internal sealed class TerminalPaneView : Border
             markerMenu.Items.Add(item);
         }
 
-        var menuItems = new List<object> { copyItem, pasteItem, clearItem, copyLastOutputItem, rerunLastItem, explainErrorItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
+        menu.Opening += (_, _) =>
+        {
+            var block = ResolveBlock();
+            copyLastOutputItem.IsVisible = block is { OutputText.Length: > 0 };
+            copyCommandAndOutputItem.IsVisible = block is not null;
+            rerunLastItem.IsVisible = !string.IsNullOrWhiteSpace(block?.CommandText);
+            viewBlockItem.IsVisible = block is not null;
+        };
+        var menuItems = new List<object> { copyItem, pasteItem, clearItem, copyLastOutputItem, copyCommandAndOutputItem, rerunLastItem, viewBlockItem, explainErrorItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
         _restoreTitleItem = new MenuItem
         {
             Header = Localization.Strings.T("Pane.Menu.RestoreTitle"),
@@ -388,6 +415,7 @@ internal sealed class TerminalPaneView : Border
         menuButton.Click += (_, _) => { actions.Activate(); menu.Open(this); };
         AddHandler(PointerPressedEvent, (_, e) =>
         {
+            _lastPressed = e.GetPosition(this);
             actions.Activate();
             if (session.State == SessionStates.Exited && e.Source is Visual source
                 && source != TitleEditor && !TitleEditor.IsVisualAncestorOf(source)

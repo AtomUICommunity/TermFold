@@ -1,10 +1,68 @@
+using TermFold.Data;
 using XTerm.Common;
 
 namespace TermFold.Desktop;
 
-/// <summary>Finds the latest OSC 133 command block in the terminal buffer.</summary>
-internal static class TerminalCommandBlock
+/// <summary>Adapts XTerm's OSC 133 marked buffer lines to <see cref="CommandBlockExtractor"/>.</summary>
+internal static class TerminalCommandBlocks
 {
+    public static IReadOnlyList<CommandBlockLine> ReadLines(XTerm.Terminal? terminal)
+    {
+        if (terminal is null) return [];
+        try
+        {
+            var lines = terminal.Buffer.Lines;
+            var result = new List<CommandBlockLine>(lines.Length);
+            for (var index = 0; index < lines.Length; index++)
+            {
+                var line = lines[index];
+                if (line is null)
+                {
+                    result.Add(new CommandBlockLine(""));
+                    continue;
+                }
+                var text = line.TranslateToString(trimRight: true) ?? "";
+                bool prompt = false, commandStart = false, executed = false, finished = false;
+                var column = 0;
+                int? exitCode = null;
+                if (line.HasMarks)
+                {
+                    foreach (var mark in line.Marks)
+                    {
+                        switch (mark.Kind)
+                        {
+                            case ShellIntegrationMark.PromptStart: prompt = true; break;
+                            case ShellIntegrationMark.CommandStart:
+                                commandStart = true;
+                                if (mark.Column > column) column = mark.Column;
+                                break;
+                            case ShellIntegrationMark.CommandExecuted: executed = true; break;
+                            case ShellIntegrationMark.CommandFinished:
+                                finished = true;
+                                if (mark.ExitCode is { } code) exitCode = code;
+                                break;
+                        }
+                    }
+                }
+                result.Add(new CommandBlockLine(text, prompt, commandStart, column, executed, finished, exitCode));
+            }
+            return result;
+        }
+        catch { return []; }
+    }
+
+    public static IReadOnlyList<TerminalCommandBlock> AllBlocks(XTerm.Terminal? terminal) =>
+        CommandBlockExtractor.ExtractAll(ReadLines(terminal));
+
+    public static TerminalCommandBlock? BlockAt(XTerm.Terminal? terminal, int? row = null) =>
+        CommandBlockExtractor.FindAtOrNearest(ReadLines(terminal), row);
+
+    public static TerminalCommandBlock? LastCompletedBlock(XTerm.Terminal? terminal)
+    {
+        var blocks = AllBlocks(terminal);
+        return CommandBlockExtractor.FindMostRecentCompleted(blocks) ?? (blocks.Count > 0 ? blocks[^1] : null);
+    }
+
     public static int? LastExecutedRow(XTerm.Terminal? terminal)
     {
         if (terminal is null) return null;
@@ -24,6 +82,8 @@ internal static class TerminalCommandBlock
 
     public static string? LastCommandText(XTerm.Terminal? terminal)
     {
+        var block = BlockAt(terminal);
+        if (!string.IsNullOrEmpty(block?.CommandText)) return block.CommandText;
         var executed = LastExecutedRow(terminal);
         if (terminal is null || executed is null) return null;
         try
