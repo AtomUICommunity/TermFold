@@ -420,7 +420,6 @@ internal sealed class HostedSession
                 var triggerEvents = _triggerMatcher?.Observe(buffer.AsSpan(0, read), now);
                 lock (_gate)
                 {
-                    var heuristicChanged = false;
                     var triggerChanged = false;
                     if (triggerEvents is { Count: > 0 })
                     {
@@ -481,7 +480,6 @@ internal sealed class HostedSession
                     {
                         _agentState = heuristicState;
                         _stateSource = "heuristic";
-                        heuristicChanged = true;
                         if (heuristicState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
                     }
                     if (reported.CommandExitCode.HasValue) _lastCommandExitCode = reported.CommandExitCode;
@@ -495,7 +493,7 @@ internal sealed class HostedSession
                     if (reported.AgentKind is not null) _agentKind = reported.AgentKind;
                     var limitChanged = limit is not null && limit != _usageLimit;
                     if (limitChanged) _usageLimit = limit;
-                    if (dirChanged || reported.HasAny || limitChanged || heuristicChanged || triggerChanged)
+                    if (dirChanged || reported.HasAny || limitChanged || triggerChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }

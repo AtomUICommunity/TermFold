@@ -115,7 +115,9 @@ internal sealed class OscDirectoryTracker
         {
             // OSC 7 carries the working directory: file://host/path.
             if (TryParseLocalDirectory(text[2..], out var directory)) return new OscObservation(Directory: directory);
-            return TryParseWslDirectory(text[2..], _wslDistro, out directory) ? new OscObservation(Directory: directory) : null;
+            if (!string.IsNullOrWhiteSpace(_wslDistro) && TryParseWslDirectory(text[2..], _wslDistro, out directory))
+                return new OscObservation(Directory: directory);
+            return null;
         }
         if (text.StartsWith("9;9;", StringComparison.Ordinal))
         {
@@ -250,6 +252,7 @@ internal sealed class OscDirectoryTracker
     public static bool TryParseWslDirectory(string uri, string? distro, out string directory)
     {
         directory = "";
+        if (!OperatingSystem.IsWindows()) return false;
         if (uri.Length is 0 or > MaxPayload) return false;
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile) return false;
         string unixPath;

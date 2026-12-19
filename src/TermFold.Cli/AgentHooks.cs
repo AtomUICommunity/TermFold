@@ -136,7 +136,7 @@ internal static class AgentHooks
     /// Adds (or removes) <see cref="CodexNotifyLine"/> in Codex's config.toml. A top-level key has to come before
     /// the first [table]. An existing notify program that is not TermFold's is left alone: Codex takes one.
     /// </summary>
-    public static int InstallCodexNotify(string path, bool preview, bool uninstall)
+    public static int InstallCodexNotify(string path, bool preview, bool uninstall, bool chainExisting = false)
     {
         var existing = File.Exists(path) ? File.ReadAllText(path) : "";
         var newline = existing.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
@@ -153,6 +153,11 @@ internal static class AgentHooks
             var original = TermFold.Data.AgentIntegration.UnwrapCodexChain(lines[notifyAt]);
             if (original is { Count: > 0 }) lines[notifyAt] = TermFold.Data.AgentIntegration.FormatTomlArray(original);
             else lines.RemoveAt(notifyAt);
+        }
+        else if (notifyAt >= 0 && !ours && !chainExisting)
+        {
+            Console.Error.WriteLine($"{path} already sets notify to another program; refusing to replace:\n  {lines[notifyAt].Trim()}");
+            return 1;
         }
         else if (notifyAt >= 0 && !ours)
         {
