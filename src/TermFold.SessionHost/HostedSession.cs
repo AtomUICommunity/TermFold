@@ -43,6 +43,8 @@ internal sealed class HostedSession
     private readonly Task _pump;
     private int _ptyDisposed;
     private readonly OscDirectoryTracker _directories = new();
+    private readonly AgentHeuristicTracker _heuristic = new();
+    private readonly CancellationTokenSource _heuristicStop = new();
     private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
     public LaunchSpec Launch { get; private set; }
 
@@ -70,6 +72,31 @@ internal sealed class HostedSession
         _pty.ProcessExited += (_, _) => _processExited.TrySetResult();
         if (_pty.HasExited) _processExited.TrySetResult();
         _pump = Task.Run(PumpAsync);
+        _ = Task.Run(HeuristicLoopAsync);
+    }
+
+    private async Task HeuristicLoopAsync()
+    {
+        try
+        {
+            while (!_heuristicStop.IsCancellationRequested)
+            {
+                await Task.Delay(500, _heuristicStop.Token);
+                var now = DateTimeOffset.UtcNow;
+                lock (_gate)
+                {
+                    if (_exitCode.HasValue || _stateSource == "hook") continue;
+                    var suggested = _heuristic.Evaluate(now);
+                    if (suggested is null || suggested == _agentState) continue;
+                    _agentState = suggested;
+                    _stateSource = "heuristic";
+                    if (suggested == AgentStates.Blocked) _attentionAt = now;
+                    _changed(InfoLocked());
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _log.Write($"heuristic loop: {ex.GetType().Name}"); }
     }
 
     public SessionInfo Info { get { lock (_gate) return InfoLocked(); } }
@@ -95,6 +122,7 @@ internal sealed class HostedSession
             // "keep" updates the agent identity or the notice without changing the state.
             if (agentState != "keep")
             {
+                _heuristic.MarkHookState();
                 _agentState = AgentStates.Parse(agentState) ?? agentState;
                 _stateSource = stateSource ?? "hook";
                 if (attentionAt.HasValue) _attentionAt = attentionAt;
@@ -131,6 +159,7 @@ internal sealed class HostedSession
             _noticeAt = DateTimeOffset.UtcNow;
             if (attention)
             {
+                _heuristic.MarkExternalState(_noticeAt ?? DateTimeOffset.UtcNow);
                 _agentState = AgentStates.Blocked;
                 _stateSource = "notify";
                 _attentionAt = _noticeAt;
@@ -366,8 +395,11 @@ internal sealed class HostedSession
                 // OSC 7 is observed before publishing so restart and restore use the latest directory.
                 var reported = _directories.FeedAll(buffer.AsSpan(0, read));
                 var limit = FindUsageLimit(buffer.AsSpan(0, read));
+                var now = DateTimeOffset.UtcNow;
+                var heuristicState = _heuristic.OnOutput(buffer.AsSpan(0, read), now);
                 lock (_gate)
                 {
+                    var heuristicChanged = false;
                     var frame = new OutputFrame(_offset, buffer.AsSpan(0, read).ToArray());
                     _offset += read;
                     _replay.AddLast(frame);
@@ -401,6 +433,14 @@ internal sealed class HostedSession
                         _agentState = reported.AgentState;
                         _stateSource = "osc";
                         if (reported.AgentState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
+                        if (reported.AgentState == AgentStates.Idle) _heuristic.OnPrompt(now);
+                    }
+                    else if (heuristicState is not null && _stateSource != "hook" && heuristicState != _agentState)
+                    {
+                        _agentState = heuristicState;
+                        _stateSource = "heuristic";
+                        heuristicChanged = true;
+                        if (heuristicState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
                     }
                     if (reported.CommandExitCode.HasValue) _lastCommandExitCode = reported.CommandExitCode;
                     if (reported.Attention)
@@ -413,7 +453,7 @@ internal sealed class HostedSession
                     if (reported.AgentKind is not null) _agentKind = reported.AgentKind;
                     var limitChanged = limit is not null && limit != _usageLimit;
                     if (limitChanged) _usageLimit = limit;
-                    if (dirChanged || reported.HasAny || limitChanged)
+                    if (dirChanged || reported.HasAny || limitChanged || heuristicChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }
@@ -422,6 +462,7 @@ internal sealed class HostedSession
         catch (Exception ex) { _log.Write($"PTY reader {Launch.Id}: {ex}"); }
         finally
         {
+            _heuristicStop.Cancel();
             // EOF is not itself exit. Reap with a deadline: a detached grandchild may keep the PTY
             // slave open forever, and the session must still become "exited" instead of staying running.
             try

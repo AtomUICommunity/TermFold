@@ -67,6 +67,7 @@ public sealed class TermFoldStore : IProjectStore
             command.ExecuteNonQuery();
         }
         SeedResumeTemplates(db, tx);
+        SeedDetectedAgentPresets(db, tx);
         tx.Commit();
     }
 
@@ -89,6 +90,16 @@ public sealed class TermFoldStore : IProjectStore
         Put(db, tx, "settings", "default", settings);
     }
 
+    private static void SeedDetectedAgentPresets(SqliteConnection db, SqliteTransaction tx)
+    {
+        var existing = ReadAll<ToolProfile>(db, tx, "tool").Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in BuiltInAgentPresets)
+        {
+            if (existing.Contains(preset.Id) || !AgentIntegration.IsOnPath(preset.Executable)) continue;
+            Put(db, tx, "tool", preset.Id, CloneTool(preset));
+        }
+    }
+
     /// <summary>The placeholder TermFold replaces with the agent's own session id when it resumes a terminal.</summary>
     /// <remarks>Same text as TermFold.Protocol.AgentResume.Placeholder, which the host fills in.</remarks>
     public const string AgentSessionPlaceholder = "${agentSessionId}";
@@ -105,17 +116,43 @@ public sealed class TermFoldStore : IProjectStore
         _ => null
     };
 
-    public static IReadOnlyList<ToolProfile> CreateDefaultTools() => new List<ToolProfile>
+    public static IReadOnlyList<ToolProfile> CreateDefaultTools(string? pathOverride = null)
     {
-        OperatingSystem.IsWindows()
-            ? new() { Id = "powershell", Name = "PowerShell", Executable = "pwsh", Color = "#5391FE", Arguments = new() { "-NoLogo" } }
-            : new() { Id = "bash", Name = "Bash", Executable = "bash", Color = "#5391FE" },
-        OperatingSystem.IsWindows()
-            ? new() { Id = "cmd", Name = "CMD", Executable = "cmd", Color = "#B7BEC8" }
-            : new() { Id = "sh", Name = "Shell", Executable = "sh", Color = "#B7BEC8" },
-        new() { Id = "claude", Name = "Claude Code", Executable = "claude", Color = "#D69576", ResumeArguments = DefaultResumeArguments("claude")! },
-        new() { Id = "codex", Name = "Codex", Executable = "codex", Color = "#74C6A4", ResumeArguments = DefaultResumeArguments("codex")! },
-        new() { Id = "custom", Name = "Custom", Executable = "", Color = "#AC8BE8" }
+        var tools = new List<ToolProfile>
+        {
+            OperatingSystem.IsWindows()
+                ? new() { Id = "powershell", Name = "PowerShell", Executable = "pwsh", Color = "#5391FE", Arguments = new() { "-NoLogo" } }
+                : new() { Id = "bash", Name = "Bash", Executable = "bash", Color = "#5391FE" },
+            OperatingSystem.IsWindows()
+                ? new() { Id = "cmd", Name = "CMD", Executable = "cmd", Color = "#B7BEC8" }
+                : new() { Id = "sh", Name = "Shell", Executable = "sh", Color = "#B7BEC8" },
+            new() { Id = "claude", Name = "Claude Code", Executable = "claude", Color = "#D69576", ResumeArguments = DefaultResumeArguments("claude")! },
+            new() { Id = "codex", Name = "Codex", Executable = "codex", Color = "#74C6A4", ResumeArguments = DefaultResumeArguments("codex")! },
+            new() { Id = "custom", Name = "Custom", Executable = "", Color = "#AC8BE8" }
+        };
+        foreach (var preset in BuiltInAgentPresets)
+        {
+            if (AgentIntegration.IsOnPath(preset.Executable, pathOverride))
+                tools.Insert(tools.Count - 1, CloneTool(preset));
+        }
+        return tools;
+    }
+
+    /// <summary>Additional coding-agent presets activated when their executable is found on PATH.</summary>
+    public static IReadOnlyList<ToolProfile> BuiltInAgentPresets { get; } = new List<ToolProfile>
+    {
+        new() { Id = "gemini", Name = "Gemini CLI", Executable = "gemini", Color = "#4E8CFF" },
+        new() { Id = "opencode", Name = "OpenCode", Executable = "opencode", Color = "#F5A623" },
+        new() { Id = "aider", Name = "Aider", Executable = "aider", Color = "#7ED321" },
+        new() { Id = "copilot", Name = "Copilot CLI", Executable = "copilot", Color = "#A78BFA" }
+    };
+
+    private static ToolProfile CloneTool(ToolProfile tool) => new()
+    {
+        Id = tool.Id, Name = tool.Name, Executable = tool.Executable, Arguments = tool.Arguments.ToList(),
+        ResumeArguments = tool.ResumeArguments.ToList(), Environment = new Dictionary<string, string>(tool.Environment),
+        Color = tool.Color, RegionCheckEnabled = tool.RegionCheckEnabled,
+        AllowedRegions = tool.AllowedRegions?.ToList()
     };
 
     public IReadOnlyList<ProjectProfile> LoadProjects() => Load<ProjectProfile>("project").OrderByDescending(p => p.IsFavorite).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();

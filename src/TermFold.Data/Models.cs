@@ -135,6 +135,8 @@ public sealed class AppSettings
     public bool FlashTaskbarOnAttention { get; set; } = true;
     /// <summary>Show system notifications when a background terminal needs attention or finishes.</summary>
     public bool SystemNotifications { get; set; } = true;
+    /// <summary>Play a system sound when a background terminal needs attention.</summary>
+    public bool PlaySoundOnAttention { get; set; }
     /// <summary>How next/previous workspace switch: a held preview panel in recent order or sidebar order, or at once.</summary>
     public string WorkspaceSwitcher { get; set; } = WorkspaceSwitcherModes.Mru;
     /// <summary>Next/previous workspace also step into the workspaces of other projects.</summary>

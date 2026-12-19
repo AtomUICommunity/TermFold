@@ -192,6 +192,8 @@ public sealed partial class MainWindow
         var sessionTab = d.AddTab(T("Settings.Tab.Session"));
         var networkTab = d.AddTab(T("Settings.Tab.Network"));
         var advancedTab = d.AddTab(T("Settings.Tab.Advanced"));
+        var agentTab = d.AddTab(T("Settings.Tab.Agents"));
+        PopulateAgentIntegrationTab(agentTab);
 
         // General: what most people change once, first.
         generalTab.Group(T("Settings.Group.Language"));
@@ -350,6 +352,7 @@ public sealed partial class MainWindow
         var inAppNotices = notifyTab.Check(T("Settings.InAppWorkspaceNotices"), _settings.InAppWorkspaceNotices);
         var systemNotifications = notifyTab.Check(T("Settings.SystemNotifications"), _settings.SystemNotifications);
         var flashTaskbar = OperatingSystem.IsWindows() ? notifyTab.Check(T("Settings.FlashTaskbar"), _settings.FlashTaskbarOnAttention) : null;
+        var playSound = notifyTab.Check(T("Settings.PlaySoundOnAttention"), _settings.PlaySoundOnAttention);
 
         // Sessions & recovery: what happens when terminals exit and when the computer restarts.
         sessionTab.Group(T("Settings.Group.Restore"));
@@ -483,6 +486,7 @@ public sealed partial class MainWindow
             updated.PersistScrollback = persistScrollback.IsChecked == true;
             updated.SystemNotifications = systemNotifications.IsChecked == true;
             if (flashTaskbar is not null) updated.FlashTaskbarOnAttention = flashTaskbar.IsChecked == true;
+            updated.PlaySoundOnAttention = playSound.IsChecked == true;
             updated.WorkspaceSwitcher = WorkspaceSwitcherModes.All[Math.Clamp(workspaceSwitcher.SelectedIndex, 0, WorkspaceSwitcherModes.All.Length - 1)];
             updated.WorkspaceSwitcherAcrossProjects = switcherAcrossProjects.IsChecked == true;
             updated.WorkspaceStrip = WorkspaceStripModes.All[Math.Clamp(workspaceStrip.SelectedIndex, 0, WorkspaceStripModes.All.Length - 1)];
@@ -597,10 +601,106 @@ public sealed partial class MainWindow
             if (globalHotkey is not null) globalHotkey.SelectedIndex = 0;
             tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 1;
             confirmClose.IsChecked = true; sidebarTerminals.IsChecked = false;
-            replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = "";
+            replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = ""; playSound.IsChecked = false;
             return Task.CompletedTask;
         });
         return d;
+    }
+
+    private void PopulateAgentIntegrationTab(FormSection tab)
+    {
+        string T(string key) => Localization.Strings.T(key);
+        tab.Note(T("Settings.AgentsNote"));
+        void AddHookRow(string rowTitle, Func<AgentIntegrationStatus> detect, Action<bool> toggle, Func<string> preview)
+        {
+            var status = new TextBlock { Classes = { "secondary", "status" }, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+            var install = new Button { Content = T("Settings.AgentInstall"), SizeType = AtomUI.CustomizableSizeType.Small };
+            var uninstall = new Button { Content = T("Settings.AgentUninstall"), SizeType = AtomUI.CustomizableSizeType.Small };
+            var previewButton = new Button { Content = T("Settings.AgentPreview"), SizeType = AtomUI.CustomizableSizeType.Small, ButtonType = AtomUI.Desktop.Controls.ButtonType.Text };
+            void Refresh()
+            {
+                var s = detect();
+                var stateKey = s.IsInstalled ? "Settings.AgentStatus.Installed"
+                    : s.IsConflict ? "Settings.AgentStatus.Conflict" : "Settings.AgentStatus.NotInstalled";
+                status.Text = $"{rowTitle} · {T(stateKey)}" + (string.IsNullOrWhiteSpace(s.Detail) ? "" : $"  ({s.Detail})");
+                install.IsEnabled = !s.IsInstalled;
+                uninstall.IsEnabled = s.IsInstalled;
+            }
+            install.Click += (_, _) => { try { toggle(false); } catch (Exception ex) { Notice(ex.Message, true); } Refresh(); };
+            uninstall.Click += (_, _) => { try { toggle(true); } catch (Exception ex) { Notice(ex.Message, true); } Refresh(); };
+            previewButton.Click += (_, _) =>
+            {
+                try
+                {
+                    var text = preview();
+                    Notice(text.Length > 400 ? text[..400] + "…" : text);
+                }
+                catch (Exception ex) { Notice(ex.Message, true); }
+            };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 6, Margin = new Thickness(0, 2, 0, 2) };
+            row.Children.Add(status);
+            Grid.SetColumn(install, 1); row.Children.Add(install);
+            Grid.SetColumn(uninstall, 2); row.Children.Add(uninstall);
+            Grid.SetColumn(previewButton, 3); row.Children.Add(previewButton);
+            tab.Add(row);
+            Refresh();
+        }
+
+        AddHookRow("Claude Code",
+            () => AgentIntegration.DetectClaude(),
+            uninstall =>
+            {
+                var path = AgentIntegration.ClaudeSettingsPath();
+                AgentIntegration.InstallClaudeHooks(path, uninstall);
+                Notice(T(uninstall ? "Settings.AgentUninstalled" : "Settings.AgentInstalled"));
+            },
+            () => File.Exists(AgentIntegration.ClaudeSettingsPath()) ? File.ReadAllText(AgentIntegration.ClaudeSettingsPath()) : "{}");
+        AddHookRow("Codex",
+            () => AgentIntegration.DetectCodex(),
+            uninstall =>
+            {
+                var path = AgentIntegration.CodexConfigPath();
+                var existing = File.Exists(path) ? File.ReadAllText(path) : "";
+                var lines = existing.Length == 0 ? new List<string>() : existing.Replace("\r\n", "\n").Split('\n').ToList();
+                if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+                var firstTable = lines.FindIndex(l => l.TrimStart().StartsWith('['));
+                var topLevel = firstTable < 0 ? lines.Count : firstTable;
+                var notifyAt = AgentIntegration.FindNotifyLineIndex(lines, topLevel);
+                if (uninstall)
+                {
+                    if (notifyAt >= 0)
+                    {
+                        var original = AgentIntegration.UnwrapCodexChain(lines[notifyAt]);
+                        if (original is { Count: > 0 }) lines[notifyAt] = AgentIntegration.FormatTomlArray(original);
+                        else lines.RemoveAt(notifyAt);
+                    }
+                }
+                else
+                {
+                    if (notifyAt >= 0)
+                    {
+                        var parsed = AgentIntegration.ParseTomlStringArray(lines[notifyAt]);
+                        lines[notifyAt] = lines[notifyAt].Contains("termfold", StringComparison.OrdinalIgnoreCase)
+                            ? AgentIntegration.CodexNotifyLine
+                            : parsed.Count > 0 ? AgentIntegration.BuildCodexChainLine(parsed) : AgentIntegration.CodexNotifyLine;
+                    }
+                    else lines.Insert(topLevel, AgentIntegration.CodexNotifyLine);
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+                File.WriteAllText(path, string.Join("\n", lines) + "\n", new System.Text.UTF8Encoding(false));
+                Notice(T(uninstall ? "Settings.AgentUninstalled" : "Settings.AgentInstalled"));
+            },
+            () => File.Exists(AgentIntegration.CodexConfigPath()) ? File.ReadAllText(AgentIntegration.CodexConfigPath()) : AgentIntegration.CodexNotifyLine);
+        foreach (var preset in TermFoldStore.BuiltInAgentPresets)
+        {
+            var found = AgentIntegration.IsOnPath(preset.Executable);
+            tab.Add(new TextBlock
+            {
+                Text = $"{preset.Name} · {T(found ? "Settings.AgentStatus.Installed" : "Settings.AgentStatus.NotInstalled")}",
+                Classes = { "secondary", "status" },
+                Margin = new Thickness(0, 2, 0, 2)
+            });
+        }
     }
 
     private static string? GetBundledCliDirectory()

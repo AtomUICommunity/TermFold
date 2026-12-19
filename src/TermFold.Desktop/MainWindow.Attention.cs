@@ -59,13 +59,26 @@ public partial class MainWindow
         if (Program.VerifyMode || (IsVisible && IsActive && session.Id == _layout.SelectedSessionId)) return;
         _lastNotifiedSessionId = session.Id;
         if (urgent && _settings.FlashTaskbarOnAttention) FlashTaskbar();
+        if (urgent && _settings.PlaySoundOnAttention) PlayAttentionSound();
         NotifyBackground(title, body);
+    }
+
+    private static void PlayAttentionSound()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try { MessageBeep(0x00000040); }
+        catch { }
     }
 
     private void NotifyBackground(string title, string body)
     {
         if (Program.VerifyMode || (IsVisible && IsActive) || !_settings.SystemNotifications) return;
-        if (OperatingSystem.IsWindows()) { _windowsTray?.ShowBalloon(title, body); return; }
+        if (OperatingSystem.IsWindows())
+        {
+            if (Platform.WindowsToastNotifier.TryShow(title, body, _lastNotifiedSessionId)) return;
+            _windowsTray?.ShowBalloon(title, body);
+            return;
+        }
         try
         {
             var start = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true };
@@ -126,12 +139,21 @@ public partial class MainWindow
         var running = sessions.Where(s => s.State == SessionStates.Running).ToList();
         var blocked = running.Where(s => s.AgentState == AgentStates.Blocked)
             .OrderBy(s => s.AttentionAt ?? DateTimeOffset.MaxValue).ThenBy(s => s.Id, StringComparer.Ordinal);
+        var failedExited = sessions.Where(s => s.State == SessionStates.Exited && s.ExitCode is not null and not 0)
+            .OrderBy(s => s.AttentionAt ?? DateTimeOffset.MaxValue).ThenBy(s => s.Id, StringComparer.Ordinal);
         var waiting = running.Where(s => s.AgentState != AgentStates.Blocked && unread.ContainsKey(s.Id))
             .OrderBy(s => unread[s.Id] == AgentStates.Blocked ? 0 : 1).ThenBy(s => s.Id, StringComparer.Ordinal);
-        var order = blocked.Concat(waiting).ToList();
+        var order = blocked.Concat(failedExited).Concat(waiting).ToList();
         // Skip the terminal already shown, so pressing again moves on to the next one.
         if (order.Count > 1) order.RemoveAll(s => s.Id == current);
         return order;
+    }
+
+    internal async Task ActivateSessionFromNotificationAsync(string sessionId)
+    {
+        if (_sessions.FirstOrDefault(s => s.Id == sessionId) is not { } session) return;
+        _attention.Acknowledge(sessionId);
+        await Guard(() => JumpToSessionAsync(session));
     }
 
     /// <summary>Flashes the taskbar button until the window is activated (Windows only).</summary>
@@ -167,4 +189,8 @@ public partial class MainWindow
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MessageBeep(uint uType);
 }

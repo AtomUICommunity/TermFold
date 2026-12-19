@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using TermFold.Protocol;
@@ -14,10 +15,10 @@ namespace TermFold.Cli;
 internal static class AgentHooks
 {
     /// <summary>The Claude Code hook events TermFold installs, in the order they happen.</summary>
-    public static readonly string[] ClaudeEvents = ["SessionStart", "UserPromptSubmit", "Notification", "Stop"];
+    public static readonly string[] ClaudeEvents = TermFold.Data.AgentIntegration.ClaudeEvents;
 
     /// <summary>The top-level line in ~/.codex/config.toml that makes Codex call TermFold after each turn.</summary>
-    public const string CodexNotifyLine = "notify = [\"termfold\", \"hook\", \"codex\"]";
+    public const string CodexNotifyLine = TermFold.Data.AgentIntegration.CodexNotifyLine;
 
     public static async Task<int> RunAsync(string pipeName, string[] args)
     {
@@ -25,6 +26,8 @@ internal static class AgentHooks
         {
             var terminal = Environment.GetEnvironmentVariable("TERMFOLD_SESSION_ID");
             if (string.IsNullOrWhiteSpace(terminal) || args.Length == 0) return 0;
+            if (args[0].Equals(TermFold.Data.AgentIntegration.CodexChainPrefix, StringComparison.OrdinalIgnoreCase))
+                return await RunCodexChainAsync(pipeName, terminal, args);
             var report = args[0].ToLowerInvariant() switch
             {
                 // Claude Code passes the event as JSON on standard input.
@@ -41,6 +44,37 @@ internal static class AgentHooks
         return 0;
     }
 
+    private static async Task<int> RunCodexChainAsync(string pipeName, string terminal, string[] args)
+    {
+        var marker = Array.IndexOf(args, "--");
+        if (marker < 0 || marker + 1 >= args.Length) return 0;
+        var originalExecutable = args[marker + 1];
+        var originalRest = args[(marker + 2)..];
+        string? json = null;
+        for (var i = originalRest.Length - 1; i >= 0; i--)
+        {
+            if (!originalRest[i].TrimStart().StartsWith('{')) continue;
+            try { using var _ = JsonDocument.Parse(originalRest[i]); json = originalRest[i]; }
+            catch (JsonException) { }
+            break;
+        }
+        try
+        {
+            var start = new ProcessStartInfo(originalExecutable) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var argument in originalRest) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start);
+            if (process is not null)
+                await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(5)));
+        }
+        catch { }
+        json ??= originalRest.LastOrDefault();
+        var report = Codex(terminal, json);
+        if (report is null) return 0;
+        using var client = new SessionClient(new SessionClientOptions { PipeName = pipeName, RequestTimeout = TimeSpan.FromSeconds(3) });
+        await client.ReportAgentAsync(report);
+        return 0;
+    }
+
     internal static SetStateRequest? Claude(string terminal, string? eventName, string? json)
     {
         using var document = Parse(json);
@@ -48,6 +82,7 @@ internal static class AgentHooks
         eventName ??= Text(root, "hook_event_name");
         var agentSession = Text(root, "session_id");
         var message = Text(root, "message");
+        var toolName = Text(root, "tool_name") ?? Text(root, "tool");
         var state = eventName switch
         {
             "SessionStart" => AgentStates.Idle,
@@ -55,13 +90,17 @@ internal static class AgentHooks
             // An idle reminder ("Claude is waiting for your input") is not a question: keep the finished state.
             "Notification" => Text(root, "notification_type") == "idle_prompt"
                 || message?.Contains("waiting for your input", StringComparison.OrdinalIgnoreCase) == true ? "keep" : AgentStates.Blocked,
+            "PermissionRequest" => AgentStates.Blocked,
+            "PreToolUse" => "keep",
             "Stop" => AgentStates.Done,
             _ => null
         };
         if (state is null) return null;
+        var notice = state == AgentStates.Blocked ? (message ?? toolName)
+            : eventName == "PreToolUse" ? toolName : null;
         // Only a question is news: the idle reminder follows a Stop that already announced the finished task.
         return new SetStateRequest(terminal, state, "hook", state == AgentStates.Blocked ? DateTimeOffset.UtcNow : null,
-            agentSession, "claude", state == AgentStates.Blocked ? message : null);
+            agentSession, "claude", notice);
     }
 
     internal static SetStateRequest? Codex(string terminal, string? json)
@@ -111,13 +150,19 @@ internal static class AgentHooks
         if (uninstall)
         {
             if (!ours) { Console.WriteLine($"No TermFold notify entry found in {path}."); return 0; }
-            lines.RemoveAt(notifyAt);
+            var original = TermFold.Data.AgentIntegration.UnwrapCodexChain(lines[notifyAt]);
+            if (original is { Count: > 0 }) lines[notifyAt] = TermFold.Data.AgentIntegration.FormatTomlArray(original);
+            else lines.RemoveAt(notifyAt);
         }
         else if (notifyAt >= 0 && !ours)
         {
-            Console.Error.WriteLine($"{path} already sets notify to another program:\n  {lines[notifyAt].Trim()}\n" +
-                "Codex runs one notify program, so TermFold left it unchanged. Call \"termfold hook codex \\\"$1\\\"\" from that program to keep both.");
-            return 1;
+            var other = TermFold.Data.AgentIntegration.ParseTomlStringArray(lines[notifyAt]);
+            if (other.Count == 0)
+            {
+                Console.Error.WriteLine($"{path} already sets notify to another program and it could not be parsed:\n  {lines[notifyAt].Trim()}");
+                return 1;
+            }
+            lines[notifyAt] = TermFold.Data.AgentIntegration.BuildCodexChainLine(other);
         }
         else if (ours) lines[notifyAt] = CodexNotifyLine;
         else lines.Insert(topLevel, CodexNotifyLine);
@@ -126,7 +171,7 @@ internal static class AgentHooks
         if (preview)
         {
             Console.WriteLine($"Target: {path}");
-            Console.WriteLine(uninstall ? "(uninstall preview)" : CodexNotifyLine);
+            Console.WriteLine(uninstall ? "(uninstall preview)" : (notifyAt >= 0 && !uninstall ? lines[notifyAt] : CodexNotifyLine));
             return 0;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

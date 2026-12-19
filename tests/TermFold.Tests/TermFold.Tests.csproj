@@ -24,6 +24,8 @@
     <Compile Include="../../src/TermFold.SessionHost/OscDirectoryTracker.cs" Link="Linked/OscDirectoryTracker.cs" />
     <Compile Include="../../src/TermFold.SessionHost/HostedSession.cs" Link="Linked/HostedSession.cs" />
     <Compile Include="../../src/TermFold.SessionHost/ShellIntegration.cs" Link="Linked/ShellIntegration.cs" />
+    <Compile Include="../../src/TermFold.SessionHost/AgentHeuristicTracker.cs" Link="Linked/AgentHeuristicTracker.cs" />
+    <Compile Include="../../src/TermFold.Cli/AgentHooks.cs" Link="Linked/AgentHooks.cs" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
