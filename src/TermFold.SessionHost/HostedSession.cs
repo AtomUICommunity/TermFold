@@ -271,7 +271,7 @@ internal sealed class HostedSession
         }
     }
 
-    public async Task InputAsync(byte[] data, CancellationToken cancellationToken)
+    public async Task WriteAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
         if (data.Length > 256 * 1024) throw new ArgumentException("Input exceeds 256 KiB");
         await _inputGate.WaitAsync(cancellationToken);
@@ -283,6 +283,8 @@ internal sealed class HostedSession
         }
         finally { _inputGate.Release(); }
     }
+
+    public Task InputAsync(byte[] data, CancellationToken cancellationToken) => WriteAsync(data, cancellationToken);
 
     public void Resize(int columns, int rows)
     {

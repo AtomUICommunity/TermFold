@@ -117,6 +117,14 @@ public sealed partial class MainWindow : ISidebarActions
     Task ISidebarActions.RemoveProjectAsync(string projectId) =>
         _catalog.Find(projectId) is { } project ? Guard(() => RemoveProjectFromListAsync(project)) : Task.CompletedTask;
 
+    Task ISidebarActions.ToggleFavoriteProjectAsync(string projectId) => Guard(() =>
+    {
+        if (_catalog.Find(projectId) is null) return Task.CompletedTask;
+        _catalog.Edit(projectId, project => project.IsFavorite = !project.IsFavorite);
+        RenderNavigation();
+        return Task.CompletedTask;
+    });
+
     Task ISidebarActions.SelectWorkspaceAsync(string workspaceId) =>
         WorkspaceById(workspaceId) is { } workspace ? Guard(() => SelectWorkspaceAsync(workspace)) : Task.CompletedTask;
 

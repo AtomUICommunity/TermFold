@@ -174,10 +174,8 @@ internal static class Program
         var id = args[0];
         var enter = args.Skip(2).Contains("--enter");
         var text = args[1] + (enter ? "\r" : "");
-        using var conn = await client.AttachAsync(id);
         var bytes = Encoding.UTF8.GetBytes(text);
-        await conn.WriterStream.WriteAsync(bytes);
-        await conn.WriterStream.FlushAsync();
+        await client.WriteInputAsync(id, bytes);
         return 0;
     }
 

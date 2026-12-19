@@ -158,6 +158,9 @@ public sealed class SessionClient : IDisposable
     public Task<SessionInfo> NotifyAsync(string id, string message, bool attention = false, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("notify", new NotifyRequest(id, message, attention), cancellationToken);
     /// <summary>The last lines of a session's output as plain text.</summary>
     public Task<string> ReadAsync(string id, int lines = 50, CancellationToken cancellationToken = default) => RequestAsync<string>("read", new ReadRequest(id, lines), cancellationToken);
+    /// <summary>Writes to a session's stdin without taking its single attachment slot.</summary>
+    public Task<bool> WriteInputAsync(string id, byte[] data, CancellationToken cancellationToken = default) =>
+        RequestAsync<bool>("write", new WriteInputRequest(id, data), cancellationToken);
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<bool>("delete", new SessionId(id), cancellationToken);
 
     public async Task<IPtyConnection> AttachAsync(string sessionId, CancellationToken cancellationToken = default)

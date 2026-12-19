@@ -86,6 +86,7 @@
                   <Border.ContextMenu>
                     <atom:ContextMenu>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.Open}" Icon="{antdicons:AntDesignIconProvider Kind=FolderOpenOutlined}" Command="{Binding OpenFolderCommand}"/>
+                      <atom:MenuItem Header="{Binding FavoriteMenuLabel}" Icon="{antdicons:AntDesignIconProvider Kind=StarOutlined}" Command="{Binding ToggleFavoriteCommand}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.NewWorkspace}" Icon="{antdicons:AntDesignIconProvider Kind=PlusOutlined}" Command="{Binding NewWorkspaceCommand}"/>
                       <atom:MenuItem Classes="tool-menu" Header="{l10n:Tr Project.Menu.NewWithTool}" Icon="{antdicons:AntDesignIconProvider Kind=CodeOutlined}" ItemsSource="{Binding ToolChoices}"/>
                       <atom:MenuItem Header="{l10n:Tr Project.Menu.NewWorktree}" Icon="{antdicons:AntDesignIconProvider Kind=BranchesOutlined}" Command="{Binding NewWorktreeCommand}"/>

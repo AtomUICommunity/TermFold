@@ -527,6 +527,7 @@ public sealed partial class MainWindow
                     SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
                     CopyAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.CopyAsync(); }),
                     PasteAsync: () => Guard(() => PasteIntoSessionAsync(id)),
+                    ClearScreen: () => { if (_terminals.TryGetValue(id, out var t)) t.ClearScreen(); },
                     DuplicateAsync: () => Guard(DuplicateSessionAsync),
                     Find: OpenTerminalFind,
                     ToggleZoom: TogglePaneZoom,

@@ -49,6 +49,15 @@ public sealed class AppSettings
     public double FontSize { get; set; } = 14;
     /// <summary>Terminal line-height multiplier applied to the measured font height (1.0 = default).</summary>
     public double TerminalLineHeight { get; set; } = 1.0;
+    /// <summary>Scrollback buffer size in lines; clamped to 1000..50000 when applied.</summary>
+    public int ScrollbackLines { get; set; } = 10000;
+    public bool TerminalLigatures { get; set; }
+    /// <summary>bar, block or underline.</summary>
+    public string CursorStyle { get; set; } = "bar";
+    /// <summary>Empty follows the active terminal palette; otherwise #RRGGBB.</summary>
+    public string CursorColor { get; set; } = "";
+    public bool ConfirmMultiLinePaste { get; set; } = true;
+    public bool ShowPromptGutter { get; set; } = true;
     /// <summary>Space around the terminal text in pixels, all four sides; 0 keeps the default inset (12, 6, 8, 8).</summary>
     public double TerminalPadding { get; set; }
     public string FontFamily { get; set; } = "Cascadia Mono";

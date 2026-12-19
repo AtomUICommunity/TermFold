@@ -74,6 +74,7 @@ public sealed record ReadRequest(string Id, int Lines = 50);
 public sealed record NotifyRequest(string Id, string Message, bool Attention = false);
 public sealed record ResizeRequest(int Columns, int Rows);
 public sealed record InputRequest(byte[] Data);
+public sealed record WriteInputRequest(string Id, byte[] Data);
 public sealed record OutputFrame(long Offset, byte[] Data);
 public sealed record ExitFrame(int ExitCode, int ExitSignal);
 public sealed record AttachResult(SessionInfo Session, long ReplayStart, long ReplayEnd);
@@ -193,6 +194,7 @@ public static class Wire
         NotifyRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<NotifyRequest>()),
         ResizeRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ResizeRequest>()),
         InputRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<InputRequest>()),
+        WriteInputRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<WriteInputRequest>()),
         OutputFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<OutputFrame>()),
         ExitFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ExitFrame>()),
         AttachResult x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<AttachResult>()),

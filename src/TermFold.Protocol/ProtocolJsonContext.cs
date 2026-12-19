@@ -19,6 +19,7 @@ namespace TermFold.Protocol;
 [JsonSerializable(typeof(NotifyRequest))]
 [JsonSerializable(typeof(ResizeRequest))]
 [JsonSerializable(typeof(InputRequest))]
+[JsonSerializable(typeof(WriteInputRequest))]
 [JsonSerializable(typeof(OutputFrame))]
 [JsonSerializable(typeof(ExitFrame))]
 [JsonSerializable(typeof(AttachResult))]

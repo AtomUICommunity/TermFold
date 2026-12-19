@@ -300,6 +300,19 @@ public sealed partial class MainWindow
         terminalTab.Group(T("Settings.Group.Behavior"));
         var cursorBlink = terminalTab.Check(T("Settings.CursorBlink"), _settings.CursorBlink);
         var copyOnSelect = terminalTab.Check(T("Settings.CopyOnSelect"), _settings.CopyOnSelect);
+        var scrollbackLines = terminalTab.Number(T("Settings.ScrollbackLines"), _settings.ScrollbackLines,
+            TerminalAppearanceSettings.MinScrollbackLines, TerminalAppearanceSettings.MaxScrollbackLines, 500);
+        var ligatures = terminalTab.Check(T("Settings.TerminalLigatures"), _settings.TerminalLigatures);
+        var cursorStyleChoices = new[]
+        {
+            T("Settings.CursorStyle.Bar"), T("Settings.CursorStyle.Block"), T("Settings.CursorStyle.Underline")
+        };
+        var cursorStyle = terminalTab.Select(T("Settings.CursorStyle"), cursorStyleChoices,
+            Math.Max(0, Array.IndexOf(TerminalAppearanceSettings.CursorStyleIds,
+                TerminalAppearanceSettings.NormalizeCursorStyle(_settings.CursorStyle))));
+        var cursorColor = terminalTab.Text(T("Settings.CursorColor"), _settings.CursorColor, T("Settings.CursorColorHint"));
+        var confirmMultiLinePaste = terminalTab.Check(T("Settings.ConfirmMultiLinePaste"), _settings.ConfirmMultiLinePaste);
+        var showPromptGutter = terminalTab.Check(T("Settings.ShowPromptGutter"), _settings.ShowPromptGutter);
         CheckBox hideSinglePaneHeader = null!;
         // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
         // font's own line height, Campbell on #0C0C0C, WT's 8px padding and no pane header over a lone pane.
@@ -433,6 +446,17 @@ public sealed partial class MainWindow
             updated.CjkFontFamily = cjkFont.SelectedIndex <= 0 ? "" : (cjkFont.SelectedText ?? "").Trim();
             updated.SymbolFontFamily = symbolFont.SelectedIndex <= 0 ? "" : (symbolFont.SelectedText ?? "").Trim();
             updated.CursorBlink = cursorBlink.IsChecked == true;
+            updated.ScrollbackLines = TerminalAppearanceSettings.ClampScrollbackLines(
+                scrollbackLines.Value is { } rawScrollback ? (int)Math.Round((double)rawScrollback) : 10000);
+            updated.TerminalLigatures = ligatures.IsChecked == true;
+            updated.CursorStyle = TerminalAppearanceSettings.CursorStyleIds[
+                Math.Clamp(cursorStyle.SelectedIndex, 0, TerminalAppearanceSettings.CursorStyleIds.Length - 1)];
+            var cursorColorText = (cursorColor.Text ?? "").Trim();
+            if (cursorColorText.Length > 0 && TerminalAppearanceSettings.NormalizeCursorColor(cursorColorText).Length == 0)
+                throw new ArgumentException(Localization.Strings.T("Settings.CursorColorErr"));
+            updated.CursorColor = TerminalAppearanceSettings.NormalizeCursorColor(cursorColorText);
+            updated.ConfirmMultiLinePaste = confirmMultiLinePaste.IsChecked == true;
+            updated.ShowPromptGutter = showPromptGutter.IsChecked == true;
             updated.EnableAnimations = animations.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
             updated.HideSinglePaneHeader = hideSinglePaneHeader.IsChecked == true;
@@ -480,6 +504,11 @@ public sealed partial class MainWindow
                 || Math.Abs(_settings.TerminalPadding - updated.TerminalPadding) > 0.01
                 || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
                 || _settings.CursorBlink != updated.CursorBlink;
+            var terminalOptionsChanged = _settings.ScrollbackLines != updated.ScrollbackLines
+                || _settings.TerminalLigatures != updated.TerminalLigatures
+                || !string.Equals(_settings.CursorStyle, updated.CursorStyle, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(_settings.CursorColor, updated.CursorColor, StringComparison.OrdinalIgnoreCase)
+                || _settings.ShowPromptGutter != updated.ShowPromptGutter;
             var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled
                 || _settings.PersistScrollback != updated.PersistScrollback;
             var renderingChanged = _settings.LowMemoryRendering != updated.LowMemoryRendering;
@@ -495,16 +524,28 @@ public sealed partial class MainWindow
             if (renderingChanged)
                 Notice(Localization.Strings.T(updated.LowMemoryRendering == Program.SoftwareRendering
                     ? "Settings.LowMemoryRenderingCurrent" : "Settings.LowMemoryRenderingRestart"));
-            if (fontChanged)
+            if (fontChanged || terminalOptionsChanged)
             {
                 var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
+                var themeCursor = BuildTerminalTheme().Cursor;
                 foreach (var (sessionId, term) in _terminals)
                 {
-                    term.FontFamily = family;
-                    term.FontSize = updated.FontSize;
-                    term.LineHeight = updated.TerminalLineHeight;
-                    term.Padding = TerminalPaddingThickness(updated.TerminalPadding);
-                    term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
+                    if (fontChanged)
+                    {
+                        term.FontFamily = family;
+                        term.FontSize = updated.FontSize;
+                        term.LineHeight = updated.TerminalLineHeight;
+                        term.Padding = TerminalPaddingThickness(updated.TerminalPadding);
+                        term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
+                    }
+                    if (terminalOptionsChanged)
+                    {
+                        term.BufferSize = TerminalAppearanceSettings.ClampScrollbackLines(updated.ScrollbackLines);
+                        term.Ligatures = updated.TerminalLigatures;
+                        term.CursorStyle = TerminalAppearanceSettings.ParseCursorStyle(updated.CursorStyle);
+                        term.CursorColor = TerminalAppearanceSettings.ResolveCursorColor(updated.CursorColor, themeCursor);
+                        term.GutterWidth = updated.ShowPromptGutter ? 4 : 0;
+                    }
                 }
                 Serilog.Log.Debug("perf settings.font {Ms}ms terminals={Count}", saveWatch.ElapsedMilliseconds, _terminals.Count); saveWatch.Restart();
             }
@@ -544,6 +585,8 @@ public sealed partial class MainWindow
             font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, PlatformMonospaceFont(), StringComparison.OrdinalIgnoreCase)));
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
+            scrollbackLines.Value = 10000m; ligatures.IsChecked = false; cursorStyle.SelectedIndex = 0; cursorColor.Text = "";
+            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true;
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;
@@ -818,7 +861,6 @@ public sealed partial class MainWindow
             P("Palette.ToggleInspector",() => { InspectorClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             P("Palette.NewTool",() => ExecuteShortcutAsync("terminal.pick-tool")),
             P("Palette.AddProject",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            P("Sidebar.AddProject",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             P("Palette.About",ShowAboutAsync),
             P("Palette.Settings",() => { SettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             P("Palette.Tools",() => { ToolsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),

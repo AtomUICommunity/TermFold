@@ -79,6 +79,7 @@ internal static class ShortcutMap
         new("terminal.scroll-bottom", "滚动到最新历史", Key.End, Ctrl | Shift),
         new("terminal.scroll-page-up", "向上翻一页", Key.PageUp, Ctrl | Shift) { Alternates = [C(Key.PageUp, Shift)] },
         new("terminal.scroll-page-down", "向下翻一页", Key.PageDown, Ctrl | Shift) { Alternates = [C(Key.PageDown, Shift)] },
+        new("terminal.clear-screen", "清屏", Key.K, Ctrl | Shift),
         new("palette.open", "命令面板", Key.P, Ctrl | Shift),
         new("terminal.search", "搜索终端记录", Key.F, Ctrl | Shift),
         new("folder.open", "在资源管理器中打开当前目录", Key.E, Ctrl | Shift),
@@ -161,6 +162,7 @@ internal static class ShortcutMap
         || command.Id.StartsWith("pane.focus-", StringComparison.Ordinal)
         || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
         || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
+        || command.Id == "terminal.clear-screen"
         || command.Id.StartsWith("terminal.zoom-", StringComparison.Ordinal)
         || command.Id.StartsWith("window.opacity-", StringComparison.Ordinal)));
 

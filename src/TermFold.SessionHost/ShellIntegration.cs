@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Globalization;
+using System.Text;
 
 namespace TermFold.SessionHost;
 
@@ -85,8 +86,8 @@ internal static class ShellIntegration
         return (nextArgs.ToArray(), env);
     }
 
-    private static (string[] CommandLine, Dictionary<string, string> Environment) PrepareBash(
-        string[] args, Dictionary<string, string> env)
+    internal static (string[] CommandLine, Dictionary<string, string> Environment) PrepareBash(
+        string[] args, Dictionary<string, string> env, CultureInfo? uiCulture = null)
     {
         var isLogin = false;
         foreach (var a in args)
@@ -96,7 +97,10 @@ internal static class ShellIntegration
             return (args, env);
         }
 
-        var scriptPath = EnsureFile("termfold-bash.sh", """
+        var fallbackLang = (uiCulture ?? CultureInfo.CurrentUICulture).Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "zh_CN.UTF-8"
+            : "en_US.UTF-8";
+        var scriptPath = EnsureFile("termfold-bash.sh", $$"""
             if [ "${TERMFOLD_BASH_LOGIN:-0}" = "1" ]; then
               [ -r /etc/profile ] && . /etc/profile
               if [ -r ~/.bash_profile ]; then . ~/.bash_profile
@@ -104,7 +108,7 @@ internal static class ShellIntegration
               elif [ -r ~/.profile ]; then . ~/.profile
               fi
             else
-              export LANG="${LANG:-zh_CN.UTF-8}"
+              export LANG="${LANG:-{{fallbackLang}}}"
               [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
               [ -r ~/.bashrc ] && . ~/.bashrc
             fi

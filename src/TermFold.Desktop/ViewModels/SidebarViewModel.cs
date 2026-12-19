@@ -19,6 +19,7 @@ internal interface ISidebarActions
     Task RenameProjectAsync(string projectId);
     Task RelocateProjectAsync(string projectId);
     Task RemoveProjectAsync(string projectId);
+    Task ToggleFavoriteProjectAsync(string projectId);
     Task SelectWorkspaceAsync(string workspaceId);
     void ToggleWorkspaceCollapsed(string workspaceId);
     Task RenameWorkspaceAsync(string workspaceId);
@@ -101,9 +102,13 @@ internal sealed partial class ProjectRow : SidebarRow
         RenameCommand = new AsyncRelayCommand(() => actions.RenameProjectAsync(projectId));
         RelocateCommand = new AsyncRelayCommand(() => actions.RelocateProjectAsync(projectId));
         RemoveCommand = new AsyncRelayCommand(() => actions.RemoveProjectAsync(projectId));
+        ToggleFavoriteCommand = new AsyncRelayCommand(() => actions.ToggleFavoriteProjectAsync(projectId));
     }
 
     public string ProjectId { get; }
+    [ObservableProperty] private bool _isFavorite;
+    public string FavoriteMenuLabel => Localization.Strings.T(IsFavorite ? "Project.Menu.Unfavorite" : "Project.Menu.Favorite");
+    partial void OnIsFavoriteChanged(bool value) => OnPropertyChanged(nameof(FavoriteMenuLabel));
     [ObservableProperty] private string _name = "";
     [ObservableProperty] private string _tip = "";
     /// <summary>Warning for a missing folder, a star for a favourite, otherwise none.</summary>
@@ -130,6 +135,7 @@ internal sealed partial class ProjectRow : SidebarRow
     public IAsyncRelayCommand RenameCommand { get; }
     public IAsyncRelayCommand RelocateCommand { get; }
     public IAsyncRelayCommand RemoveCommand { get; }
+    public IAsyncRelayCommand ToggleFavoriteCommand { get; }
 
     internal void SetTools(IReadOnlyList<(string Label, ToolProfile Preset)> tools)
     {
@@ -271,6 +277,7 @@ internal sealed class SidebarViewModel(ISidebarActions actions)
             var tip = dirExists ? p.Directory : Localization.Strings.F("Sidebar.MissingDirTip", p.Directory);
             if (input.GitSummary(p.Id) is { Length: > 0 } git) tip = $"{tip}\n{git}";
             project.Name = p.Name;
+            project.IsFavorite = p.IsFavorite;
             project.Tip = tip;
             var hasChildren = workspaces.Count > 0 || children.Count > 0;
             project.HasChildren = hasChildren;

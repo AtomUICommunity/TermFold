@@ -25,6 +25,7 @@ internal sealed record TerminalPaneActions(
     Func<string, Task> SplitAsync,
     Func<Task> CopyAsync,
     Func<Task> PasteAsync,
+    Action ClearScreen,
     Func<Task> DuplicateAsync,
     Action Find,
     Action ToggleZoom,
@@ -285,6 +286,8 @@ internal sealed class TerminalPaneView : Border
         copyItem.Click += async (_, _) => { actions.Activate(); await actions.CopyAsync(); };
         var pasteItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Paste"), Icon = ThemeTokens.Icon(AntDesignIconKind.SnippetsOutlined) };
         pasteItem.Click += async (_, _) => { actions.Activate(); await actions.PasteAsync(); };
+        var clearItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.ClearScreen"), Icon = ThemeTokens.Icon(AntDesignIconKind.ClearOutlined) };
+        clearItem.Click += (_, _) => { actions.Activate(); actions.ClearScreen(); };
         var findItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Find"), Icon = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined) };
         findItem.Click += (_, _) => { actions.Activate(); actions.Find(); };
         var renameItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
@@ -326,7 +329,7 @@ internal sealed class TerminalPaneView : Border
             markerMenu.Items.Add(item);
         }
 
-        var menuItems = new List<object> { copyItem, pasteItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
+        var menuItems = new List<object> { copyItem, pasteItem, clearItem, findItem, new AtomUI.Desktop.Controls.MenuSeparator(), renameItem };
         _restoreTitleItem = new MenuItem
         {
             Header = Localization.Strings.T("Pane.Menu.RestoreTitle"),

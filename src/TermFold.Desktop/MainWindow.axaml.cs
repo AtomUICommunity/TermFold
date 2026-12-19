@@ -440,6 +440,11 @@ public sealed partial class MainWindow : Window
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             Gestures = _terminalGestures,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
+            BufferSize = TerminalAppearanceSettings.ClampScrollbackLines(_settings.ScrollbackLines),
+            Ligatures = _settings.TerminalLigatures,
+            CursorStyle = TerminalAppearanceSettings.ParseCursorStyle(_settings.CursorStyle),
+            CursorColor = TerminalAppearanceSettings.ResolveCursorColor(_settings.CursorColor, BuildTerminalTheme().Cursor),
+            GutterWidth = _settings.ShowPromptGutter ? 4 : 0,
             Padding = TerminalPaddingThickness(_settings.TerminalPadding), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
 
         term.ProcessExited += (_, _) =>
@@ -448,6 +453,8 @@ public sealed partial class MainWindow : Window
             Dispatcher.UIThread.Post(async () => await RefreshAsync());
         };
         term.UrlClicked += (_, e) => OpenExternalUrl(e.Url);
+        AttachPasteGuard(term);
+        AttachHoverPreview(term, session.Id);
         // Notification sequences (OSC 9, 99, 777) are read by the host, which reports them as the session's
         // Notice: that also covers terminals no pane shows, and a pane cannot announce one twice.
         AttachFileDrop(term, session.Id);
@@ -1379,7 +1386,7 @@ public sealed partial class MainWindow : Window
 
     internal string ExpandCommandTemplate(string raw, SessionInfo? session, ProjectProfile? project)
     {
-        var branch = C<TextBlock>("GitStatusLabel").Text ?? "";
+        var branch = _gitStatus?.Branch ?? string.Empty;
         return (raw ?? "")
             .Replace("{project_dir}", project?.Directory ?? "", StringComparison.Ordinal)
             .Replace("{cwd}", session?.WorkingDirectory ?? project?.Directory ?? "", StringComparison.Ordinal)
@@ -1424,6 +1431,7 @@ public sealed partial class MainWindow : Window
         {
             this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.CloseIfTarget(terminal);
             terminal.DetachConnection();
+            ClearHoveredLink();
         }
         _reportedConnectionErrors.Remove(id);
         if(_connections.Remove(id,out var connection)) connection.Dispose();
@@ -1608,6 +1616,7 @@ public sealed partial class MainWindow : Window
             // terminal carries the tint/wallpaper so the terminal itself stays transparent.
             terminal.Background = clearTerminalBg ? Brushes.Transparent : TerminalBackgroundBrush();
             terminal.Foreground = text;
+            terminal.CursorColor = TerminalAppearanceSettings.ResolveCursorColor(_settings.CursorColor, terminalTheme.Cursor);
             try
             {
                 if (terminal.Terminal is { } xt
@@ -2198,6 +2207,7 @@ public sealed partial class MainWindow : Window
             case "terminal.scroll-bottom": RunTerminal(terminal => terminal.ScrollToBottom()); break;
             case "terminal.scroll-page-up": RunTerminal(terminal => terminal.ScrollPageUp()); break;
             case "terminal.scroll-page-down": RunTerminal(terminal => terminal.ScrollPageDown()); break;
+            case "terminal.clear-screen": RunTerminal(terminal => terminal.ClearScreen()); break;
             case "workspace.new": await NewWorkspaceAsync(); break;
             case "pane.split-vertical": await CreateShellAsync("vertical"); break;
             case "pane.split-horizontal": await CreateShellAsync("horizontal"); break;

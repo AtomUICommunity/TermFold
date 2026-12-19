@@ -129,7 +129,7 @@ public sealed partial class MainWindow
                 : Localization.Strings.F("Git.FailedTip", _gitStatusError ?? "", directory));
             C<TextBlock>("GitText").Text = _gitStatusError is null
                 ? Localization.Strings.F("Git.ReadingDetail", directory)
-                : $"{_gitStatusError}\n目录：{directory}";
+                : $"{_gitStatusError}\n{Localization.Strings.F("Git.DirectoryLine", directory)}";
             return;
         }
 

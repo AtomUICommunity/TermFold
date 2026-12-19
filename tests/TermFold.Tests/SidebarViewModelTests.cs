@@ -1,4 +1,5 @@
 using TermFold.Data;
+using TermFold.Desktop.Localization;
 using TermFold.Desktop.ViewModels;
 using TermFold.Protocol;
 
@@ -150,6 +151,20 @@ public sealed class SidebarViewModelTests
         Assert.Equal(["rename-project p2", "new-workspace p2 claude", "move-workspace w1 1"], _actions.Calls);
     }
 
+    [Fact]
+    public void Favorite_toggle_command_and_label_follow_the_project()
+    {
+        _sidebar.Update(Input(Project("p1", "alpha"), Project("p2", "beta")));
+        var project = (ProjectRow)_sidebar.Rows[2];
+        project.ToggleFavoriteCommand.Execute(null);
+        Assert.Contains("favorite-project p2", _actions.Calls);
+        var favorite = Project("p1", "alpha");
+        favorite.IsFavorite = true;
+        _sidebar.Update(Input(favorite, Project("p2", "beta")));
+        Assert.True(((ProjectRow)_sidebar.Rows[0]).IsFavorite);
+        Assert.Equal(Strings.T("Project.Menu.Unfavorite"), ((ProjectRow)_sidebar.Rows[0]).FavoriteMenuLabel);
+    }
+
     private sealed class Recorder : ISidebarActions
     {
         public List<string> Calls { get; } = [];
@@ -164,6 +179,7 @@ public sealed class SidebarViewModelTests
         public Task RenameProjectAsync(string projectId) => Log($"rename-project {projectId}");
         public Task RelocateProjectAsync(string projectId) => Log($"relocate {projectId}");
         public Task RemoveProjectAsync(string projectId) => Log($"remove {projectId}");
+        public Task ToggleFavoriteProjectAsync(string projectId) => Log($"favorite-project {projectId}");
         public Task SelectWorkspaceAsync(string workspaceId) => Log($"select-workspace {workspaceId}");
         public void ToggleWorkspaceCollapsed(string workspaceId) => Calls.Add($"toggle-workspace {workspaceId}");
         public Task RenameWorkspaceAsync(string workspaceId) => Log($"rename-workspace {workspaceId}");

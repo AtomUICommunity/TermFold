@@ -441,6 +441,14 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 return LoadScrollback(read.Id) is { } saved ? string.Join('\n', TerminalText.Tail(saved, read.Lines)) : "";
             throw new KeyNotFoundException($"Session '{read.Id}' does not exist");
         }
+        if (request.Action == "write")
+        {
+            var write = request.Get<WriteInputRequest>();
+            var session = Get(write.Id);
+            await ProxyGuard.VerifyAsync(session.Launch, _stopping.Token);
+            await session.WriteAsync(write.Data, _stopping.Token);
+            return true;
+        }
         await _management.WaitAsync();
         try
         {
