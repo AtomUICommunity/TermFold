@@ -42,7 +42,7 @@ internal sealed class HostedSession
     private byte[] _limitTail = [];
     private readonly Task _pump;
     private int _ptyDisposed;
-    private readonly OscDirectoryTracker _directories = new();
+    private readonly OscDirectoryTracker _directories;
     private readonly AgentHeuristicTracker _heuristic = new();
     private readonly CancellationTokenSource _heuristicStop = new();
     private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
@@ -57,6 +57,7 @@ internal sealed class HostedSession
         byte[]? previousOutput = null, SessionInfo? carried = null)
     {
         Launch = launch;
+        _directories = new OscDirectoryTracker(WslDistroOf(launch));
         _agentSessionId = carried?.AgentSessionId;
         _agentKind = carried?.AgentKind;
         if (previousOutput is { Length: > 0 } && replayLimit > 0) SeedReplay(previousOutput, replayLimit, launch.Rows);
@@ -97,6 +98,21 @@ internal sealed class HostedSession
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { _log.Write($"heuristic loop: {ex.GetType().Name}"); }
+    }
+
+    private static string? WslDistroOf(LaunchSpec launch)
+    {
+        if (Path.GetFileNameWithoutExtension(launch.Executable.Trim().Trim('"')).Equals("wsl", StringComparison.OrdinalIgnoreCase))
+        {
+            for (var i = 0; i < launch.Arguments.Count; i++)
+            {
+                var arg = launch.Arguments[i];
+                if ((arg.Equals("-d", StringComparison.OrdinalIgnoreCase) || arg.Equals("--distribution", StringComparison.OrdinalIgnoreCase))
+                    && i + 1 < launch.Arguments.Count) return launch.Arguments[i + 1];
+                if (arg.StartsWith("--distribution=", StringComparison.OrdinalIgnoreCase)) return arg["--distribution=".Length..];
+            }
+        }
+        return Environment.GetEnvironmentVariable("WSL_DISTRO_NAME");
     }
 
     public SessionInfo Info { get { lock (_gate) return InfoLocked(); } }

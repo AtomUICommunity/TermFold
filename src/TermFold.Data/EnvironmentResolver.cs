@@ -42,9 +42,23 @@ public static class EnvironmentResolver
         ArgumentNullException.ThrowIfNull(project);
         if (launchPlan is not null && (launchPlan.ProjectId != project.Id || launchPlan.ToolId != tool.Id))
             throw new ArgumentException("Launch plan project/tool IDs do not match the supplied profiles.", nameof(launchPlan));
-        var (executable, arguments) = ShellDiscovery.InTerminalGitBash(tool.Executable, (launchPlan?.Arguments ?? tool.Arguments).ToArray());
-        return new(executable, arguments,
-            string.IsNullOrWhiteSpace(launchPlan?.WorkingDirectory) ? project.Directory : launchPlan.WorkingDirectory,
+        var directory = string.IsNullOrWhiteSpace(launchPlan?.WorkingDirectory) ? project.Directory : launchPlan.WorkingDirectory;
+        var (executable, initialArguments) = ShellDiscovery.InTerminalGitBash(tool.Executable, (launchPlan?.Arguments ?? tool.Arguments).ToArray());
+        IReadOnlyList<string> arguments = initialArguments;
+        arguments = AppendWslWorkingDirectory(executable, arguments, directory);
+        return new(executable, arguments, directory,
             Resolve(settings, tool, project, launchPlan, includeProcessEnvironment));
+    }
+
+    /// <summary>Adds --cd &lt;WindowsFolder&gt; to wsl.exe launches unless the arguments already set it.</summary>
+    public static IReadOnlyList<string> AppendWslWorkingDirectory(string executable, IReadOnlyList<string> arguments, string directory)
+    {
+        if (string.IsNullOrWhiteSpace(executable) || string.IsNullOrWhiteSpace(directory)) return arguments;
+        if (!string.Equals(Path.GetFileNameWithoutExtension(executable.Trim().Trim('"')), "wsl", StringComparison.OrdinalIgnoreCase))
+            return arguments;
+        if (arguments.Any(a => a.Equals("--cd", StringComparison.OrdinalIgnoreCase)
+                || a.StartsWith("--cd=", StringComparison.OrdinalIgnoreCase)))
+            return arguments;
+        return [.. arguments, "--cd", directory];
     }
 }

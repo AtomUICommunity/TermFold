@@ -1,4 +1,5 @@
 using TermFold.Data;
+using TermFold.SessionHost;
 
 namespace TermFold.Tests;
 
@@ -91,6 +92,30 @@ public sealed class SshTests
         Assert.Equal(TimeSpan.FromSeconds(2), SshReconnectPolicy.DelayForAttempt(1));
         Assert.Equal(TimeSpan.FromSeconds(4), SshReconnectPolicy.DelayForAttempt(2));
         Assert.Equal(TimeSpan.FromSeconds(4), SshReconnectPolicy.DelayForAttempt(99));
+    }
+
+    [Fact]
+    public void Wsl_launch_gets_cd_argument_unless_already_present()
+    {
+        var args = EnvironmentResolver.AppendWslWorkingDirectory("C:\\Windows\\System32\\wsl.exe", ["-d", "Ubuntu"], "D:\\work\\shop");
+        Assert.Equal(["-d", "Ubuntu", "--cd", "D:\\work\\shop"], args);
+        var existing = EnvironmentResolver.AppendWslWorkingDirectory("wsl.exe", ["-d", "Ubuntu", "--cd", "/home"], "D:\\work");
+        Assert.Equal(["-d", "Ubuntu", "--cd", "/home"], existing);
+        Assert.Equal(["-d", "Ubuntu"], EnvironmentResolver.AppendWslWorkingDirectory("pwsh.exe", ["-d", "Ubuntu"], "D:\\work"));
+    }
+
+    [Fact]
+    public void Wsl_osc7_paths_map_to_windows_drive_or_wsl_unc()
+    {
+        Assert.True(OscDirectoryTracker.TryMapWslPath("/mnt/c/Users/me/project", "Ubuntu", out var drive));
+        Assert.Equal("C:\\Users\\me\\project", drive);
+        Assert.True(OscDirectoryTracker.TryMapWslPath("/home/me/project", "Ubuntu", out var unc));
+        Assert.Equal("\\\\wsl$\\Ubuntu\\home\\me\\project", unc);
+        var tracker = new OscDirectoryTracker("Ubuntu");
+        var obs = tracker.FeedAll("\u001b]7;file://desktop/home/me/app\u0007"u8);
+        Assert.Equal("\\\\wsl$\\Ubuntu\\home\\me\\app", obs.Directory);
+        var driveObs = new OscDirectoryTracker("Ubuntu").FeedAll("\u001b]7;file://desktop/mnt/d/repo\u0007"u8);
+        Assert.Equal("D:\\repo", driveObs.Directory);
     }
 
     [Fact]

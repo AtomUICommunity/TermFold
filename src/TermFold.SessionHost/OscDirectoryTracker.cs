@@ -23,7 +23,10 @@ internal sealed class OscDirectoryTracker
 {
     private const int MaxPayload = 4096;
     private enum State { Normal, Escape, Osc, OscEscape, Discard, DiscardEscape }
+    private readonly string? _wslDistro;
     private State _state;
+
+    public OscDirectoryTracker(string? wslDistro = null) => _wslDistro = wslDistro;
     private readonly char[] _payload = new char[MaxPayload];
     private int _length;
     private readonly System.Text.Decoder _decoder = System.Text.Encoding.UTF8.GetDecoder();
@@ -111,7 +114,8 @@ internal sealed class OscDirectoryTracker
         if (text.StartsWith("7;", StringComparison.Ordinal))
         {
             // OSC 7 carries the working directory: file://host/path.
-            return TryParseLocalDirectory(text[2..], out var directory) ? new OscObservation(Directory: directory) : null;
+            if (TryParseLocalDirectory(text[2..], out var directory)) return new OscObservation(Directory: directory);
+            return TryParseWslDirectory(text[2..], _wslDistro, out directory) ? new OscObservation(Directory: directory) : null;
         }
         if (text.StartsWith("9;9;", StringComparison.Ordinal))
         {
@@ -217,6 +221,51 @@ internal sealed class OscDirectoryTracker
             return true;
         }
         catch (Exception) { return false; }
+    }
+
+    /// <summary>Maps a WSL Linux path to a Windows path: /mnt/c/... to C:\..., other paths to \\wsl$\&lt;distro&gt;\...</summary>
+    public static bool TryMapWslPath(string unixPath, string? distro, out string windowsPath)
+    {
+        windowsPath = "";
+        if (string.IsNullOrWhiteSpace(unixPath) || !unixPath.StartsWith('/') || unixPath.Length > MaxPayload || unixPath.Contains('\0'))
+            return false;
+        var path = unixPath.Replace('\\', '/');
+        if (path.StartsWith("//", StringComparison.Ordinal)) return false;
+        var driveMatch = System.Text.RegularExpressions.Regex.Match(path, @"^/mnt/([a-zA-Z])(?:/(.*))?$");
+        if (driveMatch.Success)
+        {
+            var drive = char.ToUpperInvariant(driveMatch.Groups[1].Value[0]);
+            var rest = driveMatch.Groups[2].Success ? driveMatch.Groups[2].Value.Replace('/', '\\') : "";
+            windowsPath = $"{drive}:\\{rest}";
+            if (windowsPath.Length > 3) windowsPath = windowsPath.TrimEnd('\\');
+            return true;
+        }
+        var distroName = !string.IsNullOrWhiteSpace(distro) ? distro!.Trim()
+            : Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") is { Length: > 0 } envDistro ? envDistro.Trim() : "Ubuntu";
+        var tail = path.Trim('/').Replace('/', '\\');
+        windowsPath = tail.Length == 0 ? $@"\\wsl$\{distroName}" : $@"\\wsl$\{distroName}\{tail}";
+        return true;
+    }
+
+    public static bool TryParseWslDirectory(string uri, string? distro, out string directory)
+    {
+        directory = "";
+        if (uri.Length is 0 or > MaxPayload) return false;
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile) return false;
+        string unixPath;
+        try { unixPath = Uri.UnescapeDataString(parsed.AbsolutePath); }
+        catch { return false; }
+        if (!unixPath.StartsWith('/') || unixPath.StartsWith("//", StringComparison.Ordinal)) return false;
+        if (!TryMapWslPath(unixPath, distro, out var mapped)) return false;
+        var host = parsed.Host;
+        if (host.Length != 0
+            && !host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            && !host.Equals(System.Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+            && !unixPath.StartsWith("/mnt/", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(distro))
+            return false;
+        directory = mapped;
+        return true;
     }
 
     /// <summary>Accepts file URIs for this machine whose target is an existing directory.</summary>
