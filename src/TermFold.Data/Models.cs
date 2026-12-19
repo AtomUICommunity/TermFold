@@ -157,6 +157,17 @@ public sealed class AppSettings
     public bool InAppWorkspaceNotices { get; set; } = true;
     /// <summary>Worktrees TermFold created, so closing their last terminal can offer to remove them.</summary>
     public List<ManagedWorktree> Worktrees { get; set; } = new();
+    /// <summary>User groups, favorites and notes for SSH hosts discovered from ~/.ssh/config.</summary>
+    public List<SshHostMetadata> SshHosts { get; set; } = new();
+}
+
+/// <summary>User metadata attached to an SSH host alias.</summary>
+public sealed class SshHostMetadata
+{
+    public string HostAlias { get; set; } = "";
+    public string Group { get; set; } = "";
+    public bool IsFavorite { get; set; }
+    public string Note { get; set; } = "";
 }
 
 /// <summary>Values of <see cref="AppSettings.WorkspaceSwitcher"/>.</summary>

@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="Verification/**/*.cs" />
+    <InternalsVisibleTo Include="TermFold.Tests" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,4 @@
-using AtomUI;
+﻿using AtomUI;
 using AtomUI.Controls;
 using AtomUI.Desktop.Controls;
 using AtomUI.Icons.AntDesign;
@@ -562,11 +562,13 @@ internal sealed class FormDialog : Window
 /// </summary>
 internal sealed class ChoiceField
 {
-    private readonly SelectOption[] _options;
+    private string[] _labels;
+    private SelectOption[] _options;
 
     public ChoiceField(IEnumerable<string> labels, int index, bool searchable = false)
     {
-        _options = labels.Select(label => new SelectOption { Header = label }).ToArray();
+        _labels = labels.ToArray();
+        _options = _labels.Select(label => new SelectOption { Header = label }).ToArray();
         Control = new AtomUI.Desktop.Controls.Select
         {
             OptionsSource = _options,
@@ -579,6 +581,17 @@ internal sealed class ChoiceField
 
     public AtomUI.Desktop.Controls.Select Control { get; }
     public string? SelectedText => Control.SelectedOption is SelectOption option ? option.Header?.ToString() : null;
+
+    /// <summary>Changes a visible option label without rebuilding the select (keeps the selection).</summary>
+    public void SetLabel(int index, string label)
+    {
+        if (index < 0 || index >= _labels.Length) return;
+        var selected = SelectedIndex;
+        _labels[index] = label;
+        _options = _labels.Select(text => new SelectOption { Header = text }).ToArray();
+        Control.OptionsSource = _options;
+        SelectedIndex = selected;
+    }
 
     public int SelectedIndex
     {

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Avalonia.Controls;
 using TermFold.Data;
 using TermFold.Protocol;
@@ -226,23 +226,62 @@ public sealed partial class MainWindow
             }
         }
 
-        var sshHosts = ShellDiscovery.DiscoverSshConfigHosts();
+        var sshHosts = SshHostMetadataOrdering.SortAliases(ShellDiscovery.DiscoverSshConfigHosts(), _settings.SshHosts).ToList();
         var inferred = TryInferSshTargetFromTitle(Session?.OscTitle) ?? TryInferSshTargetFromTitle(Session?.Name) ?? "";
 
         var dialog = new FormDialog(Localization.Strings.T("Sftp.ConnectTitle"), 480);
         var targetBox = dialog.Text(Localization.Strings.T("Sftp.ConnectTarget"), inferred, Localization.Strings.T("Sftp.ConnectPlaceholder"));
         var portBox = dialog.Text(Localization.Strings.T("Sftp.ConnectPort"), "22", "22");
 
+        static string HostLabel(List<SshHostMetadata> metadata, string alias) =>
+            SshHostMetadataOrdering.DisplayLabel(alias, SshHostMetadataOrdering.FindMetadata(metadata, alias));
+
         if (sshHosts.Count > 0)
         {
             var choices = new List<string> { Localization.Strings.T("Sftp.ConnectManual") };
-            choices.AddRange(sshHosts);
+            choices.AddRange(sshHosts.Select(alias => HostLabel(_settings.SshHosts, alias)));
             var hostCombo = dialog.Select(Localization.Strings.T("Sftp.ConnectPreset"), choices, 0);
             hostCombo.SelectionChanged += (_, _) =>
             {
                 if (hostCombo.SelectedIndex > 0 && hostCombo.SelectedIndex - 1 < sshHosts.Count)
                     targetBox.Text = sshHosts[hostCombo.SelectedIndex - 1];
             };
+            var hostActions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6 };
+            var favoriteButton = new Button { Content = Localization.Strings.T("Sftp.HostFavorite"), SizeType = AtomUI.CustomizableSizeType.Small, ButtonType = AtomUI.Desktop.Controls.ButtonType.Text };
+            var groupButton = new Button { Content = Localization.Strings.T("Sftp.HostSetGroup"), SizeType = AtomUI.CustomizableSizeType.Small, ButtonType = AtomUI.Desktop.Controls.ButtonType.Text };
+            favoriteButton.Click += (_, _) =>
+            {
+                if (hostCombo.SelectedIndex <= 0 || hostCombo.SelectedIndex - 1 >= sshHosts.Count) return;
+                var alias = sshHosts[hostCombo.SelectedIndex - 1];
+                var metadata = SshHostMetadataOrdering.GetOrAdd(_settings.SshHosts, alias);
+                metadata.IsFavorite = !metadata.IsFavorite;
+                _store.SaveSettings(_settings);
+                hostCombo.SetLabel(hostCombo.SelectedIndex, HostLabel(_settings.SshHosts, alias));
+                Notice(Localization.Strings.F(metadata.IsFavorite ? "Sftp.HostFavorited" : "Sftp.HostUnfavorited", alias));
+            };
+            groupButton.Click += async (_, _) =>
+            {
+                if (hostCombo.SelectedIndex <= 0 || hostCombo.SelectedIndex - 1 >= sshHosts.Count) return;
+                await Guard(async () =>
+                {
+                    var alias = sshHosts[hostCombo.SelectedIndex - 1];
+                    var metadata = SshHostMetadataOrdering.GetOrAdd(_settings.SshHosts, alias);
+                    var groupDialog = new FormDialog(Localization.Strings.T("Sftp.HostGroupTitle"), 420);
+                    var groupBox = groupDialog.Text(Localization.Strings.T("Sftp.HostGroupLabel"), metadata.Group, Localization.Strings.T("Sftp.HostGroupHint"));
+                    groupDialog.Actions(() =>
+                    {
+                        metadata.Group = (groupBox.Text ?? "").Trim();
+                        _store.SaveSettings(_settings);
+                        hostCombo.SetLabel(hostCombo.SelectedIndex, HostLabel(_settings.SshHosts, alias));
+                        return Task.CompletedTask;
+                    });
+                    await groupDialog.ShowDialog<bool>(dialog);
+                });
+            };
+            hostActions.Children.Add(favoriteButton);
+            hostActions.Children.Add(groupButton);
+            dialog.Add(hostActions);
+            dialog.Note(Localization.Strings.T("Sftp.HostGroupNote"));
         }
 
         string? chosenSpec = null;

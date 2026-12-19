@@ -169,6 +169,34 @@ public static class SftpService
         return loadText.Length > 0 ? $"load {loadText}" : output.Trim();
     }
 
+    /// <summary>
+    /// Downloads a remote text file into the TermFold SFTP-edit temp folder, starts watching it and
+    /// opens it with the supplied callback. Files larger than 2 MB are refused.
+    /// </summary>
+    public static async Task<SftpTempFileSync> EditRemoteFileAsync(string hostSpec, string remoteDirectory, string remotePath,
+        long fileSize, string fileName, Action<string> openFile, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(openFile);
+        if (!SftpTempFileSync.IsEditableSize(fileSize))
+            throw new InvalidOperationException("File is too large to edit online; download it instead.");
+        var local = SftpTempFileSync.TempPathFor(hostSpec, remotePath, fileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+        await DownloadAsync(hostSpec, remotePath, local, cancellationToken).ConfigureAwait(false);
+        var sync = new SftpTempFileSync(local, (path, token) =>
+            UploadAsync(hostSpec, path, remoteDirectory, token));
+        sync.Start();
+        try { openFile(local); }
+        catch { sync.Stop(); throw; }
+        return sync;
+    }
+
+    public static Task<SftpTempFileSync> EditRemoteFileAsync(string hostSpec, string remoteDirectory, SftpEntry entry,
+        Action<string> openFile, CancellationToken cancellationToken = default)
+    {
+        var remotePath = remoteDirectory is "" or "." ? entry.Name : remoteDirectory.TrimEnd('/') + "/" + entry.Name;
+        return EditRemoteFileAsync(hostSpec, remoteDirectory, remotePath, entry.Size, entry.Name, openFile, cancellationToken);
+    }
+
     public static (int CpuPercent, string LoadText, int MemUsedMb, int MemTotalMb) ParseMetrics(string output)
     {
         var lines = output.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

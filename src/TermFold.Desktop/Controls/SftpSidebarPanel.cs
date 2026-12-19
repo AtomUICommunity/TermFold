@@ -1,4 +1,4 @@
-using AtomUI;
+﻿using AtomUI;
 using AtomUI.Controls;
 using AtomUI.Desktop.Controls;
 using AtomUI.Icons.AntDesign;
@@ -40,6 +40,7 @@ internal sealed partial class SftpSidebarPanel : UserControl
     private string _hostSpec = "";
     private string _remotePath = ".";
     private bool _loading;
+    private readonly Dictionary<string, SftpTempFileSync> _editSyncs = new(StringComparer.Ordinal);
 
     public event Action? Closed;
     public event Func<Task>? SyncDirectoryRequested;
@@ -78,6 +79,7 @@ internal sealed partial class SftpSidebarPanel : UserControl
             }
         };
         _listScroll.AddHandler(KeyDownEvent, async (_, e) => await HandleListKeyDownAsync(e), Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        DetachedFromVisualTree += (_, _) => StopAllEdits();
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -173,7 +175,9 @@ internal sealed partial class SftpSidebarPanel : UserControl
     {
         var border = new Border { Padding = new Thickness(6, 4), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
         border.Classes.Add("sftp-row");
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
+        var remoteKey = CombineRemote(_remotePath, entry.Name);
+        var isSyncing = !entry.IsDirectory && !parent && _editSyncs.ContainsKey(remoteKey);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 6 };
         grid.Children.Add(new PathIcon
         {
             Data = Geometry.Parse(entry.IsDirectory ? "M2 4 L8 4 L10 6 L18 6 L18 16 L2 16 Z" : "M4 2 H12 L16 6 V18 H4 Z"),
@@ -189,12 +193,23 @@ internal sealed partial class SftpSidebarPanel : UserControl
         grid.Children.Add(name);
         if (!entry.IsDirectory && !parent)
         {
+            if (isSyncing)
+            {
+                var badge = new TextBlock
+                {
+                    Text = "⟳", Classes = { "secondary", "status" },
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                ToolTip.SetTip(badge, Localization.Strings.T("Sftp.SyncingBadgeTip"));
+                Grid.SetColumn(badge, 2);
+                grid.Children.Add(badge);
+            }
             var size = new TextBlock
             {
                 Text = FormatSize(entry.Size), Classes = { "secondary", "status" },
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(size, 2);
+            Grid.SetColumn(size, 3);
             grid.Children.Add(size);
         }
         border.Child = grid;
@@ -209,15 +224,19 @@ internal sealed partial class SftpSidebarPanel : UserControl
                 _listScroll.Focus();
             }
         };
-        border.ContextMenu = new ContextMenu
+        var menuItems = new List<object>
         {
-            ItemsSource = new object[]
-            {
-                MenuItem("Sftp.Refresh", () => _ = LoadAsync(_remotePath)),
-                MenuItem("Sftp.Download", () => _ = DownloadEntryAsync(entry)),
-                MenuItem("Sftp.CopyRemotePath", () => _ = CopyRemotePathAsync(entry))
-            }
+            MenuItem("Sftp.Refresh", () => _ = LoadAsync(_remotePath)),
+            MenuItem("Sftp.Download", () => _ = DownloadEntryAsync(entry)),
+            MenuItem("Sftp.CopyRemotePath", () => _ = CopyRemotePathAsync(entry))
         };
+        if (!entry.IsDirectory && !parent)
+        {
+            menuItems.Insert(1, MenuItem("Sftp.EditAndSync", () => _ = EditAndSyncEntryAsync(entry)));
+            if (_editSyncs.ContainsKey(remoteKey))
+                menuItems.Add(MenuItem("Sftp.StopEditSync", () => StopEditSync(remoteKey)));
+        }
+        border.ContextMenu = new ContextMenu { ItemsSource = menuItems.ToArray() };
         return border;
     }
 
@@ -422,10 +441,64 @@ internal sealed partial class SftpSidebarPanel : UserControl
         if (SyncDirectoryRequested is not null) await SyncDirectoryRequested();
     }
 
+    private void OpenInDefaultEditor(string path)
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
+    private async Task EditAndSyncEntryAsync(SftpEntry entry)
+    {
+        if (entry.IsDirectory) return;
+        if (!SftpTempFileSync.IsEditableSize(entry.Size))
+        {
+            _revealButton.IsVisible = false;
+            _status.Text = Localization.Strings.T("Sftp.EditTooLarge");
+            return;
+        }
+        var remoteKey = CombineRemote(_remotePath, entry.Name);
+        if (_editSyncs.TryGetValue(remoteKey, out var existing))
+        {
+            OpenInDefaultEditor(existing.LocalPath);
+            return;
+        }
+        try
+        {
+            _status.Text = Localization.Strings.T("Sftp.EditDownloading");
+            var sync = await SftpService.EditRemoteFileAsync(_hostSpec, _remotePath, entry, OpenInDefaultEditor);
+            sync.Synced += at => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                _status.Text = Localization.Strings.F("Sftp.AutoSynced", at.LocalDateTime.ToString("HH:mm:ss")));
+            sync.Failed += (ex, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                _status.Text = Localization.Strings.F("Sftp.AutoSyncFailed", ex.Message));
+            _editSyncs[remoteKey] = sync;
+            _status.Text = Localization.Strings.F("Sftp.EditingNotice", entry.Name);
+            await LoadAsync(_remotePath);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message);
+        }
+    }
+
+    private void StopEditSync(string remoteKey)
+    {
+        if (_editSyncs.Remove(remoteKey, out var sync))
+        {
+            sync.Stop(cleanup: true);
+            _status.Text = Localization.Strings.T("Sftp.EditSyncStopped");
+        }
+    }
+
+    private void StopAllEdits()
+    {
+        foreach (var sync in _editSyncs.Values) sync.Stop(cleanup: true);
+        _editSyncs.Clear();
+    }
+
     public void ShowStatus(string message) => _status.Text = message;
     public void HidePanel()
     {
         _metricsTimer.Stop();
+        StopAllEdits();
         IsVisible = false;
     }
 

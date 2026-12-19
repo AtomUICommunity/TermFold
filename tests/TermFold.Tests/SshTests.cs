@@ -173,4 +173,107 @@ public sealed class SshTests
         Assert.Equal("/etc", TermFold.Desktop.MainWindow.TryExtractLastCdPath("➜  ~ cd /etc\n➜  etc "));
         Assert.Equal("/etc/nginx", TermFold.Desktop.MainWindow.TryExtractLastCdPath("➜  nginx pwd\n/etc/nginx\n➜  nginx "));
     }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 3000)
+    {
+        var start = Environment.TickCount64;
+        while (Environment.TickCount64 - start < timeoutMs)
+        {
+            if (condition()) return;
+            await Task.Delay(25);
+        }
+        Assert.True(condition(), "condition was not met before timeout");
+    }
+
+    [Fact]
+    public async Task Sftp_temp_file_sync_hashes_and_debounces_auto_upload()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tf-sftp-sync-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var local = Path.Combine(dir, "file.txt");
+        await File.WriteAllTextAsync(local, "initial");
+        var uploads = new List<string>();
+        var gate = new object();
+        Task Upload(string path, CancellationToken _)
+        {
+            lock (gate) uploads.Add(File.ReadAllText(path));
+            return Task.CompletedTask;
+        }
+        var sync = new SftpTempFileSync(local, Upload, debounceMs: 80);
+        try
+        {
+            Assert.True(SftpTempFileSync.IsEditableSize(1024));
+            Assert.False(SftpTempFileSync.IsEditableSize(SftpTempFileSync.MaxEditBytes + 1));
+            var planned = SftpTempFileSync.TempPathFor("host-a", "/etc/nginx.conf", "nginx.conf");
+            Assert.Contains(Path.Combine("termfold-sftp-edit"), planned);
+            Assert.EndsWith("nginx.conf", planned);
+
+            sync.Start();
+            Assert.True(sync.IsWatching);
+
+            // Saving identical bytes must not upload.
+            await File.WriteAllTextAsync(local, "initial");
+            await Task.Delay(250);
+            Assert.Empty(uploads);
+            Assert.False(await sync.SyncNowAsync());
+
+            // A real change triggers one debounced upload.
+            await File.WriteAllTextAsync(local, "v2");
+            await WaitUntilAsync(() => { lock (gate) return uploads.Count == 1; });
+            Assert.Equal("v2", uploads[0]);
+            Assert.False(await sync.SyncNowAsync());
+            Assert.Equal(1, sync.UploadCount);
+
+            // Rapid writes inside the debounce window collapse into one upload of the final content.
+            await File.WriteAllTextAsync(local, "v3");
+            await Task.Delay(15);
+            await File.WriteAllTextAsync(local, "v4");
+            await WaitUntilAsync(() => { lock (gate) return uploads.Count == 2; });
+            await Task.Delay(200);
+            lock (gate)
+            {
+                Assert.Equal(2, uploads.Count);
+                Assert.Equal("v4", uploads[^1]);
+            }
+        }
+        finally
+        {
+            var tempDir = sync.TempDirectory;
+            sync.Stop(cleanup: true);
+            Assert.False(Directory.Exists(tempDir));
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Ssh_host_metadata_round_trips_through_source_generated_json_and_sorts_by_favorite_group_alias()
+    {
+        var settings = new AppSettings
+        {
+            SshHosts =
+            {
+                new SshHostMetadata { HostAlias = "z", Group = "Dev", IsFavorite = true, Note = "favorite" },
+                new SshHostMetadata { HostAlias = "a", Group = "Prod" },
+                new SshHostMetadata { HostAlias = "c", Group = "Prod" },
+                new SshHostMetadata { HostAlias = "b", Group = "Dev" }
+            }
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(settings, DataJsonContext.Instance.AppSettings);
+        var back = System.Text.Json.JsonSerializer.Deserialize(json, DataJsonContext.Instance.AppSettings)!;
+        Assert.Equal(4, back.SshHosts.Count);
+        var z = back.SshHosts.Single(m => m.HostAlias == "z");
+        Assert.True(z.IsFavorite);
+        Assert.Equal("Dev", z.Group);
+        Assert.Equal("favorite", z.Note);
+        Assert.NotNull(DataJsonContext.Instance.GetTypeInfo(typeof(SshHostMetadata)));
+        Assert.NotNull(DataJsonContext.Instance.GetTypeInfo(typeof(List<SshHostMetadata>)));
+
+        var aliases = new[] { "u", "b", "a", "z", "c" };
+        var sorted = SshHostMetadataOrdering.SortAliases(aliases, back.SshHosts);
+        Assert.Equal(["z", "b", "a", "c", "u"], sorted);
+        var configs = aliases.Select(alias => new SshHostConfig(alias, null, null, null, null, null, 30, [], [], [])).ToList();
+        Assert.Equal(["z", "b", "a", "c", "u"], SshHostMetadataOrdering.Sort(configs, back.SshHosts).Select(h => h.Alias));
+        Assert.Equal("★ [Dev] z", SshHostMetadataOrdering.DisplayLabel("z", z));
+        Assert.Equal("[Prod] a", SshHostMetadataOrdering.DisplayLabel("a", SshHostMetadataOrdering.FindMetadata(back.SshHosts, "a")));
+    }
 }
