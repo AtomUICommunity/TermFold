@@ -74,7 +74,7 @@
           <Border Name="HoverLinkBar" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,0,12"
                   Padding="8,4" CornerRadius="4" IsVisible="False" IsHitTestVisible="False"
                   Background="{DynamicResource SurfaceElevated}" BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="1">
-            <TextBlock Name="HoverLinkText" Classes="secondary" FontSize="12"/>
+            <atom:TextBlock Name="HoverLinkText" Classes="secondary" FontSize="12"/>
           </Border>
           <controls:TerminalFindBar x:Name="TerminalFindBarControl"/>
         </Grid>

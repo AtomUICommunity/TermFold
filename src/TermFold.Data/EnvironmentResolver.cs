@@ -54,7 +54,8 @@ public static class EnvironmentResolver
     public static IReadOnlyList<string> AppendWslWorkingDirectory(string executable, IReadOnlyList<string> arguments, string directory)
     {
         if (string.IsNullOrWhiteSpace(executable) || string.IsNullOrWhiteSpace(directory)) return arguments;
-        if (!string.Equals(Path.GetFileNameWithoutExtension(executable.Trim().Trim('"')), "wsl", StringComparison.OrdinalIgnoreCase))
+        var normalizedExe = executable.Trim().Trim('"').Replace('\\', '/');
+        if (!string.Equals(Path.GetFileNameWithoutExtension(normalizedExe), "wsl", StringComparison.OrdinalIgnoreCase))
             return arguments;
         if (arguments.Any(a => a.Equals("--cd", StringComparison.OrdinalIgnoreCase)
                 || a.StartsWith("--cd=", StringComparison.OrdinalIgnoreCase)))

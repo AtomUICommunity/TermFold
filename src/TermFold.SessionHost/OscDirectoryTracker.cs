@@ -252,7 +252,6 @@ internal sealed class OscDirectoryTracker
     public static bool TryParseWslDirectory(string uri, string? distro, out string directory)
     {
         directory = "";
-        if (!OperatingSystem.IsWindows()) return false;
         if (uri.Length is 0 or > MaxPayload) return false;
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile) return false;
         string unixPath;

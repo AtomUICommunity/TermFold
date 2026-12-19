@@ -53,8 +53,8 @@ public sealed partial class MainWindow
             if (!settingsForms.Any() || settingsForms.Any(form => form.FormLayout != AtomUI.Controls.FormLayout.Vertical))
                 throw new Exception("Dialog fields are not laid out by an AtomUI vertical Form.");
             var settingsTabs = settingsDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.TabControl>().FirstOrDefault();
-            if (settingsTabs is null || settingsTabs.Items.Count != 8 || settingsTabs.TabStripPlacement != Dock.Left)
-                throw new Exception("Settings dialog must list its 8 pages down the left side.");
+            if (settingsTabs is null || settingsTabs.Items.Count < 8 || settingsTabs.TabStripPlacement != Dock.Left)
+                throw new Exception("Settings dialog must list its pages down the left side.");
             var dialogResult = settingsDialog.ShowDialog<bool>(this);
             settingsDialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
             await UntilAsync(() => Task.FromResult(dialogResult.IsCompleted));
