@@ -229,6 +229,20 @@ public sealed class CommandTemplate
     public string Scope { get; set; } = "global";
     public string? ScopeId { get; set; }
     public bool AutoExecute { get; set; } = true;
+    public string Category { get; set; } = "";
+    public bool Pinned { get; set; }
+    public string ShortcutId { get; set; } = "";
+}
+
+/// <summary>One cross-project command executed in a terminal, captured from OSC 133 shell marks.</summary>
+public sealed class CommandHistoryEntry
+{
+    public string Id { get; set; } = "";
+    public string Command { get; set; } = "";
+    public string ProjectId { get; set; } = "";
+    public string Directory { get; set; } = "";
+    public DateTimeOffset LastUsedAt { get; set; } = DateTimeOffset.UtcNow;
+    public int Count { get; set; } = 1;
 }
 
 public sealed class PaneNode

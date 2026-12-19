@@ -186,6 +186,32 @@ public sealed class TermFoldStore : IProjectStore
     public IReadOnlyList<ProjectLaunchPlan> LoadLaunchPlans(string? projectId = null) => Load<ProjectLaunchPlan>("plan").Where(p => projectId is null || p.ProjectId == projectId).ToList();
     public void SaveLaunchPlan(ProjectLaunchPlan plan) { Validate(plan); Save("plan", plan.Id, plan); }
     public void DeleteLaunchPlan(string id) => Delete("plan", id);
+    public CommandHistoryEntry? AddCommandHistory(string command, string? projectId = null, string? directory = null, DateTimeOffset? at = null)
+    {
+        var text = (command ?? "").Trim();
+        if (text.Length is 0 or > 4000 || text.Contains('\0') || CommandTemplateEngine.IsSensitiveCommand(text)) return null;
+        var id = CommandTemplateEngine.HistoryId(text);
+        var entries = Load<CommandHistoryEntry>("command-history");
+        var existing = entries.FirstOrDefault(e => e.Id == id);
+        var now = at ?? DateTimeOffset.UtcNow;
+        var entry = existing is null
+            ? new CommandHistoryEntry { Id = id, Command = text, ProjectId = projectId ?? "", Directory = directory ?? "", LastUsedAt = now, Count = 1 }
+            : new CommandHistoryEntry
+            {
+                Id = id, Command = text, ProjectId = projectId ?? existing.ProjectId,
+                Directory = directory ?? existing.Directory, LastUsedAt = now, Count = existing.Count + 1
+            };
+        Save("command-history", id, entry);
+        return entry;
+    }
+
+    public IReadOnlyList<CommandHistoryEntry> LoadCommandHistory(int limit = 200)
+    {
+        if (limit <= 0) return [];
+        return Load<CommandHistoryEntry>("command-history")
+            .OrderByDescending(e => e.LastUsedAt).ThenByDescending(e => e.Count).Take(limit).ToList();
+    }
+
     public IReadOnlyList<SessionMetadata> LoadSessions(string? projectId = null, int limit = 100)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(limit);

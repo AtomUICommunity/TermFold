@@ -968,6 +968,7 @@ public sealed partial class MainWindow
             "Palette.NextAttention" => "attention.next",
             _ => null
         };
+        var commandHistory = _store.LoadCommandHistory(200);
         var actions = new List<(string Key,string Title,string? HintId,Func<Task> Run)>
         {
             P("Palette.NewSession",NewSessionAsync),
@@ -1042,9 +1043,12 @@ public sealed partial class MainWindow
             var captured = tpl;
             var expanded = ExpandCommandTemplate(captured.Command, Session, Project).Replace("\r", " ").Replace("\n", " ").Trim();
             var preview = expanded.Length > 42 ? expanded[..42] + "…" : expanded;
-            actions.Add(("template:" + captured.Name, Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview), null, async () =>
+            actions.Add(("template:" + captured.Name, Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview),
+                string.IsNullOrWhiteSpace(captured.ShortcutId) ? null : captured.ShortcutId, async () =>
             {
-                var payload = ExpandCommandTemplate(captured.Command, Session, Project).TrimEnd('\r', '\n') + (captured.AutoExecute ? "\r" : "");
+                var expandedRun = await ExpandCommandTemplateInteractiveAsync(captured.Command, Session, Project);
+                if (expandedRun is null) return;
+                var payload = expandedRun.TrimEnd('\r', '\n') + (captured.AutoExecute ? "\r" : "");
                 await SendTextToActivePaneAsync(payload);
             }));
         }
@@ -1119,7 +1123,45 @@ public sealed partial class MainWindow
         void Filter()
         {
             var text = (search.Text ?? "").Trim();
-            if (text.StartsWith('!') || text.StartsWith('！'))
+            if (text.StartsWith('#'))
+            {
+                var query = text[1..].Trim();
+                var nowHash = DateTimeOffset.UtcNow;
+                var templatesByName = _settings.CommandTemplates.GroupBy(t => t.Name, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                visible = unique
+                    .Where(action => action.Key.StartsWith("template:", StringComparison.Ordinal))
+                    .Select((action, order) =>
+                    {
+                        var name = action.Key["template:".Length..];
+                        templatesByName.TryGetValue(name, out var template);
+                        var match = query.Length == 0 ? 1 : PaletteUsage.Match(action.Title, query);
+                        return (action, order, match, pinned: template?.Pinned == true,
+                            categoryMatch: query.Length > 0 && template is not null
+                                && template.Category.Contains(query, StringComparison.OrdinalIgnoreCase),
+                            used: usage.Score(action.Key, nowHash));
+                    })
+                    .Where(item => item.match > 0 || item.categoryMatch)
+                    .OrderByDescending(item => item.pinned)
+                    .ThenByDescending(item => item.match)
+                    .ThenByDescending(item => item.used)
+                    .ThenBy(item => item.order)
+                    .Select(item => item.action).ToList();
+            }
+            else if (text.StartsWith('>'))
+            {
+                var query = text[1..].Trim();
+                visible = commandHistory
+                    .Where(e => query.Length == 0 || PaletteUsage.Match(e.Command, query) > 0
+                        || e.Command.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    .Select(e =>
+                    {
+                        var entry = e;
+                        return ("history:" + entry.Id, entry.Command, (string?)null,
+                            (Func<Task>)(() => SendTextToActivePaneAsync(entry.Command + "\r")));
+                    }).ToList();
+            }
+            else if (text.StartsWith('!') || text.StartsWith('！'))
             {
                 visible = [];
                 foreach (var item in PaletteDestination.Pending(destinations, text[1..]))
@@ -1222,6 +1264,9 @@ public sealed partial class MainWindow
         var scope = d.Select(Localization.Strings.T("Templates.Scope"), new[] { "global", "project", "session" }, 0);
         var cmd = d.Text(Localization.Strings.T("Templates.Command"), "", Localization.Strings.T("Templates.CommandHint"), true);
         var autoExec = d.Check(Localization.Strings.T("Templates.AutoExec"), true);
+        var category = d.Text(Localization.Strings.T("Templates.Category"), "", Localization.Strings.T("Templates.CategoryHint"));
+        var pinned = d.Check(Localization.Strings.T("Templates.Pinned"), false);
+        var shortcutId = d.Text(Localization.Strings.T("Templates.ShortcutId"), "", Localization.Strings.T("Templates.ShortcutIdHint"));
         picker.SelectionChanged += (_, _) =>
         {
             var t = picker.SelectedIndex > 0 ? templates[picker.SelectedIndex - 1] : null;
@@ -1229,6 +1274,9 @@ public sealed partial class MainWindow
             scope.SelectedIndex = t?.Scope switch { "project" => 1, "session" => 2, _ => 0 };
             cmd.Text = t?.Command ?? "";
             autoExec.IsChecked = t?.AutoExecute ?? true;
+            category.Text = t?.Category ?? "";
+            pinned.IsChecked = t?.Pinned ?? false;
+            shortcutId.Text = t?.ShortcutId ?? "";
         };
         var del = new Button { Content = Localization.Strings.T("Templates.Delete"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         del.Click += (_, _) =>
@@ -1257,7 +1305,10 @@ public sealed partial class MainWindow
                 Command = cmd.Text,
                 Scope = sc,
                 ScopeId = scopeId,
-                AutoExecute = autoExec.IsChecked == true
+                AutoExecute = autoExec.IsChecked == true,
+                Category = (category.Text ?? "").Trim(),
+                Pinned = pinned.IsChecked == true,
+                ShortcutId = (shortcutId.Text ?? "").Trim()
             };
             if (existing is null) _settings.CommandTemplates.Add(item);
             else _settings.CommandTemplates[picker.SelectedIndex - 1] = item;
@@ -1290,7 +1341,9 @@ public sealed partial class MainWindow
         d.Actions(async () =>
         {
             var chosen = applicable[Math.Clamp(picker.SelectedIndex, 0, applicable.Count - 1)];
-            var textToSend = (preview.Text ?? "").TrimEnd('\r', '\n') + (chosen.AutoExecute ? "\r" : "");
+            var expandedRun = await ExpandCommandTemplateInteractiveAsync(chosen.Command, Session, Project);
+            if (expandedRun is null) return;
+            var textToSend = expandedRun.TrimEnd('\r', '\n') + (chosen.AutoExecute ? "\r" : "");
             await SendTextToActivePaneAsync(textToSend);
         }, Localization.Strings.T("Templates.SendBtn"));
         await d.ShowDialog<bool>(this);

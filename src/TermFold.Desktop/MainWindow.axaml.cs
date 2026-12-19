@@ -467,6 +467,25 @@ public sealed partial class MainWindow : Window
             if (_broadcastInput && !string.IsNullOrEmpty(text))
                 _ = BroadcastToSiblingPanesAsync(session.Id, System.Text.Encoding.UTF8.GetBytes(text));
         };
+        term.ShellStateChanged += (_, e) =>
+        {
+            if (e.NewState != XTerm.Common.ShellState.Prompt || e.OldState != XTerm.Common.ShellState.Running) return;
+            try
+            {
+                var command = TerminalCommandBlock.LastCommandText(term.Terminal);
+                if (command is { Length: > 0 and <= 4000 } && !CommandTemplateEngine.IsSensitiveCommand(command))
+                {
+                    var projectId = session.ProjectId;
+                    var directory = session.WorkingDirectory;
+                    _ = Task.Run(() =>
+                    {
+                        try { _store.AddCommandHistory(command, projectId, directory); }
+                        catch (Exception ex) { Log.Debug(ex, "Recording command history failed"); }
+                    });
+                }
+            }
+            catch (Exception ex) { Log.Debug(ex, "Capturing command history failed"); }
+        };
         _terminals[session.Id] = term;
         try
         {
@@ -1388,15 +1407,43 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal string ExpandCommandTemplate(string raw, SessionInfo? session, ProjectProfile? project)
+    internal string ExpandCommandTemplate(string raw, SessionInfo? session, ProjectProfile? project,
+        string clipboard = "", string selection = "")
     {
         var branch = _gitStatus?.Branch ?? string.Empty;
-        return (raw ?? "")
-            .Replace("{project_dir}", project?.Directory ?? "", StringComparison.Ordinal)
-            .Replace("{cwd}", session?.WorkingDirectory ?? project?.Directory ?? "", StringComparison.Ordinal)
-            .Replace("{session_id}", session?.Id ?? "", StringComparison.Ordinal)
-            .Replace("{session_name}", session is null ? "" : DisplayPaneTitle(session), StringComparison.Ordinal)
-            .Replace("{branch}", branch, StringComparison.Ordinal);
+        return CommandTemplateEngine.Expand(raw, project?.Directory ?? "", session?.WorkingDirectory ?? project?.Directory ?? "",
+            session?.Id ?? "", session is null ? "" : DisplayPaneTitle(session), branch, clipboard, selection);
+    }
+
+    internal async Task<string?> ExpandCommandTemplateInteractiveAsync(string raw, SessionInfo? session, ProjectProfile? project)
+    {
+        string clipboard = "", selection = "";
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb)
+                clipboard = await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(cb) ?? "";
+        }
+        catch { }
+        try
+        {
+            if (session is not null && _terminals.TryGetValue(session.Id, out var terminal)
+                && terminal.Terminal?.Selection is { HasSelection: true } sel)
+                selection = sel.GetSelectionText();
+        }
+        catch { }
+        var expanded = ExpandCommandTemplate(raw, session, project, clipboard, selection);
+        var inputs = CommandTemplateEngine.FindInputs(expanded);
+        if (inputs.Count == 0) return expanded;
+        var dialog = new FormDialog(Localization.Strings.T("Templates.InputTitle"), 480);
+        var fields = new List<TextBox>();
+        foreach (var input in inputs)
+        {
+            var label = string.IsNullOrWhiteSpace(input.Prompt)
+                ? Localization.Strings.T("Templates.InputDefaultLabel") : input.Prompt;
+            fields.Add(dialog.Text(label, input.DefaultValue));
+        }
+        if (await dialog.ShowDialog<bool>(this) != true) return null;
+        return CommandTemplateEngine.SubstituteInputs(expanded, fields.Select(f => f.Text ?? "").ToList());
     }
 
     private async Task CloseSessionAsync(string sessionId)
