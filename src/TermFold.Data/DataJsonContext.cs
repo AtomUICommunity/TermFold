@@ -21,6 +21,10 @@ namespace TermFold.Data;
 [JsonSerializable(typeof(UpdateInstallPlan))]
 [JsonSerializable(typeof(SshHostMetadata))]
 [JsonSerializable(typeof(List<SshHostMetadata>))]
+[JsonSerializable(typeof(SettingsSyncBundle))]
+[JsonSerializable(typeof(List<CommandTemplate>))]
+[JsonSerializable(typeof(List<LayoutTemplate>))]
+[JsonSerializable(typeof(Dictionary<string, List<string>>))]
 internal partial class DataJsonContext : JsonSerializerContext
 {
     public static DataJsonContext Instance { get; } = new(new JsonSerializerOptions

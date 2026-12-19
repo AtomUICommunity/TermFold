@@ -159,6 +159,8 @@ public sealed class AppSettings
     public List<ManagedWorktree> Worktrees { get; set; } = new();
     /// <summary>User groups, favorites and notes for SSH hosts discovered from ~/.ssh/config.</summary>
     public List<SshHostMetadata> SshHosts { get; set; } = new();
+    /// <summary>Render Sixel / Kitty images in terminals. Off saves GPU memory on low-end machines.</summary>
+    public bool EnableTerminalImages { get; set; } = true;
 }
 
 /// <summary>User metadata attached to an SSH host alias.</summary>

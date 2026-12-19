@@ -315,6 +315,8 @@ public sealed partial class MainWindow
         var cursorColor = terminalTab.Text(T("Settings.CursorColor"), _settings.CursorColor, T("Settings.CursorColorHint"));
         var confirmMultiLinePaste = terminalTab.Check(T("Settings.ConfirmMultiLinePaste"), _settings.ConfirmMultiLinePaste);
         var showPromptGutter = terminalTab.Check(T("Settings.ShowPromptGutter"), _settings.ShowPromptGutter);
+        var enableImages = terminalTab.Check(T("Settings.EnableTerminalImages"), _settings.EnableTerminalImages);
+        terminalTab.Note(T("Settings.EnableTerminalImagesNote"));
         var errorExplainCommand = terminalTab.Text(T("Settings.ErrorExplainCommand"), _settings.ErrorExplainCommand, T("Settings.ErrorExplainHint"));
         CheckBox hideSinglePaneHeader = null!;
         // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
@@ -378,6 +380,8 @@ public sealed partial class MainWindow
         advancedTab.Group(T("Settings.Group.Tools"));
         advancedTab.Action(T("Settings.Action.Tools"), T("Settings.Btn.Manage"), () => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); });
         advancedTab.Action(T("Settings.Action.Transfer"), T("Settings.Btn.Open"), () => { d.Close(true); TransferClick(this, new RoutedEventArgs()); });
+        advancedTab.Action(T("Settings.Action.ExportBundle"), T("Settings.Btn.Export"), () => { d.Close(true); _ = Guard(ExportSettingsBundleAsync); });
+        advancedTab.Action(T("Settings.Action.ImportBundle"), T("Settings.Btn.Import"), () => { d.Close(true); _ = Guard(ImportSettingsBundleAsync); });
         advancedTab.Action(T("Settings.Action.DataDir"), T("Settings.Btn.Open"), () =>
         {
             var start = new ProcessStartInfo(_store.DataDirectory) { UseShellExecute = true };
@@ -461,6 +465,7 @@ public sealed partial class MainWindow
             updated.CursorColor = TerminalAppearanceSettings.NormalizeCursorColor(cursorColorText);
             updated.ConfirmMultiLinePaste = confirmMultiLinePaste.IsChecked == true;
             updated.ShowPromptGutter = showPromptGutter.IsChecked == true;
+            updated.EnableTerminalImages = enableImages.IsChecked == true;
             updated.ErrorExplainCommand = (errorExplainCommand.Text ?? "").Trim();
             updated.EnableAnimations = animations.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
@@ -515,6 +520,7 @@ public sealed partial class MainWindow
                 || !string.Equals(_settings.CursorStyle, updated.CursorStyle, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(_settings.CursorColor, updated.CursorColor, StringComparison.OrdinalIgnoreCase)
                 || _settings.ShowPromptGutter != updated.ShowPromptGutter;
+            var imagesChanged = _settings.EnableTerminalImages != updated.EnableTerminalImages;
             var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled
                 || _settings.PersistScrollback != updated.PersistScrollback;
             var renderingChanged = _settings.LowMemoryRendering != updated.LowMemoryRendering;
@@ -530,7 +536,7 @@ public sealed partial class MainWindow
             if (renderingChanged)
                 Notice(Localization.Strings.T(updated.LowMemoryRendering == Program.SoftwareRendering
                     ? "Settings.LowMemoryRenderingCurrent" : "Settings.LowMemoryRenderingRestart"));
-            if (fontChanged || terminalOptionsChanged)
+            if (fontChanged || terminalOptionsChanged || imagesChanged)
             {
                 var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
                 var themeCursor = BuildTerminalTheme().Cursor;
@@ -552,6 +558,7 @@ public sealed partial class MainWindow
                         term.CursorColor = TerminalAppearanceSettings.ResolveCursorColor(updated.CursorColor, themeCursor);
                         term.GutterWidth = updated.ShowPromptGutter ? 4 : 0;
                     }
+                    if (imagesChanged) term.EnableImages = updated.EnableTerminalImages;
                 }
                 Serilog.Log.Debug("perf settings.font {Ms}ms terminals={Count}", saveWatch.ElapsedMilliseconds, _terminals.Count); saveWatch.Restart();
             }
@@ -593,7 +600,7 @@ public sealed partial class MainWindow
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
             scrollbackLines.Value = 10000m; ligatures.IsChecked = false; cursorStyle.SelectedIndex = 0; cursorColor.Text = "";
-            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true; errorExplainCommand.Text = "";
+            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true; enableImages.IsChecked = true; errorExplainCommand.Text = "";
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;
@@ -884,6 +891,58 @@ public sealed partial class MainWindow
         });
         await d.ShowDialog<bool>(this);
     });
+    internal async Task ExportSettingsBundleAsync()
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = Localization.Strings.T("Settings.Action.ExportBundle"),
+            SuggestedFileName = "termfold-config.json",
+            DefaultExtension = "json",
+            FileTypeChoices = [new FilePickerFileType(Localization.Strings.T("Transfer.FilterJson")) { Patterns = ["*.json"] }]
+        });
+        if (file?.TryGetLocalPath() is not { } path) return;
+        try
+        {
+            await new SettingsSyncService(_store).ExportToFileAsync(path, _windowClosedCts.Token);
+            Notice(Localization.Strings.F("Settings.BundleExported", Path.GetFileName(path)));
+        }
+        catch (Exception ex)
+        {
+            Notice(Localization.Strings.F("Settings.BundleFailed", ex.Message), true);
+        }
+    }
+
+    internal async Task ImportSettingsBundleAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = Localization.Strings.T("Settings.Action.ImportBundle"),
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType(Localization.Strings.T("Transfer.FilterJson")) { Patterns = ["*.json"] }]
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+        try
+        {
+            await new SettingsSyncService(_store).ImportFromFileAsync(path, overwriteKeybindings: true, _windowClosedCts.Token);
+            _settings = _store.LoadSettings();
+            Localization.Strings.SetLanguage(_settings.Language, Application.Current);
+            RefreshShortcuts();
+            ApplySidebarState();
+            _backdropSignature = "";
+            ApplySurfaceAppearance();
+            RebuildTray();
+            foreach (var terminal in _terminals.Values) terminal.EnableImages = _settings.EnableTerminalImages;
+            _workspaceKey = "";
+            await RenderWorkspaceAsync();
+            RenderNavigation();
+            Notice(Localization.Strings.F("Settings.BundleImported", Path.GetFileName(path)));
+        }
+        catch (Exception ex)
+        {
+            Notice(Localization.Strings.F("Settings.BundleFailed", ex.Message), true);
+        }
+    }
+
     private async void TransferClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {
         var d = new FormDialog(Localization.Strings.T("Transfer.Title"),450);

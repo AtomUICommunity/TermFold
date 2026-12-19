@@ -496,6 +496,7 @@ public sealed partial class MainWindow : Window
             ShortcutMode = OperatingSystem.IsWindows() ? Iciclecreek.Terminal.ShortcutMode.Desktop : Iciclecreek.Terminal.ShortcutMode.Terminal,
             Gestures = _terminalGestures,
             CursorBlink = _settings.CursorBlink && IsActive && session.Id == _layout.SelectedSessionId,
+            EnableImages = _settings.EnableTerminalImages,
             BufferSize = TerminalAppearanceSettings.ClampScrollbackLines(_settings.ScrollbackLines),
             Ligatures = _settings.TerminalLigatures,
             CursorStyle = TerminalAppearanceSettings.ParseCursorStyle(_settings.CursorStyle),
