@@ -86,12 +86,12 @@ internal static class ShortcutMap
         new("terminal.next-prompt", "跳到下一条命令", Key.Down, Ctrl | Shift),
         new("Terminal.CopyLastCommandOutput", "复制命令块的完整输出", Key.O, Ctrl | Shift),
         new("palette.open", "命令面板", Key.P, Ctrl | Shift),
-        new("terminal.search", "搜索终端记录", Key.F, Ctrl | Shift),
+        new("terminal.search", "搜索终端记录", Key.F, Ctrl),
         new("folder.open", "在资源管理器中打开当前目录", Key.E, Ctrl | Shift),
         new("project.add", "添加项目目录", Key.O, Ctrl),
         new("project.previous", "上一个项目目录", Key.OemOpenBrackets, Ctrl | Shift),
         new("project.next", "下一个项目目录", Key.OemCloseBrackets, Ctrl | Shift),
-        new("project.filter", "筛选项目或会话", Key.F, Ctrl),
+        new("project.filter", "筛选项目或会话", Key.F, Ctrl | Shift),
         new("sidebar.toggle", "收起 / 展开左侧面板", Key.B, Ctrl),
         new("inspector.toggle", "切换详情面板", Key.I, Ctrl | Shift),
         new("terminal.zoom-in", "放大终端字号", Key.OemPlus, Ctrl) { Alternates = [C(Key.OemPlus, Ctrl | Shift), C(Key.Add, Ctrl)] },
@@ -160,6 +160,14 @@ internal static class ShortcutMap
     /// </summary>
     public static bool IsTerminalOwned(string id) => id is "terminal.copy" or "terminal.copy-or-interrupt" or "terminal.cut"
         or "terminal.select-input";
+
+    /// <summary>
+    /// Full-screen programs (Vim, less, OpenCode) own bare Ctrl chords such as Ctrl+F and Ctrl+K on Windows
+    /// and Linux. Those bare chords reach the program while the active terminal sits on the alternate screen;
+    /// a modified chord (Ctrl+Shift+F) or Command+F on macOS keeps its window command.
+    /// </summary>
+    internal static bool PassesThroughAlternateBuffer(string? commandId, KeyModifiers modifiers, bool isMac, bool isAlternateBuffer) =>
+        !isMac && isAlternateBuffer && modifiers == KeyModifiers.Control && commandId == "terminal.search";
 
     public static IEnumerable<ShortcutCommand> ExtraPaletteCommands => Commands.Where(command => command.Scope == ShortcutScope.Window && (command.Id is
         "pane.duplicate" or "pane.focus-previous" or "workspace.next" or "workspace.previous" or "workspace.last"

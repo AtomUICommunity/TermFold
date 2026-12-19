@@ -2096,6 +2096,10 @@ public sealed partial class MainWindow : Window
     {
         if (HandleSwitcherKey(e)) return;
         var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
+        if (ShortcutMap.PassesThroughAlternateBuffer(action, e.KeyModifiers, OperatingSystem.IsMacOS(),
+            Session is { } alternateSession && _terminals.TryGetValue(alternateSession.Id, out var alternateTerminal)
+            && alternateTerminal.Terminal?.IsAlternateBufferActive == true))
+            return;
         var terminalFocused = Session is { } focusedSession && _terminals.TryGetValue(focusedSession.Id, out var focusedTerm) && focusedTerm.IsKeyboardFocusWithin;
         if (action == "terminal.paste" && terminalFocused)
         {

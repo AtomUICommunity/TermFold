@@ -218,7 +218,8 @@ public sealed partial class MainWindow
                 throw new Exception("Closing the filter field did not restore the sidebar header.");
             if (!ShortcutMatches("sidebar.toggle", Key.B, KeyModifiers.Control)
                 || !ShortcutMatches("project.add", Key.O, KeyModifiers.Control)
-                || !ShortcutMatches("project.filter", Key.F, KeyModifiers.Control)
+                || !ShortcutMatches("project.filter", Key.F, KeyModifiers.Control | KeyModifiers.Shift)
+                || !ShortcutMatches("terminal.search", Key.F, KeyModifiers.Control)
                 || !ShortcutMatches("inspector.toggle", Key.I, KeyModifiers.Control | KeyModifiers.Shift))
                 throw new Exception("Sidebar, add-folder, filter and inspector commands are not reachable by their default shortcuts.");
             await ExecuteShortcutAsync("inspector.toggle");
@@ -1110,7 +1111,7 @@ public sealed partial class MainWindow
             // Regression: TerminalFindBar opens, searches, and closes cleanly.
             var findBar = C<Controls.TerminalFindBar>("TerminalFindBarControl");
             OpenTerminalFind();
-            if (!findBar.IsVisible) throw new Exception("Ctrl+Shift+F did not open TerminalFindBar.");
+            if (!findBar.IsVisible) throw new Exception("Ctrl+F did not open TerminalFindBar.");
             findBar.Close(restoreFocus: true);
             if (findBar.IsVisible) throw new Exception("TerminalFindBar did not hide on Close().");
             checks.Add("TerminalFindBar opens on terminal.search and closes cleanly");

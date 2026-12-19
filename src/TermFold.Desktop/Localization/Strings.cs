@@ -137,9 +137,9 @@ internal static class Strings
         if (!text.Contains("Ctrl+") && !text.Contains("Alt+Shift+")) return text;
         return text.Replace("Ctrl+Shift+Alt+T", "⇧⌘T").Replace("Ctrl+Shift+T", "⌘T")
             .Replace("Ctrl+Shift+N", "⌘N").Replace("Ctrl+Shift+W", "⌘W")
-            .Replace("Ctrl+Shift+P", "⇧⌘P").Replace("Ctrl+Shift+F", "⌘F")
+            .Replace("Ctrl+Shift+P", "⇧⌘P").Replace("Ctrl+Shift+F", "⇧⌘F")
             .Replace("Alt+Shift++ / -", "⌘D / ⇧⌘D").Replace("Alt+Shift++", "⌘D").Replace("Alt+Shift+-", "⇧⌘D")
-            .Replace("Ctrl+O", "⌘O").Replace("Ctrl+B", "⌘B").Replace("Ctrl+F", "⇧⌘F").Replace("Ctrl+,", "⌘,");
+            .Replace("Ctrl+O", "⌘O").Replace("Ctrl+B", "⌘B").Replace("Ctrl+F", "⌘F").Replace("Ctrl+,", "⌘,");
     }
 
     public static string F(string key, params object?[] args) => string.Format(CultureInfo.CurrentCulture, T(key), args);

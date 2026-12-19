@@ -52,7 +52,7 @@ Part of the [AtomUICommunity](https://github.com/AtomUICommunity) ecosystem · B
 - **Programmable CLI Control Plane (`termfold`)**  
   Every spawned session receives `TERMFOLD_SESSION_ID` and `TERMFOLD_PIPE`. Scripts and agents can drive or observe panes over Protocol v2 using `termfold list`, `new [--split <id> --dir right|down]`, `send` (non-attaching RPC safe for concurrent automation), `read`, `notify`, `stop`, `restart [--resume]`, `wait`, `events`, `state`, `explain`, and `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`. The Claude Code and Codex integrations report each turn together with the agent's conversation id, so **Resume** continues exactly that conversation even after a reboot.
 - **Structured Multi-Pane Workspaces & Modern Terminal Ergonomics**  
-  Organize work by project directory (with favorites pinning) and workspace tabs with recursive splits, drag-to-rearrange headers, tiling presets (`grid` / `tall` / `fat`), single-pane **Zoom** (`Ctrl+Shift+Z`), opt-in workspace **Broadcast** input, move-pane-to-workspace, `Ctrl+Tab` visual workspace switcher, and status-bar workspace chips when the sidebar is collapsed. The terminal engine supports **Alternate Scroll** (mouse wheel in `opencode`, `less`, `git log`), configurable scrollback (default 10,000 lines), regex/whole-word search (`Ctrl+Shift+F`), ligatures, multi-line paste confirmation, hovered URL preview, and a multi-prefix command palette (`!` attention, `#` snippets, `>` actions & global history).
+  Organize work by project directory (with favorites pinning) and workspace tabs with recursive splits, drag-to-rearrange headers, tiling presets (`grid` / `tall` / `fat`), single-pane **Zoom** (`Ctrl+Shift+Z`), opt-in workspace **Broadcast** input, move-pane-to-workspace, `Ctrl+Tab` visual workspace switcher, and status-bar workspace chips when the sidebar is collapsed. The terminal engine supports **Alternate Scroll** (mouse wheel in `opencode`, `less`, `git log`), configurable scrollback (default 10,000 lines), regex/whole-word search (`Ctrl+F`), project/session filter (`Ctrl+Shift+F`), ligatures, multi-line paste confirmation, hovered URL preview, and a multi-prefix command palette (`!` attention, `#` snippets, `>` actions & global history).
 - **Built-in Git Diff Review Drawer & Worktree Lifecycle Manager**  
   Review working-tree changes in a slide-out **Git Diff drawer** (stage, unstage, commit, pin open, or send file paths / diffs straight into an AI agent pane). Start parallel tasks in isolated Git worktrees (`<repo>-worktrees/<name>`, `tf/<name>`) with `.worktreeinclude` copying and manage or safely clean them up from the centralized **Worktree Manager**.
 - **SSH, Docked SFTP Sidebar, WSL & Fast Git Bash**  
@@ -102,7 +102,8 @@ Default Windows / Linux bindings. **Every key is rebindable** in Settings → Cu
 | --- | --- |
 | `Ctrl+Shift+P` | Open Command Palette (`!` attention · `#` snippets · `>` actions & history) |
 | `Ctrl+Shift+J` | Go to the next terminal waiting for you (`⇧⌘U` on macOS) |
-| `Ctrl+Shift+F` | Find in active terminal (literal, regex, case-sensitive, whole-word) |
+| `Ctrl+F` | Find in active terminal (literal, regex, case-sensitive, whole-word) |
+| `Ctrl+Shift+F` | Filter projects or sessions |
 | `Ctrl+Shift+Z` | Toggle single-pane temporary zoom (maximize focused pane) |
 | `Ctrl+Shift+Space` | Pick a tool preset for a new terminal |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | New terminal in workspace / new workspace |
@@ -181,7 +182,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 - **面向脚本与 Agent 的 CLI 控制面（`termfold`）**  
   每个子进程默认注入 `TERMFOLD_SESSION_ID` 与 `TERMFOLD_PIPE`。通过 Protocol v2 可直接执行 `termfold list`、`new [--split <id> --dir right|down]`、`send`（无订阅锁冲突的安全 RPC 写入）、`read`、`notify`、`stop`、`restart [--resume]`、`wait`、`events`、`state`、`explain` 以及 `integration install [pwsh|bash|claude|codex] [--preview|--uninstall]`。Claude Code 与 Codex 集成会上报每轮状态与会话 ID，「续接会话」重启电脑后依然精确接回原对话。
 - **结构化多窗格工作区与现代终端交互**  
-  按项目目录（支持收藏置顶）与工作区组织会话，支持递归嵌套分屏、拖动标题栏重排、平铺预设（`grid` / `tall` / `fat`）、单窗格临时最大化 **Zoom**（`Ctrl+Shift+Z`）、工作区 **广播输入** 状态徽章、跨工作区移动窗格、按住 `Ctrl+Tab` 呼出可视化工作区切换卡片，以及收起侧边栏时在左下角显示状态栏工作区标签条。终端引擎支持备用屏滚轮滚动 **Alternate Scroll**（`opencode` / `less` / `git log`）、可配置回滚行数（默认 10,000 行）、正则/全词查找浮条（`Ctrl+Shift+F`）、连字、多行粘贴保护、悬停 URL 预览，以及多前缀命令面板（`!` 待处理、`#` 代码片段、`>` 动作与全局历史）。
+  按项目目录（支持收藏置顶）与工作区组织会话，支持递归嵌套分屏、拖动标题栏重排、平铺预设（`grid` / `tall` / `fat`）、单窗格临时最大化 **Zoom**（`Ctrl+Shift+Z`）、工作区 **广播输入** 状态徽章、跨工作区移动窗格、按住 `Ctrl+Tab` 呼出可视化工作区切换卡片，以及收起侧边栏时在左下角显示状态栏工作区标签条。终端引擎支持备用屏滚轮滚动 **Alternate Scroll**（`opencode` / `less` / `git log`）、可配置回滚行数（默认 10,000 行）、正则/全词查找浮条（`Ctrl+F`）、项目/会话筛选（`Ctrl+Shift+F`）、连字、多行粘贴保护、悬停 URL 预览，以及多前缀命令面板（`!` 待处理、`#` 代码片段、`>` 动作与全局历史）。
 - **内置 Git Diff 审阅抽屉与 Worktree 生命周期管理**  
   点击状态栏 Git 分支即可滑出 **Git Diff 审阅抽屉**（支持暂存、取消暂存、提交、图钉固定、一键将文件路径或 Diff 发送给当前 AI Agent 窗格）。支持在独立 Git worktree（`<仓库>-worktrees/<名称>`、`tf/<名称>`）中并行开发，自动复制 `.worktreeinclude` 列表文件，并通过集中式 **Worktree 管理器** 一键查看与安全清理。
 - **SSH、停靠式 SFTP 侧边栏、WSL 与极速 Git Bash**  
@@ -231,7 +232,8 @@ termfold new --split . --dir down -- npm run dev
 | --- | --- |
 | `Ctrl+Shift+P` | 打开命令面板（`!` 待处理 · `#` 代码片段 · `>` 动作与全局历史） |
 | `Ctrl+Shift+J` | 跳到下一个等你的终端（macOS 为 `⇧⌘U`） |
-| `Ctrl+Shift+F` | 终端内查找（支持正则、大小写敏感、全词匹配） |
+| `Ctrl+F` | 终端内查找（支持正则、大小写敏感、全词匹配） |
+| `Ctrl+Shift+F` | 筛选项目或会话 |
 | `Ctrl+Shift+Z` | 单窗格临时最大化 / 恢复分屏（Pane Zoom） |
 | `Ctrl+Shift+Space` | 选择工具预设新建终端 |
 | `Ctrl+Shift+T` / `Ctrl+Shift+N` | 当前工作区新建终端 / 新建工作区 |
