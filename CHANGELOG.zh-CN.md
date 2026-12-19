@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.2.68 - 2026-12-19
+- 大幅提升 Windows 下 Git Bash 启动速度（尤其在安装加密/终端安全软件的环境中）：自动发现 Git Bash 或将 `git-bash.exe` 转为窗格内启动时，默认不再附加 `--login` 参数
+- 优化 Git Bash 路径上报（`__termfold_osc7`）：常规盘符路径（`/c/...`、`/d/...`）改用纯 Bash 内置转换，不再在每次提示符前 `fork` 调用 `cygpath.exe`，消除约 1 秒/次的卡顿
+- 非 login 模式下未设置 `LANG` 时自动兜底为 UTF-8，避免中文输出乱码
+
 ## 0.2.67 - 2026-12-18
 - 从 TermFold 外部复制的文字可以右键粘贴：点击时鼠标轻微晃动不再选中空白格并覆盖剪贴板
 - 在使用系统旧版 ConPTY 的环境（Windows 10），Claude Code、Gemini CLI 等 agent 中按 Esc 恢复正常

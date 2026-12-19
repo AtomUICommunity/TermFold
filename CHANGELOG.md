@@ -4,6 +4,11 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.68 - 2026-12-19
+- Git Bash starts much faster on Windows (especially with endpoint security / DLP software): `--login` is no longer added by default when auto-discovering Git Bash or launching `git-bash.exe` inside the pane
+- Git Bash prompt reporting (`__termfold_osc7`) now converts drive paths (`/c/...`, `/d/...`) in pure Bash instead of spawning `cygpath.exe` on every prompt, eliminating ~1s delay per prompt
+- Non-login Git Bash sessions fall back `LANG` to UTF-8 when unset to avoid garbled non-ASCII output
+
 ## 0.2.67 - 2026-12-18
 - Right-click pastes text copied outside TermFold: a tiny pointer move during the click no longer selects a blank cell and overwrites the clipboard
 - Esc works again in Claude Code, Gemini CLI and other agents where the system's older ConPTY is in use (Windows 10)
