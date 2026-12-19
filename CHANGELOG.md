@@ -4,6 +4,12 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.2.69 - 2026-12-19
+- Terminal control: added Alternate Scroll (translating mouse wheel to Up/Down arrows on alternate screen), reusable `DispatcherTimer` with `DispatcherPriority.Input` in `TerminalRenderThrottle`, fallback `GlyphRun` disposal, and SGR 2 faint weight fix
+- Engine wiring & UX: configurable scrollback (default 10,000 lines), ligatures, cursor style/color, multi-line paste confirmation, hovered URL preview, ClearScreen, project favorites, regex/whole-word find bar, Zoom/Broadcast status badges, and move-pane-to-workspace
+- AI Agent & Git workflows: OSC 133 auto-injection with prompt jumping and inline error explain, built-in Git Diff review drawer (including stage/unstage/commit), Worktree lifecycle manager, expanded agent presets & heuristic state tracking, and non-blocking Windows toast notifications
+- Remote & Team: non-attaching `termfold send` RPC, SSH `Include` & SFTP sidebar with port/auth forwarding and reconnect, WSL `--cd` & OSC 7 mapping, command history/snippets (`#`/`>`), and project `.termfold.json` manifest & output triggers
+
 ## 0.2.68 - 2026-12-19
 - Git Bash starts much faster on Windows (especially with endpoint security / DLP software): `--login` is no longer added by default when auto-discovering Git Bash or launching `git-bash.exe` inside the pane
 - Git Bash prompt reporting (`__termfold_osc7`) now converts drive paths (`/c/...`, `/d/...`) in pure Bash instead of spawning `cygpath.exe` on every prompt, eliminating ~1s delay per prompt

@@ -69,18 +69,21 @@ public static class SftpService
         }
     }
 
+    private static string SanitizeBatchArg(string value) =>
+        value.Replace("\"", "").Replace("\n", "").Replace("\r", "").Replace("\0", "");
+
     public static async Task<IReadOnlyList<SftpEntry>> ListAsync(string hostSpec, string remotePath, CancellationToken cancellationToken = default)
     {
-        var safe = remotePath.Replace("\"", "").Replace("\n", "").Replace("\r", "");
+        var safe = SanitizeBatchArg(remotePath);
         var output = await RunBatchAsync(hostSpec, $"cd \"{safe}\"\nls -la\n", TimeSpan.FromSeconds(15), cancellationToken);
         return ParseList(output);
     }
 
     public static Task UploadAsync(string hostSpec, string localPath, string remoteDirectory, CancellationToken cancellationToken = default)
-        => RunBatchAsync(hostSpec, $"cd \"{remoteDirectory.Replace("\"", "")}\"\nput -r \"{localPath}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
+        => RunBatchAsync(hostSpec, $"cd \"{SanitizeBatchArg(remoteDirectory)}\"\nput -r \"{SanitizeBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
 
     public static Task DownloadAsync(string hostSpec, string remotePath, string localPath, CancellationToken cancellationToken = default)
-        => RunBatchAsync(hostSpec, $"get -r \"{remotePath.Replace("\"", "")}\" \"{localPath}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
+        => RunBatchAsync(hostSpec, $"get -r \"{SanitizeBatchArg(remotePath)}\" \"{SanitizeBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
 
     public static async Task<string> RunRemoteAsync(string hostSpec, string command, CancellationToken cancellationToken = default)
     {
@@ -90,7 +93,8 @@ public static class SftpService
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var part in CommandLineParser.Split(hostSpec)) start.ArgumentList.Add(part);
+        foreach (var part in CommandLineParser.Split(hostSpec))
+            start.ArgumentList.Add(part == "-P" ? "-p" : part);
         start.ArgumentList.Add(command);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("ssh could not start.");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

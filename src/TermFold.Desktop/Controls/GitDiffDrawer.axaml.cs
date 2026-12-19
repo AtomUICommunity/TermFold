@@ -194,7 +194,6 @@ internal sealed partial class GitDiffDrawer : UserControl
                 if (FileSelected is not null) await FileSelected(row.Path, row.Staged);
             };
             grid.Children.Add(select);
-            if (!row.Untracked)
             {
                 var action = new Button
                 {

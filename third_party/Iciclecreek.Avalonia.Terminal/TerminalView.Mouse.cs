@@ -455,6 +455,23 @@ namespace Iciclecreek.Terminal
                     await SendToPtyAsync(repeated).ConfigureAwait(false);
                     return;
                 }
+
+                // Alternate Scroll (matches Windows Terminal default): when on the alternate screen
+                // without mouse tracking, translate wheel notches into Up/Down arrow key sequences
+                // so TUI apps and pagers (opencode, less, git log, man) scroll naturally.
+                if (_isAlternateBuffer || _terminal.IsAlternateBufferActive)
+                {
+                    var arrowKey = notches > 0 ? XT.Input.Key.UpArrow : XT.Input.Key.DownArrow;
+                    var arrowSeq = _terminal.GenerateKeyInput(arrowKey, XT.Input.KeyModifiers.None);
+                    if (!string.IsNullOrEmpty(arrowSeq))
+                    {
+                        e.Handled = true;
+                        var count = Math.Min(Math.Abs(notches) * scrollLines, 36);
+                        var repeated = string.Concat(Enumerable.Repeat(arrowSeq, count));
+                        await SendToPtyAsync(repeated).ConfigureAwait(false);
+                        return;
+                    }
+                }
             }
 
             // Scroll up (negative delta to ViewportY) when wheel scrolls up (positive delta)

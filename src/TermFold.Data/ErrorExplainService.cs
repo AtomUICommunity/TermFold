@@ -14,7 +14,7 @@ public static class ErrorExplainService
         var info = new ProcessStartInfo
         {
             FileName = parts[0],
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = Directory.Exists(workingDirectory) ? workingDirectory : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,

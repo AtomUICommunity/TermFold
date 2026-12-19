@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.2.69 - 2026-12-19
+- 终端控件：新增备用屏 Alternate Scroll（`opencode`、`less`、`git log` 等支持滚轮滚动），优化渲染节流器防 `Ctrl+C` 饿死与每帧分配，修复 fallback `GlyphRun` 泄漏与 SGR 2 弱化文本字重
+- 基础体验：支持自定义回滚行数（默认 10,000 行）、连字、光标样式/颜色、多行粘贴保护、悬停 URL 预览、内置清屏、项目收藏置顶、正则/全词搜索、Zoom/广播状态徽章及跨工作区移动窗格
+- AI Agent 与 Git 闭环：自动注入 OSC 133（命令跳转与行内报错诊断）、内置 Git Diff 审阅抽屉（支持暂存/取消暂存/提交）、Worktree 生命周期管理、扩展 Agent 预设与启发式状态兜底、异步 Windows 原生 Toast 通知
+- 远程与团队协作：修复 `termfold send` 单订阅锁冲突，新增 SSH `Include` 解析、轻量 SFTP 侧边栏与断线重连、WSL 目录映射、全局命令历史与增强 Snippets（`#`/`>`），以及项目级 `.termfold.json` 与输出触发器
+
 ## 0.2.68 - 2026-12-19
 - 大幅提升 Windows 下 Git Bash 启动速度（尤其在安装加密/终端安全软件的环境中）：自动发现 Git Bash 或将 `git-bash.exe` 转为窗格内启动时，默认不再附加 `--login` 参数
 - 优化 Git Bash 路径上报（`__termfold_osc7`）：常规盘符路径（`/c/...`、`/d/...`）改用纯 Bash 内置转换，不再在每次提示符前 `fork` 调用 `cygpath.exe`，消除约 1 秒/次的卡顿

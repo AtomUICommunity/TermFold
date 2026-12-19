@@ -85,8 +85,12 @@ public partial class MainWindow
         if (Program.VerifyMode || (IsVisible && IsActive) || !_settings.SystemNotifications) return;
         if (OperatingSystem.IsWindows())
         {
-            if (Platform.WindowsToastNotifier.TryShow(title, body, _lastNotifiedSessionId)) return;
-            _windowsTray?.ShowBalloon(title, body);
+            var sessionId = _lastNotifiedSessionId;
+            _ = Task.Run(() =>
+            {
+                if (!Platform.WindowsToastNotifier.TryShow(title, body, sessionId))
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (OperatingSystem.IsWindows()) _windowsTray?.ShowBalloon(title, body); });
+            });
             return;
         }
         try

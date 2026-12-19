@@ -5,7 +5,7 @@
              xmlns:l10n="clr-namespace:TermFold.Desktop.Localization"
              x:Class="TermFold.Desktop.Controls.SftpSidebarPanel">
   <Border Background="{DynamicResource SurfaceContainer}" BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="1,0,0,0">
-    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="10,10,10,10" RowSpacing="6">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="10,10,10,10" RowSpacing="6">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
         <atom:TextBlock Text="{l10n:Tr Sftp.Title}" FontWeight="SemiBold" VerticalAlignment="Center"/>
         <atom:Button Grid.Column="1" Name="CloseButton" ButtonType="Text" SizeType="Small"
@@ -28,8 +28,8 @@
       <atom:ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Name="ListPanel" Spacing="2"/>
       </atom:ScrollViewer>
-      <atom:TextBlock Grid.Row="3" Name="StatusText" Classes="secondary status" TextWrapping="Wrap"
-                      VerticalAlignment="Bottom" IsHitTestVisible="False"/>
+      <atom:TextBlock Grid.Row="4" Name="StatusText" Classes="secondary status" TextWrapping="Wrap"
+                      IsHitTestVisible="False"/>
     </Grid>
   </Border>
 </UserControl>

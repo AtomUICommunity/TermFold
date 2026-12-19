@@ -13,8 +13,6 @@ namespace Iciclecreek.Avalonia.Terminal
         {
             if (cell.Attributes.IsBold())
                 return FontWeight.Bold;
-            if (cell.Attributes.IsDim())
-                return FontWeight.Thin;
             return FontWeight.Normal;
         }
 

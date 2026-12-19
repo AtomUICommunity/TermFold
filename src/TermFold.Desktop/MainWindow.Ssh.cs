@@ -9,6 +9,8 @@ namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
     private readonly ConcurrentDictionary<string, int> _sshReconnectAttempts = new(StringComparer.Ordinal);
+    private string? _sftpDismissedSessionId;
+    private bool _sftpWired;
 
     internal static string? SshHostSpecFor(SessionInfo session)
     {
@@ -16,23 +18,46 @@ public sealed partial class MainWindow
         var args = session.Launch.Arguments;
         string? host = null;
         var port = 22;
+        var extra = new List<string>();
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
             if (arg == "-p" && i + 1 < args.Count && int.TryParse(args[i + 1], out var parsedPort)) { port = parsedPort; i++; continue; }
-            if (arg == "-i" || arg == "-J" || arg == "-o" || arg == "-L" || arg == "-R" || arg == "-D") { i++; continue; }
+            if ((arg is "-i" or "-J" or "-o" or "-l") && i + 1 < args.Count)
+            {
+                extra.Add(arg);
+                extra.Add(QuoteHostPart(args[i + 1]));
+                i++;
+                continue;
+            }
+            if (arg is "-L" or "-R" or "-D" && i + 1 < args.Count) { i++; continue; }
             if (arg.StartsWith('-')) continue;
             host = arg;
             break;
         }
-        return string.IsNullOrWhiteSpace(host) ? null : SftpService.BuildHostSpec(null, host, port);
+        if (string.IsNullOrWhiteSpace(host)) return null;
+        var baseSpec = SftpService.BuildHostSpec(null, host, port);
+        return extra.Count == 0 ? baseSpec : $"{string.Join(' ', extra)} {baseSpec}";
     }
+
+    private static string QuoteHostPart(string value) =>
+        value.Contains(' ') ? $"\"{value.Replace("\"", "")}\"" : value;
 
     private void UpdateSftpPanel()
     {
         if (this.FindControl<Controls.SftpSidebarPanel>("SftpPanelControl") is not { } panel) return;
+        if (!_sftpWired)
+        {
+            _sftpWired = true;
+            panel.Closed += () => _sftpDismissedSessionId = Session?.Id;
+        }
         var spec = Session is { } session ? SshHostSpecFor(session) : null;
         if (spec is null)
+        {
+            panel.IsVisible = false;
+            return;
+        }
+        if (_sftpDismissedSessionId == Session?.Id)
         {
             panel.IsVisible = false;
             return;

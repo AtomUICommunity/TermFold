@@ -239,7 +239,7 @@ public sealed partial class MainWindow
         _gitDrawerPath = null;
         drawer.ClearDiff();
         drawer.SetStatusMessage(Localization.Strings.T("GitDiff.StagedNotice"));
-        await RefreshGitStatusAsync(force: true);
+        await RefreshActiveGitDrawerAsync(drawer);
     }
 
     private async Task UnstageGitFileAsync(string path)
@@ -256,7 +256,7 @@ public sealed partial class MainWindow
         _gitDrawerPath = null;
         drawer.ClearDiff();
         drawer.SetStatusMessage(Localization.Strings.T("GitDiff.UnstagedNotice"));
-        await RefreshGitStatusAsync(force: true);
+        await RefreshActiveGitDrawerAsync(drawer);
     }
 
     private async Task CommitGitAsync(string message)
@@ -274,6 +274,18 @@ public sealed partial class MainWindow
         _gitDrawerPath = null;
         drawer.ClearDiff();
         drawer.SetStatusMessage(Localization.Strings.T("GitDiff.Committed"));
+        await RefreshActiveGitDrawerAsync(drawer);
+    }
+
+    private async Task RefreshActiveGitDrawerAsync(Controls.GitDiffDrawer drawer)
+    {
+        if (_gitDrawerDirectoryOverride is { Length: > 0 } dir)
+        {
+            var status = await _git.GetStatusAsync(dir, _windowClosedCts.Token);
+            if (status.Succeeded) drawer.SetStatus(status.IsDetached ? "HEAD" : status.Branch, status.Entries);
+            else drawer.SetStatusMessage(status.Error ?? Localization.Strings.T("GitDiff.ActionFailed"), true);
+            return;
+        }
         await RefreshGitStatusAsync(force: true);
     }
 

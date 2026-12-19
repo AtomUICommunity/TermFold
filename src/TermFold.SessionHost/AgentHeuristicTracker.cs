@@ -19,6 +19,7 @@ public sealed class AgentHeuristicTracker
     private readonly double _quietSeconds;
     private readonly Regex _approval;
     private readonly TimeSpan _explicitCooldown;
+    private readonly Lock _sync = new();
     private readonly StringBuilder _tail = new();
     private DateTimeOffset? _lastOutputAt;
     private DateTimeOffset? _lastExplicitAt;
@@ -35,62 +36,80 @@ public sealed class AgentHeuristicTracker
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
     }
 
-    public string CurrentState => _state;
+    public string CurrentState { get { lock (_sync) return _state; } }
 
     public void MarkHookState()
     {
-        _hookActive = true;
-        _state = AgentStates.Unknown;
+        lock (_sync)
+        {
+            _hookActive = true;
+            _state = AgentStates.Unknown;
+        }
     }
 
     public void MarkOsc7501(DateTimeOffset now)
     {
-        _lastExplicitAt = now;
+        lock (_sync) _lastExplicitAt = now;
     }
 
     public void MarkExternalState(DateTimeOffset now)
     {
-        _lastExplicitAt = now;
+        lock (_sync) _lastExplicitAt = now;
     }
 
     public string? OnPrompt(DateTimeOffset now)
     {
-        _lastOutputAt = null;
-        _tail.Clear();
-        if (_hookActive) return null;
-        _state = AgentStates.Idle;
-        return _state;
+        lock (_sync)
+        {
+            _lastOutputAt = null;
+            _tail.Clear();
+            if (_hookActive) return null;
+            _state = AgentStates.Idle;
+            return _state;
+        }
     }
 
     public string? OnOutput(ReadOnlySpan<byte> data, DateTimeOffset now)
     {
         if (data.IsEmpty) return null;
         var text = Encoding.UTF8.GetString(data);
-        AppendTail(text);
-        _lastOutputAt = now;
-        if (text.Contains("]7501;", StringComparison.Ordinal)) _lastExplicitAt = now;
-        if (_hookActive || IsExplicitlyReported(now)) return null;
-        if (text.Contains("]133;A", StringComparison.Ordinal) || text.Contains("]633;A", StringComparison.Ordinal))
+        lock (_sync)
         {
-            _tail.Clear();
-            _state = AgentStates.Idle;
+            AppendTail(text);
+            _lastOutputAt = now;
+            if (text.Contains("]7501;", StringComparison.Ordinal)) _lastExplicitAt = now;
+            if (_hookActive || IsExplicitlyReported(now)) return null;
+            if (text.Contains("]133;A", StringComparison.Ordinal) || text.Contains("]633;A", StringComparison.Ordinal))
+            {
+                _tail.Clear();
+                _state = AgentStates.Idle;
+                return _state;
+            }
+            _state = AgentStates.Working;
             return _state;
         }
-        _state = AgentStates.Working;
-        return _state;
     }
 
     public string? Evaluate(DateTimeOffset now)
     {
-        if (_hookActive || IsExplicitlyReported(now)) return null;
-        if (_lastOutputAt is not { } last) return null;
-        if ((now - last).TotalSeconds < _quietSeconds) return null;
-        if (_state == AgentStates.Blocked) return null;
-        var lines = LastLines(_tail.ToString(), 3);
+        string snapshot;
+        lock (_sync)
+        {
+            if (_hookActive || IsExplicitlyReported(now)) return null;
+            if (_lastOutputAt is not { } last) return null;
+            if ((now - last).TotalSeconds < _quietSeconds) return null;
+            if (_state == AgentStates.Blocked) return null;
+            snapshot = _tail.ToString();
+        }
+        var lines = LastLines(snapshot, 3);
         if (lines.Any(line => SafeIsMatch(line)))
         {
-            _state = AgentStates.Blocked;
-            return _state;
+            lock (_sync)
+            {
+                if (_hookActive || _state == AgentStates.Blocked) return null;
+                _state = AgentStates.Blocked;
+                return _state;
+            }
         }
         return null;
     }
