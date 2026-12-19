@@ -28,6 +28,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly TermFoldStore _store;
     private readonly SessionClient _client;
+    private readonly AiCommandService _aiCommandService = new();
     private readonly string? _initialProjectId;
     private readonly string? _initialWorkspaceId;
     private readonly WorkspacePaneState? _initialWorkspace;
@@ -1569,6 +1570,7 @@ public sealed partial class MainWindow : Window
         if(_terminals.Remove(id,out var terminal))
         {
             this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.CloseIfTarget(terminal);
+            this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.CloseIfTarget(terminal);
             terminal.DetachConnection();
             ClearHoveredLink();
         }
@@ -2096,11 +2098,15 @@ public sealed partial class MainWindow : Window
     {
         if (HandleSwitcherKey(e)) return;
         var action = ShortcutMap.ActionFor(_shortcuts, e.Key, e.KeyModifiers);
-        if (ShortcutMap.PassesThroughAlternateBuffer(action, e.KeyModifiers, OperatingSystem.IsMacOS(),
-            Session is { } alternateSession && _terminals.TryGetValue(alternateSession.Id, out var alternateTerminal)
-            && alternateTerminal.Terminal?.IsAlternateBufferActive == true))
-            return;
         var terminalFocused = Session is { } focusedSession && _terminals.TryGetValue(focusedSession.Id, out var focusedTerm) && focusedTerm.IsKeyboardFocusWithin;
+        if (terminalFocused && action is "terminal.search" or "terminal.ai-command")
+        {
+            var alternate = Session is { } alternateSession
+                && _terminals.TryGetValue(alternateSession.Id, out var alternateTerminal)
+                && alternateTerminal.IsAlternateBuffer;
+            if (ShortcutMap.PassesThroughAlternateBuffer(action, e.KeyModifiers, OperatingSystem.IsMacOS(), alternate))
+                return;
+        }
         if (action == "terminal.paste" && terminalFocused)
         {
             // TermFold pastes itself, in every screen mode as it always has: copied files and screenshots become paths.
@@ -2408,6 +2414,7 @@ public sealed partial class MainWindow : Window
             case "session.close": if (Session is {} closing) await CloseSessionAsync(closing.Id); break;
             case "palette.open": CommandClick(this, new RoutedEventArgs()); break;
             case "terminal.search": OpenTerminalFind(); break;
+            case "terminal.ai-command": OpenTerminalAiCommand(); break;
             case "folder.open": await OpenWorkspaceFolderAsync(); break;
             case "project.add": AddProjectClick(this, new RoutedEventArgs()); break;
             case "project.previous": await CycleProjectAsync(-1); break;
@@ -2432,6 +2439,7 @@ public sealed partial class MainWindow : Window
             Notice(Localization.Strings.T("Notice.NoActiveSession"));
             return;
         }
+        this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.Close(restoreFocus: false);
         C<Controls.TerminalFindBar>("TerminalFindBarControl").Open(term, FocusActiveTerminal);
     }
 

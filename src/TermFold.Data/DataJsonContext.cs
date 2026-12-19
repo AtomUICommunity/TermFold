@@ -25,6 +25,14 @@ namespace TermFold.Data;
 [JsonSerializable(typeof(List<CommandTemplate>))]
 [JsonSerializable(typeof(List<LayoutTemplate>))]
 [JsonSerializable(typeof(Dictionary<string, List<string>>))]
+[JsonSerializable(typeof(AiChatMessage))]
+[JsonSerializable(typeof(AiChatRequest))]
+[JsonSerializable(typeof(AiChatChoiceMessage))]
+[JsonSerializable(typeof(AiChatChoice))]
+[JsonSerializable(typeof(AiChatResponse))]
+[JsonSerializable(typeof(List<AiChatMessage>))]
+[JsonSerializable(typeof(List<AiChatChoice>))]
+[JsonSerializable(typeof(AiCommandSuggestion))]
 internal partial class DataJsonContext : JsonSerializerContext
 {
     public static DataJsonContext Instance { get; } = new(new JsonSerializerOptions

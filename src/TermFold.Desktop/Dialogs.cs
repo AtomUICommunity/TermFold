@@ -386,6 +386,13 @@ internal sealed class FormDialog : Window
         return section;
     }
 
+    /// <summary>Selects a page previously added with <see cref="AddTab"/>.</summary>
+    public void SelectTab(int index)
+    {
+        if (_tabs is not null && index >= 0 && index < _tabs.Items.Count)
+            _tabs.SelectedItem = _tabs.Items[index];
+    }
+
     /// <summary>Adds any control as its own row of the form.</summary>
     public T Add<T>(T content) where T : Control => _rootSection.Add(content);
 

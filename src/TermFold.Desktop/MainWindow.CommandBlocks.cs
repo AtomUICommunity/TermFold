@@ -179,4 +179,55 @@ public sealed partial class MainWindow
                 FocusActiveTerminal();
             }, persist: true);
     }
+
+    private void OpenTerminalAiCommand()
+    {
+        if (Session is not { } session || !_terminals.TryGetValue(session.Id, out var terminal))
+        {
+            Notice(Localization.Strings.T("Notice.NoActiveSession"));
+            return;
+        }
+        TryFind<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
+        var targetSessionId = session.Id;
+        var bar = C<Controls.AiCommandBar>("AiCommandBarControl");
+        bar.GenerateAsync = (request, token) => GenerateAiCommandAsync(session, request, token);
+        bar.FillCommand = command => FillAiCommandAsync(targetSessionId, command);
+        bar.OpenSettings = OpenSettingsForAiCommand;
+        bar.LifetimeToken = _windowClosedCts.Token;
+        bar.Open(terminal, FocusActiveTerminal);
+    }
+
+    private async Task<AiCommandResult> GenerateAiCommandAsync(SessionInfo session, string userRequest, CancellationToken cancellationToken)
+    {
+        var shell = AiCommandService.DescribeShell(session.Executable, session.Arguments, session.OscTitle, session.RemoteDirectory is not null);
+        var workingDirectory = string.IsNullOrWhiteSpace(session.RemoteDirectory) ? session.WorkingDirectory : session.RemoteDirectory!;
+        var language = Localization.Strings.Resolve(_settings.Language);
+        var context = new AiCommandPromptContext(userRequest, AiCommandService.CurrentOperatingSystemName(), shell, workingDirectory, language);
+        return await _aiCommandService.GenerateAsync(_settings, context, cancellationToken);
+    }
+
+    private async Task FillAiCommandAsync(string sessionId, string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return;
+        if (!_terminals.ContainsKey(sessionId))
+        {
+            Notice(Localization.Strings.T("Notice.NoActiveSession"));
+            return;
+        }
+        // Write only a single-line command without Enter, so the user reviews it before running.
+        var text = command.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (text.Length == 0) return;
+        await _client.WriteInputAsync(sessionId, Encoding.UTF8.GetBytes(text));
+        FocusActiveTerminal();
+    }
+
+    private void OpenSettingsForAiCommand()
+    {
+        C<Controls.AiCommandBar>("AiCommandBarControl").Close(restoreFocus: false);
+        _ = Guard(async () =>
+        {
+            await CreateSettingsDialog(initialTab: 2).ShowDialog<bool>(this);
+            FocusActiveTerminal();
+        });
+    }
 }

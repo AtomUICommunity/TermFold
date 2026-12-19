@@ -209,6 +209,7 @@ public sealed partial class MainWindow
         if (TryActivateOtherOwner(PaneLayout.SessionIds(workspace.Panes))) return;
         _zoomedSessionId = null;
         this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
+        this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.Close(restoreFocus: false);
         SaveWorkspaceSnapshot();
         NoteWorkspaceUsed(_layout.SelectedWorkspaceId);
         WorkspaceLayout.Select(_layout, workspace, workspace.ProjectId);

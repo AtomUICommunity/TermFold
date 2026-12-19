@@ -220,6 +220,7 @@ public sealed partial class MainWindow
                 || !ShortcutMatches("project.add", Key.O, KeyModifiers.Control)
                 || !ShortcutMatches("project.filter", Key.F, KeyModifiers.Control | KeyModifiers.Shift)
                 || !ShortcutMatches("terminal.search", Key.F, KeyModifiers.Control)
+                || !ShortcutMatches("terminal.ai-command", Key.K, KeyModifiers.Control)
                 || !ShortcutMatches("inspector.toggle", Key.I, KeyModifiers.Control | KeyModifiers.Shift))
                 throw new Exception("Sidebar, add-folder, filter and inspector commands are not reachable by their default shortcuts.");
             await ExecuteShortcutAsync("inspector.toggle");
@@ -1115,6 +1116,14 @@ public sealed partial class MainWindow
             findBar.Close(restoreFocus: true);
             if (findBar.IsVisible) throw new Exception("TerminalFindBar did not hide on Close().");
             checks.Add("TerminalFindBar opens on terminal.search and closes cleanly");
+
+            // Regression: the inline AI command bar opens on its shortcut and Escape dismisses it.
+            var aiBar = C<Controls.AiCommandBar>("AiCommandBarControl");
+            OpenTerminalAiCommand();
+            if (!aiBar.IsVisible) throw new Exception("terminal.ai-command did not open AiCommandBar.");
+            aiBar.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
+            if (aiBar.IsVisible) throw new Exception("Escape did not close AiCommandBar.");
+            checks.Add("AiCommandBar opens on terminal.ai-command and Escape closes it");
 
             // Regression: Light theme applies readable One Half Light ANSI 16-color palette and MinimumContrastRatio.
             var savedTheme = _settings.Theme;

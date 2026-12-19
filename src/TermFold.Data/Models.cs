@@ -72,6 +72,12 @@ public sealed class AppSettings
     public bool ShowPromptGutter { get; set; } = true;
     /// <summary>Optional local command that explains the last failed command; empty disables it.</summary>
     public string ErrorExplainCommand { get; set; } = "";
+    /// <summary>OpenAI-compatible chat completions endpoint; empty falls back to <see cref="ErrorExplainCommand"/>.</summary>
+    public string AiApiEndpoint { get; set; } = "";
+    /// <summary>Optional API key for the endpoint. Never exported in a settings sync bundle.</summary>
+    public string AiApiKey { get; set; } = "";
+    /// <summary>Model name sent to the AI endpoint, for example deepseek-chat or qwen2.5-coder:7b.</summary>
+    public string AiModel { get; set; } = "";
     /// <summary>Space around the terminal text in pixels, all four sides; 0 keeps the default inset (12, 6, 8, 8).</summary>
     public double TerminalPadding { get; set; }
     public string FontFamily { get; set; } = "Cascadia Mono";

@@ -56,6 +56,7 @@ public sealed class SettingsSyncService
         copy.GlobalProxy = "";
         copy.GlobalEnvironment = new();
         copy.ErrorExplainCommand = "";
+        copy.AiApiKey = "";
         copy.GlobalHotkey = "";
         copy.Worktrees = new();
         copy.SshHosts = new();
@@ -94,6 +95,7 @@ public sealed class SettingsSyncService
         imported.GlobalProxy = local.GlobalProxy;
         imported.GlobalEnvironment = new Dictionary<string, string>(local.GlobalEnvironment);
         imported.ErrorExplainCommand = local.ErrorExplainCommand;
+        imported.AiApiKey = local.AiApiKey;
         imported.GlobalHotkey = local.GlobalHotkey;
         imported.Worktrees = local.Worktrees.ToList();
         imported.SshHosts = local.SshHosts.ToList();

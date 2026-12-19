@@ -6,14 +6,17 @@ namespace TermFold.Data;
 public static class TerminalPasteGuard
 {
     private static readonly Regex DangerousPrefix = new(
-        @"(?im)^\s*(?:rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|sudo\b|git\s+push\b[^\r\n]*--force|git\s+reset\s+--hard\b|drop\s+(?:table|database)\b|truncate\s+table\b|remove-item\b[^\r\n]*-recurse|del\s+/[sqf]|format\s+[a-z]:|shutdown\b|mkfs\b|:\(\)\s*\{)",
+        @"(?im)^\s*(?:rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|sudo\b|git\s+push\b[^\r\n]*(?:--force(?:-with-lease)?\b|\s-f(?:\s|$))|git\s+reset\s+--hard\b|drop\s+(?:table|database)\b|truncate\s+table\b|remove-item\b[^\r\n]*-recurse|del\s+/[sqf]|format\s+[a-z]:|format-volume\b|clear-disk\b|dd\s+if=|shutdown\b|mkfs\b|:\(\)\s*\{)",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    public static bool IsDangerous(string? text) =>
+        !string.IsNullOrEmpty(text) && DangerousPrefix.IsMatch(text);
 
     public static bool NeedsConfirmation(string? text)
     {
         if (string.IsNullOrEmpty(text)) return false;
         if (text.Contains('\n') || text.Contains('\r')) return true;
-        return DangerousPrefix.IsMatch(text);
+        return IsDangerous(text);
     }
 
     public static IReadOnlyList<string> PreviewLines(string? text, int maxLines = 10)

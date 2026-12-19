@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.1 - 2026-12-19
+- Inline AI command bar (`Ctrl+K` / `Cmd+K`): press `Ctrl+K` in any pane to describe a command in natural language and insert the generated single-line command safely at the prompt without auto-executing; supports any OpenAI-compatible HTTP endpoint (DeepSeek, OpenAI, local Ollama, etc.) or falls back to the configured external CLI, with dangerous-command warnings and API key protection
+- Search shortcut normalization: `Ctrl+F` now searches the active terminal pane and `Ctrl+Shift+F` filters projects/sessions on Windows and Linux (matching macOS `Cmd+F` / `Shift+Cmd+F` and VS Code); bare `Ctrl+F` and `Ctrl+K` automatically stand aside in alternate-screen programs (Vim, `less`, OpenCode) when the terminal has focus
+
 ## 0.3.0 - 2026-12-19
 - OSC 133 command blocks: right-click or press `Ctrl+Shift+O` to copy the full output of a command block, copy command + output, rerun the command, or inspect long output in a viewer
 - Multi-window & tear-off workspaces: open secondary windows (`Ctrl+Shift+Alt+N` / `--new-window`) or open any workspace in a new window while sharing a single persistent `TermFold.SessionHost` with exclusive session claims

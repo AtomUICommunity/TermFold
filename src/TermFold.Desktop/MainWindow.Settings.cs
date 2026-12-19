@@ -179,7 +179,7 @@ public sealed partial class MainWindow
         ], defaultLabel: Localization.Strings.T("Settings.CjkFontDefault"));
 
     private async void SettingsClick(object? s,RoutedEventArgs e) => await Guard(async () => await CreateSettingsDialog().ShowDialog<bool>(this));
-    private FormDialog CreateSettingsDialog()
+    private FormDialog CreateSettingsDialog(int initialTab = -1)
     {
         var d = new FormDialog(Localization.Strings.T("Settings.Title"), 760) { SideTabs = true, MinHeight = 640 };
         d.AddSearch(Localization.Strings.T("Settings.Search"));
@@ -194,6 +194,7 @@ public sealed partial class MainWindow
         var advancedTab = d.AddTab(T("Settings.Tab.Advanced"));
         var agentTab = d.AddTab(T("Settings.Tab.Agents"));
         PopulateAgentIntegrationTab(agentTab);
+        if (initialTab >= 0) d.SelectTab(initialTab);
 
         // General: what most people change once, first.
         generalTab.Group(T("Settings.Group.Language"));
@@ -317,7 +318,13 @@ public sealed partial class MainWindow
         var showPromptGutter = terminalTab.Check(T("Settings.ShowPromptGutter"), _settings.ShowPromptGutter);
         var enableImages = terminalTab.Check(T("Settings.EnableTerminalImages"), _settings.EnableTerminalImages);
         terminalTab.Note(T("Settings.EnableTerminalImagesNote"));
+        terminalTab.Group(T("Settings.Group.Ai"));
+        var aiApiEndpoint = terminalTab.Text(T("Settings.AiApiEndpoint"), _settings.AiApiEndpoint, T("Settings.AiApiEndpointHint"));
+        var aiApiKey = terminalTab.Text(T("Settings.AiApiKey"), _settings.AiApiKey, T("Settings.AiApiKeyHint"));
+        if (aiApiKey is AtomUI.Desktop.Controls.LineEdit keyEdit) keyEdit.PasswordChar = '•';
+        var aiModel = terminalTab.Text(T("Settings.AiModel"), _settings.AiModel, T("Settings.AiModelHint"));
         var errorExplainCommand = terminalTab.Text(T("Settings.ErrorExplainCommand"), _settings.ErrorExplainCommand, T("Settings.ErrorExplainHint"));
+        terminalTab.Note(T("Settings.AiNote"));
         CheckBox hideSinglePaneHeader = null!;
         // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
         // font's own line height, Campbell on #0C0C0C, WT's 8px padding and no pane header over a lone pane.
@@ -466,6 +473,9 @@ public sealed partial class MainWindow
             updated.ConfirmMultiLinePaste = confirmMultiLinePaste.IsChecked == true;
             updated.ShowPromptGutter = showPromptGutter.IsChecked == true;
             updated.EnableTerminalImages = enableImages.IsChecked == true;
+            updated.AiApiEndpoint = (aiApiEndpoint.Text ?? "").Trim();
+            updated.AiApiKey = (aiApiKey.Text ?? "").Trim();
+            updated.AiModel = (aiModel.Text ?? "").Trim();
             updated.ErrorExplainCommand = (errorExplainCommand.Text ?? "").Trim();
             updated.EnableAnimations = animations.IsChecked == true;
             updated.ShowPaneHeaderActions = showPaneHeaderActions.IsChecked == true;
@@ -566,6 +576,7 @@ public sealed partial class MainWindow
             {
                 Localization.Strings.SetLanguage(updated.Language, Application.Current);
                 this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.RefreshLocalization();
+                this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.RefreshLocalization();
                 this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl")?.RefreshLocalization();
                 UpdateUpdateChip();
                 ApplySidebarState();
@@ -600,7 +611,9 @@ public sealed partial class MainWindow
             cjkFont.SelectedIndex = 0;
             size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
             scrollbackLines.Value = 10000m; ligatures.IsChecked = false; cursorStyle.SelectedIndex = 0; cursorColor.Text = "";
-            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true; enableImages.IsChecked = true; errorExplainCommand.Text = "";
+            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true; enableImages.IsChecked = true;
+            aiApiEndpoint.Text = ""; aiApiKey.Text = ""; aiModel.Text = "";
+            errorExplainCommand.Text = "";
             terminalColorScheme.SelectedIndex = 0;
             terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
             bgImage.Text = ""; bgImageOpacity.Value = 20m;

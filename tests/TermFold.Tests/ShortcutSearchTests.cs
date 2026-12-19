@@ -16,6 +16,7 @@ public sealed class ShortcutSearchTests
             var defaults = ShortcutMap.Defaults(mac: false, windows);
             Assert.Equal([new KeyChord(Key.F, Ctrl)], defaults.First(c => c.Id == "terminal.search").DefaultChords);
             Assert.Equal([new KeyChord(Key.F, Ctrl | Shift)], defaults.First(c => c.Id == "project.filter").DefaultChords);
+            Assert.Equal([new KeyChord(Key.K, Ctrl)], defaults.First(c => c.Id == "terminal.ai-command").DefaultChords);
 
             var seen = new Dictionary<KeyChord, string>();
             foreach (var command in defaults)
@@ -27,6 +28,7 @@ public sealed class ShortcutSearchTests
             {
                 Assert.Equal("terminal.search", ShortcutMap.ActionFor(map, Key.F, Ctrl));
                 Assert.Equal("project.filter", ShortcutMap.ActionFor(map, Key.F, Ctrl | Shift));
+                Assert.Equal("terminal.ai-command", ShortcutMap.ActionFor(map, Key.K, Ctrl));
             }
         }
     }
@@ -37,6 +39,7 @@ public sealed class ShortcutSearchTests
         var defaults = ShortcutMap.Defaults(mac: true, windows: false);
         Assert.Equal([new KeyChord(Key.F, Cmd)], defaults.First(c => c.Id == "terminal.search").DefaultChords);
         Assert.Equal([new KeyChord(Key.F, Cmd | Shift)], defaults.First(c => c.Id == "project.filter").DefaultChords);
+        Assert.Equal([new KeyChord(Key.K, Cmd)], defaults.First(c => c.Id == "terminal.ai-command").DefaultChords);
 
         var seen = new Dictionary<KeyChord, string>();
         foreach (var command in defaults)
@@ -59,5 +62,14 @@ public sealed class ShortcutSearchTests
         // Other commands are unaffected.
         Assert.False(ShortcutMap.PassesThroughAlternateBuffer("project.filter", Ctrl, isMac: false, isAlternateBuffer: true));
         Assert.False(ShortcutMap.PassesThroughAlternateBuffer(null, Ctrl, isMac: false, isAlternateBuffer: true));
+    }
+
+    [Fact]
+    public void Bare_ctrl_k_passes_through_only_in_the_alternate_buffer_on_windows_and_linux()
+    {
+        Assert.True(ShortcutMap.PassesThroughAlternateBuffer("terminal.ai-command", Ctrl, isMac: false, isAlternateBuffer: true));
+        Assert.False(ShortcutMap.PassesThroughAlternateBuffer("terminal.ai-command", Ctrl, isMac: false, isAlternateBuffer: false));
+        Assert.False(ShortcutMap.PassesThroughAlternateBuffer("terminal.ai-command", Ctrl | Shift, isMac: false, isAlternateBuffer: true));
+        Assert.False(ShortcutMap.PassesThroughAlternateBuffer("terminal.ai-command", Cmd, isMac: true, isAlternateBuffer: true));
     }
 }

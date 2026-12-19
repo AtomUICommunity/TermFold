@@ -87,6 +87,7 @@ internal static class ShortcutMap
         new("Terminal.CopyLastCommandOutput", "复制命令块的完整输出", Key.O, Ctrl | Shift),
         new("palette.open", "命令面板", Key.P, Ctrl | Shift),
         new("terminal.search", "搜索终端记录", Key.F, Ctrl),
+        new("terminal.ai-command", "AI 命令生成", Key.K, Ctrl),
         new("folder.open", "在资源管理器中打开当前目录", Key.E, Ctrl | Shift),
         new("project.add", "添加项目目录", Key.O, Ctrl),
         new("project.previous", "上一个项目目录", Key.OemOpenBrackets, Ctrl | Shift),
@@ -124,7 +125,7 @@ internal static class ShortcutMap
         const KeyModifiers cmd = KeyModifiers.Meta;
         return Standard(windows: false).Select(c => c.Id switch
         {
-            "terminal.new" or "workspace.new" or "session.close" or "terminal.search" or "project.add"
+            "terminal.new" or "workspace.new" or "session.close" or "terminal.search" or "terminal.ai-command" or "project.add"
                 or "sidebar.toggle" or "window.settings" => c with { Modifiers = cmd },
             "terminal.zoom-in" => c with { Modifiers = cmd, Alternates = [C(Key.OemPlus, cmd | Shift), C(Key.Add, cmd)] },
             "terminal.zoom-out" => c with { Modifiers = cmd, Alternates = [C(Key.Subtract, cmd)] },
@@ -167,7 +168,8 @@ internal static class ShortcutMap
     /// a modified chord (Ctrl+Shift+F) or Command+F on macOS keeps its window command.
     /// </summary>
     internal static bool PassesThroughAlternateBuffer(string? commandId, KeyModifiers modifiers, bool isMac, bool isAlternateBuffer) =>
-        !isMac && isAlternateBuffer && modifiers == KeyModifiers.Control && commandId == "terminal.search";
+        !isMac && isAlternateBuffer && modifiers == KeyModifiers.Control
+        && commandId is "terminal.search" or "terminal.ai-command";
 
     public static IEnumerable<ShortcutCommand> ExtraPaletteCommands => Commands.Where(command => command.Scope == ShortcutScope.Window && (command.Id is
         "pane.duplicate" or "pane.focus-previous" or "workspace.next" or "workspace.previous" or "workspace.last"
@@ -176,6 +178,7 @@ internal static class ShortcutMap
         || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
         || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
         || command.Id == "terminal.clear-screen"
+        || command.Id == "terminal.ai-command"
         || command.Id is "terminal.previous-prompt" or "terminal.next-prompt" or "Terminal.CopyLastCommandOutput" or "Window.NewWindow" or "git.diff"
         || command.Id.StartsWith("terminal.zoom-", StringComparison.Ordinal)
         || command.Id.StartsWith("window.opacity-", StringComparison.Ordinal)));
