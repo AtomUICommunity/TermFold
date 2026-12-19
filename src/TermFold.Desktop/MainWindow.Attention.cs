@@ -47,6 +47,7 @@ public partial class MainWindow
             if (isBackground) _unreadSessions[session.Id] = "done";
             NotifyAbout(session, Localization.Strings.T("Notify.AgentReadyTitle"),
                 Localization.Strings.F("Notify.SessionExitedBody", title, session.ExitCode?.ToString() ?? "?"), urgent: false);
+            ScheduleSshReconnect(session);
         }
 
         if (session.UsageLimit is { } limit && limit != prev.UsageLimit)

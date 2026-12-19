@@ -83,29 +83,14 @@ public static class ShellDiscovery
 
     public static List<string> DiscoverSshConfigHosts()
     {
-        var hosts = new List<string>();
         var configPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "config");
-        if (!File.Exists(configPath)) return hosts;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(configPath)) return [];
         try
         {
-            foreach (var raw in File.ReadLines(configPath))
-            {
-                var line = raw.Trim();
-                if (line.Length == 0 || line.StartsWith('#')) continue;
-                if (!line.StartsWith("Host ", StringComparison.OrdinalIgnoreCase) && !line.StartsWith("Host\t", StringComparison.OrdinalIgnoreCase)) continue;
-                var hash = line.IndexOf('#');
-                if (hash >= 0) line = line[..hash].Trim();
-                var parts = line[4..].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-                foreach (var p in parts)
-                {
-                    if (p.Contains('*') || p.Contains('?') || p.StartsWith('!')) continue;
-                    if (seen.Add(p)) hosts.Add(p);
-                }
-            }
+            return SshConfigParser.ParseFile(configPath).Select(c => c.Alias)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
-        catch { /* best-effort */ }
-        return hosts;
+        catch { return []; }
     }
 
     /// <summary>

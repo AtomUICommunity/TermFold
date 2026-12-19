@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:atom="https://atomui.net"
+             xmlns:antdicons="https://atomui.net/icons/antdesign"
+             xmlns:l10n="clr-namespace:TermFold.Desktop.Localization"
+             x:Class="TermFold.Desktop.Controls.SftpSidebarPanel">
+  <Border Background="{DynamicResource SurfaceContainer}" BorderBrush="{DynamicResource SurfaceLine}" BorderThickness="1,0,0,0">
+    <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="10,10,10,10" RowSpacing="6">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+        <atom:TextBlock Text="{l10n:Tr Sftp.Title}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <atom:Button Grid.Column="1" Name="CloseButton" ButtonType="Text" SizeType="Small"
+                     Icon="{antdicons:AntDesignIconProvider Kind=CloseOutlined}" Click="CloseClick"
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.CloseTip}"/>
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+        <atom:LineEdit Name="PathInput" SizeType="Small" PlaceholderText="{l10n:Tr Sftp.PathPlaceholder}"/>
+        <atom:Button Grid.Column="1" Name="GoButton" SizeType="Small" ButtonType="Text"
+                     Icon="{antdicons:AntDesignIconProvider Kind=ArrowRightOutlined}" Click="GoClick"
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.GoTip}"/>
+        <atom:Button Grid.Column="2" Name="UploadButton" SizeType="Small" ButtonType="Text"
+                     Icon="{antdicons:AntDesignIconProvider Kind=UploadOutlined}" Click="UploadClick"
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.UploadTip}"/>
+      </Grid>
+      <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+        <atom:CheckBox Name="MetricsCheck" Content="{l10n:Tr Sftp.Metrics}" IsChecked="False"/>
+        <atom:TextBlock Name="MetricsText" Classes="secondary status" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+      </StackPanel>
+      <atom:ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Name="ListPanel" Spacing="2"/>
+      </atom:ScrollViewer>
+      <atom:TextBlock Grid.Row="3" Name="StatusText" Classes="secondary status" TextWrapping="Wrap"
+                      VerticalAlignment="Bottom" IsHitTestVisible="False"/>
+    </Grid>
+  </Border>
+</UserControl>

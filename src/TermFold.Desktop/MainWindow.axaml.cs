@@ -425,6 +425,7 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
         RenderWorkspaceStrip();
         UpdateZoomBroadcastBadges();
+        UpdateSftpPanel();
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
     }
     private void ToggleProjectCollapsed(string projectId)

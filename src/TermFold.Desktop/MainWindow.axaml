@@ -135,6 +135,8 @@
         <atom:TextBlock Grid.Column="9" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
       </Grid>
     </Border>
+    <controls:SftpSidebarPanel Grid.RowSpan="2" x:Name="SftpPanelControl" Width="320"
+                               HorizontalAlignment="Right" IsVisible="False"/>
     <controls:GitDiffDrawer Grid.RowSpan="2" x:Name="GitDiffDrawerControl" Width="560"
                             HorizontalAlignment="Right" IsVisible="False"/>
     <!-- Held open by the modifier of next/previous workspace, above everything else in the window. -->

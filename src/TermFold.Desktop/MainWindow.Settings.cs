@@ -786,6 +786,13 @@ public sealed partial class MainWindow
         var args = d.Text(Localization.Strings.T("Tools.Args"),"[]","[\"--flag\"]");
         var resume = d.Text(Localization.Strings.T("Tools.ResumeArgs"), "[]", Localization.Strings.T("Tools.ResumeHint"));
         var color = d.Text(Localization.Strings.T("Tools.ColorLabel"), "#7C8CFF", "#7C8CFF");
+        var sshHost = d.Text(Localization.Strings.T("Tools.SshHost"), "");
+        var sshPort = d.Number(Localization.Strings.T("Tools.SshPort"), 22, 1, 65535, 1);
+        var sshUser = d.Text(Localization.Strings.T("Tools.SshUser"), "");
+        var sshIdentity = d.Text(Localization.Strings.T("Tools.SshIdentity"), "");
+        var sshProxy = d.Text(Localization.Strings.T("Tools.SshProxyJump"), "");
+        var sshAlive = d.Number(Localization.Strings.T("Tools.SshAlive"), 30, 0, 3600, 5);
+        var sshForwards = d.Text(Localization.Strings.T("Tools.SshForwards"), "", Localization.Strings.T("Tools.SshForwardsHint"), true);
         var env = d.Text(Localization.Strings.T("Tools.Env"),"",Localization.Strings.T("Settings.EnvHint"),true);
         picker.SelectionChanged += (_,_) =>
         {
@@ -794,6 +801,13 @@ public sealed partial class MainWindow
             color.Text = t?.Color ?? "#7C8CFF";
             resume.Text = JsonSerializer.Serialize(t?.ResumeArguments ?? [], DesktopJsonContext.Instance.ListString);
             args.Text = JsonSerializer.Serialize(t?.Arguments ?? [], DesktopJsonContext.Instance.ListString); env.Text = t is null ? "" : FormDialog.FormatEnvironment(t.Environment);
+            sshHost.Text = t?.Host ?? "";
+            sshPort.Value = (decimal)Math.Clamp(t?.Port ?? 22, 1, 65535);
+            sshUser.Text = t?.User ?? "";
+            sshIdentity.Text = t?.IdentityFile ?? "";
+            sshProxy.Text = t?.ProxyJump ?? "";
+            sshAlive.Value = (decimal)Math.Clamp(t?.ServerAliveInterval ?? 30, 0, 3600);
+            sshForwards.Text = t is null ? "" : string.Join("\n", t.ForwardingRules);
         };
         var importDiscovered = new Button { Content = Localization.Strings.T("Tools.ImportDiscovered"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         importDiscovered.Click += async (_, _) => await Guard(async () =>
@@ -836,14 +850,32 @@ public sealed partial class MainWindow
             var parsedColor = (color.Text ?? "").Trim();
             if (!System.Text.RegularExpressions.Regex.IsMatch(parsedColor, @"^#[0-9A-Fa-f]{6}$"))
                 parsedColor = existing?.Color ?? "#7C8CFF";
+            var forwardRules = (sshForwards.Text ?? "").Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             var updated = new ToolProfile
             {
                 Id = existing?.Id ?? Guid.NewGuid().ToString("N"), Name = name.Text.Trim(), Executable = exe.Text.Trim(),
                 Arguments = FormDialog.ParseArguments(args.Text), ResumeArguments = FormDialog.ParseArguments(resume.Text), Environment = FormDialog.ParseEnvironment(env.Text),
                 Color = parsedColor,
                 RegionCheckEnabled = existing?.RegionCheckEnabled,
-                AllowedRegions = existing?.AllowedRegions?.ToList()
+                AllowedRegions = existing?.AllowedRegions?.ToList(),
+                Host = (sshHost.Text ?? "").Trim(),
+                Port = sshPort.Value is { } rawPort ? (int)Math.Clamp((double)rawPort, 1, 65535) : 22,
+                User = (sshUser.Text ?? "").Trim(),
+                IdentityFile = (sshIdentity.Text ?? "").Trim(),
+                ProxyJump = (sshProxy.Text ?? "").Trim(),
+                ServerAliveInterval = sshAlive.Value is { } rawAlive ? (int)Math.Clamp((double)rawAlive, 0, 3600) : 30,
+                ForwardingRules = forwardRules
             };
+            if (updated.Host.Length > 0 && (updated.Executable.Length == 0 || string.Equals(Path.GetFileNameWithoutExtension(updated.Executable), "ssh", StringComparison.OrdinalIgnoreCase)))
+            {
+                updated.Executable = "ssh";
+                var config = new SshHostConfig(updated.Host, updated.Host, updated.User, updated.Port, updated.IdentityFile,
+                    updated.ProxyJump, updated.ServerAliveInterval,
+                    forwardRules.Where(r => r.StartsWith("L:", StringComparison.OrdinalIgnoreCase)).Select(r => r[2..].Trim()).ToArray(),
+                    forwardRules.Where(r => r.StartsWith("R:", StringComparison.OrdinalIgnoreCase)).Select(r => r[2..].Trim()).ToArray(),
+                    forwardRules.Where(r => r.StartsWith("D:", StringComparison.OrdinalIgnoreCase)).Select(r => r[2..].Trim()).ToArray());
+                updated.Arguments = SshConfigParser.BuildArguments(config).ToList();
+            }
             _store.SaveTool(updated);
             if(existing is null) { _tools.Add(updated); }
             else { _tools[_tools.FindIndex(t => t.Id == existing.Id)] = updated; }

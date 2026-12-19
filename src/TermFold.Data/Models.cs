@@ -40,6 +40,14 @@ public sealed class ToolProfile
     public bool? RegionCheckEnabled { get; set; }
     /// <summary>Null uses the built-in preset default; non-null specifies allowed ISO 3166-1 alpha-2 country/region codes.</summary>
     public List<string>? AllowedRegions { get; set; }
+    /// <summary>Visual SSH target fields (optional; legacy presets leave them empty).</summary>
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 22;
+    public string User { get; set; } = "";
+    public string IdentityFile { get; set; } = "";
+    public string ProxyJump { get; set; } = "";
+    public int ServerAliveInterval { get; set; } = 30;
+    public List<string> ForwardingRules { get; set; } = new();
 }
 
 public sealed class AppSettings
