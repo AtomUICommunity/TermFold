@@ -1,5 +1,12 @@
 # 更新日誌
 
+## 0.3.0 - 2026-12-19
+- OSC 133 指令區塊互動：右鍵或按 `Ctrl+Shift+O` 一鍵複製單條指令完整輸出、複製指令與輸出、重新執行指令，或在唯讀檢視器中查看超長輸出
+- 多視窗與工作區獨立拆窗：支援新建輔助視窗（`Ctrl+Shift+Alt+N` / `--new-window`）或將任意工作區拆出至獨立視窗，共享同一個背景 `TermFold.SessionHost` 並自動防止重複附著
+- Git Worktree 全生命週期閉環：在 Worktree 管理器中直接 Merge（支援 `--squash`）、Rebase 回目標分支，以及一鍵開啟 GitHub / GitLab / Gitee Pull Request
+- 遠端維運與觸發器高亮：SFTP 支援「本地編輯並自動回傳」（監聽編輯器存檔並防抖校驗 SHA256 自動上傳）、SSH 主機分組與收藏，以及基於視埠快取的終端內 Triggers 關鍵字即時高亮
+- 終端與體驗打磨：新增 Sixel / Kitty 圖像協定開關、可攜全域設定與 Snippets 匯出/匯入同步包；修正 Kitty Keyboard Protocol 下 AI Agent 的 `Shift+方向鍵` 透傳；搜尋浮條精準定位至目前分割窗格右上角並恢復卡片背景；修正多行貼上確認視窗文字溢出
+
 ## 0.2.70 - 2026-12-19
 - SSH 與 SFTP 側邊欄：自動偵測 PowerShell / Bash 窗格內啟動的 `ssh` 工作階段（零 fork Win32 偵測），右側停靠面板與檢閱面板互斥顯示，內建 CPU/記憶體即時進度條、完整鍵盤導覽（上下左右/Enter/Shift+F10/Esc）、下載進度與速率顯示及開啟所在資料夾、一鍵同步目前 SSH 工作目錄
 - 修正還原的 PowerShell 工作階段首行游標錯位問題：歷史內容移入回捲區後正確清空可見視埠並觸發 PSReadLine 行號重新同步

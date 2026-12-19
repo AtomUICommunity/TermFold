@@ -57,7 +57,7 @@ namespace Iciclecreek.Terminal
                 _highlightRuleVersion++;
                 _highlightCache.Clear();
             }
-            if (_highlightCache.Count > 1024)
+            if (_highlightCache.Count >= 1024)
                 _highlightCache.Clear();
             var version = _highlightRuleVersion;
             var lines = _terminal.Buffer.Lines;
@@ -75,7 +75,7 @@ namespace Iciclecreek.Terminal
                 if (!_highlightCache.TryGetValue(key, out var spans))
                 {
                     spans = TerminalHighlightRule.FindMatches(text, rules);
-                    if (_highlightCache.Count < 1024) _highlightCache[key] = spans;
+                    _highlightCache[key] = spans;
                 }
                 if (spans.Count == 0) continue;
                 var screenY = y - startLine;
@@ -90,7 +90,13 @@ namespace Iciclecreek.Terminal
                     var x1 = Snap(startCol * _charWidth, scale);
                     var x2 = Snap(endCol * _charWidth, scale);
                     var c = span.Color;
-                    var brush = new SolidColorBrush(Color.FromArgb(0x40, c.R, c.G, c.B));
+                    var fill = Color.FromArgb(0x40, c.R, c.G, c.B);
+                    if (!_highlightBrushCache.TryGetValue(fill, out var brush))
+                    {
+                        if (_highlightBrushCache.Count >= 64) _highlightBrushCache.Clear();
+                        brush = new ImmutableSolidColorBrush(fill);
+                        _highlightBrushCache[fill] = brush;
+                    }
                     context.DrawRectangle(brush, null, new Rect(x1, y1, Math.Max(0, x2 - x1), height), 3, 3);
                 }
             }

@@ -50,11 +50,18 @@ public sealed class SftpTempFileSync : IDisposable
     /// <summary>Stable temporary path per host/remote path; the hash keeps same-named files apart.</summary>
     public static string TempPathFor(string hostSpec, string remotePath, string fileName)
     {
-        var safeName = Path.GetFileName((fileName ?? "").Trim());
-        if (safeName.Length == 0) safeName = "file";
+        var raw = (fileName ?? "").Trim();
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(raw.Where(c => !invalid.Contains(c) && c != '/' && c != '\\').ToArray()).Trim();
+        var safeName = Path.GetFileName(cleaned);
+        if (string.IsNullOrWhiteSpace(safeName) || safeName is "." or "..") safeName = "file";
         var key = (hostSpec ?? "") + "\0" + (remotePath ?? "");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..12].ToLowerInvariant();
-        return Path.Combine(Path.GetTempPath(), "termfold-sftp-edit", hash, safeName);
+        var dir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "termfold-sftp-edit", hash));
+        var full = Path.GetFullPath(Path.Combine(dir, safeName));
+        if (!full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            full = Path.Combine(dir, "file");
+        return full;
     }
 
     public static string HashFile(string path)
@@ -101,10 +108,11 @@ public sealed class SftpTempFileSync : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            _debounce?.Cancel();
-            _debounce?.Dispose();
-            _debounce = new CancellationTokenSource();
-            var token = _debounce.Token;
+            var previous = _debounce;
+            var current = new CancellationTokenSource();
+            _debounce = current;
+            var token = current.Token;
+            try { previous?.Cancel(); } catch { }
             _ = Task.Run(async () =>
             {
                 try
@@ -114,7 +122,16 @@ public sealed class SftpTempFileSync : IDisposable
                     await SyncNowAsync(token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { }
+                catch (ObjectDisposedException) { }
                 catch (Exception ex) { Failed?.Invoke(ex, LocalPath); }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        if (ReferenceEquals(_debounce, current)) _debounce = null;
+                    }
+                    try { current.Dispose(); } catch { }
+                }
             });
         }
     }
@@ -125,10 +142,13 @@ public sealed class SftpTempFileSync : IDisposable
     /// </summary>
     public async Task<bool> SyncNowAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || !File.Exists(LocalPath)) return false;
+        lock (_gate) { if (_disposed) return false; }
+        if (!File.Exists(LocalPath)) return false;
         await _uploadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            lock (_gate) { if (_disposed) return false; }
+            if (!File.Exists(LocalPath)) return false;
             string hash;
             try { hash = HashFile(LocalPath); }
             catch (IOException) { return false; }
@@ -172,8 +192,15 @@ public sealed class SftpTempFileSync : IDisposable
             watcher.Renamed -= OnRenamed;
             watcher.Dispose();
         }
-        try { debounce?.Cancel(); debounce?.Dispose(); } catch { }
-        if (cleanup) CleanupDirectory(TempDirectory);
+        try { debounce?.Cancel(); } catch { }
+        if (cleanup)
+        {
+            // Wait briefly for any active upload to finish before removing TempDirectory.
+            var acquired = false;
+            try { acquired = _uploadGate.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            try { CleanupDirectory(TempDirectory); }
+            finally { if (acquired) _uploadGate.Release(); }
+        }
     }
 
     public void Dispose() => Stop();

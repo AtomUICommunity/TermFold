@@ -79,7 +79,11 @@ internal sealed partial class SftpSidebarPanel : UserControl
             }
         };
         _listScroll.AddHandler(KeyDownEvent, async (_, e) => await HandleListKeyDownAsync(e), Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        DetachedFromVisualTree += (_, _) => StopAllEdits();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _metricsTimer.Stop();
+            StopAllEdits();
+        };
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -115,6 +119,7 @@ internal sealed partial class SftpSidebarPanel : UserControl
         if (string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal) && _list.Children.Count > 0) return;
         if (!string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal))
         {
+            StopAllEdits();
             _hostSpec = hostSpec;
             _remotePath = ".";
             _cpuValueText.Text = "";
@@ -485,6 +490,8 @@ internal sealed partial class SftpSidebarPanel : UserControl
         {
             sync.Stop(cleanup: true);
             _status.Text = Localization.Strings.T("Sftp.EditSyncStopped");
+            if (IsVisible && !string.IsNullOrWhiteSpace(_hostSpec))
+                _ = LoadAsync(_remotePath);
         }
     }
 

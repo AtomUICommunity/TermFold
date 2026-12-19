@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.3.0 - 2026-12-19
+- OSC 133 命令块交互：右键或按 `Ctrl+Shift+O` 一键复制单条命令完整输出、复制命令与输出、重新运行命令，或在只读查看器中检视超长输出
+- 多窗口与工作区独立拆窗：支持新建辅助窗口（`Ctrl+Shift+Alt+N` / `--new-window`）或将任意工作区拆出到独立窗口，共享同一个后台 `TermFold.SessionHost` 并自动防止重复附着
+- Git Worktree 全生命周期闭环：在 Worktree 管理器中直接 Merge（支持 `--squash`）、Rebase 回目标分支，以及一键发起 GitHub / GitLab / Gitee Pull Request
+- 远程运维与触发器高亮：SFTP 支持「本地编辑并自动回传」（监听编辑器保存并防抖校验 SHA256 自动上传）、SSH 主机分组与收藏，以及基于视口缓存的终端内 Triggers 关键词实时高亮
+- 终端与体验打磨：新增 Sixel / Kitty 图像协议开关、便携全局配置与 Snippets 导出/导入同步包；修复 Kitty Keyboard Protocol 下 AI Agent 的 `Shift+方向键` 透传；搜索浮条精准定位至当前分屏右上角并恢复卡片背景；修复多行粘贴确认框文字溢出
+
 ## 0.2.70 - 2026-12-19
 - SSH 与 SFTP 侧边栏：自动检测 PowerShell / Bash 窗格内启动的 `ssh` 会话（零 fork Win32 检测），右侧停靠面板与审阅面板互斥展示，内置 CPU/内存实时进度条、完整键盘导航（上下左右/回车/Shift+F10/Esc）、下载进度与速率展示及打开所在目录、一键同步当前 SSH 工作目录
 - 修复恢复的 PowerShell 会话首行光标错位问题：历史内容移入回滚区后正确清空可见视口并触发 PSReadLine 行号重新同步

@@ -9,6 +9,7 @@ too; keep TermFold-only behaviour behind an option the host sets rather than a h
 
 | Commit / release | Files | Change | Upstreamable |
 | --- | --- | --- | --- |
+| uncommitted (2026-12) | `TerminalView.Input.cs` | `TryHandleKeyboardSelection` stands aside when `_terminal.KittyKeyboardActive` is set so main-buffer AI agents (Claude Code, Codex, Gemini CLI) receive `Shift+Arrow` key sequences instead of having them intercepted as terminal selection | Yes |
 | uncommitted (2026-12) | `TerminalView.Viewport.cs`, `TerminalControl.cs` | `BufferRowAtY`: exposes the absolute buffer row under a viewport Y coordinate so the host can find the OSC 133 command block under a right-click | Yes |
 | uncommitted (2026-12) | `TerminalHighlightRule.cs` (new), `TerminalView.cs`, `TerminalView.Render.cs`, `TerminalControl.cs`, `TerminalControlTheme.axaml` | Trigger highlights: `HighlightRules` property, viewport-only cached regex matching with 20 ms timeout, semantic/hex colour resolution and translucent rounded background spans | Option |
 | uncommitted (2026-12) | `TerminalView.cs`, `TerminalView.Render.cs`, `TerminalControl.cs`, `TerminalControlTheme.axaml`, `Skia/PictureLayer.cs` | `EnableImages` switch: Sixel/Kitty pictures are not drawn or uploaded when the host disables terminal images | Yes (option) |

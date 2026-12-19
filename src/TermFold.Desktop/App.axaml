@@ -214,7 +214,7 @@
       <Setter Property="MaxWidth" Value="280"/>
     </Style>
 
-    <Style Selector="Border.card">
+    <Style Selector=":is(Border).card">
       <Setter Property="Background" Value="{DynamicResource SurfaceElevated}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource SurfaceLine}"/>
       <Setter Property="BorderThickness" Value="1"/>

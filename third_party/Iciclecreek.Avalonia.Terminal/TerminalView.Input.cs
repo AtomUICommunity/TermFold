@@ -522,7 +522,7 @@ namespace Iciclecreek.Terminal
 
             if (e.KeyModifiers != KeyModifiers.Shift && !byWord && !toLineEdge)
                 return false;
-            if (_terminal.IsAlternateBufferActive || _terminal.Win32InputMode)
+            if (_terminal.IsAlternateBufferActive || _terminal.Win32InputMode || _terminal.KittyKeyboardActive)
                 return false;
 
             int cols = Math.Max(1, _terminal.Cols);

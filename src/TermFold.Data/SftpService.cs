@@ -88,7 +88,13 @@ public static class SftpService
     }
 
     public static Task UploadAsync(string hostSpec, string localPath, string remoteDirectory, CancellationToken cancellationToken = default)
-        => RunBatchAsync(hostSpec, $"cd \"{SanitizeBatchArg(remoteDirectory)}\"\nput -r \"{SanitizeBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
+    {
+        var safeDir = SanitizeBatchArg(remoteDirectory);
+        var batch = safeDir is "" or "."
+            ? $"put -r \"{SanitizeBatchArg(localPath)}\"\n"
+            : $"cd \"{safeDir}\"\nput -r \"{SanitizeBatchArg(localPath)}\"\n";
+        return RunBatchAsync(hostSpec, batch, TimeSpan.FromMinutes(5), cancellationToken);
+    }
 
     public static Task DownloadAsync(string hostSpec, string remotePath, string localPath, CancellationToken cancellationToken = default)
         => RunBatchAsync(hostSpec, $"get -r \"{SanitizeBatchArg(remotePath)}\" \"{SanitizeBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);

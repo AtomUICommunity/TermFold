@@ -182,7 +182,7 @@ public sealed partial class MainWindow : Window
                 }
             }
             RefreshShortcuts(); ApplySidebarState();
-            if (OperatingSystem.IsWindows())
+            if (IsPrimaryWindow && OperatingSystem.IsWindows())
             {
                 _globalHotkey ??= new Interop.WindowsGlobalHotkey(this, ToggleSummonFromHotkey);
                 _globalHotkey.Apply(_settings.GlobalHotkey);
@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window
                 RestoreWorkspaceSnapshot(_layout.SelectedProjectId ?? _projects.FirstOrDefault()?.Id ?? "");
                 if (IsPrimaryWindow && Program.InitialDirectory is { } initialDir && Directory.Exists(initialDir))
                     await OpenOrAddProjectDirectoryAsync(initialDir);
-                else if (IsPrimaryWindow && WorkspaceLayout.Current(_layout) is null)
+                else if (WorkspaceLayout.Current(_layout) is null)
                     await CreateShellAsync();
             }
             await RefreshAsync(skipGit: true);
@@ -1913,7 +1913,12 @@ public sealed partial class MainWindow : Window
             _downloadWindow?.Hide();
             SetPolling(false); return;
         }
-        _quitting = true; _timer.Stop(); _gitTimer.Stop(); FlushPendingSettings();
+        if (IsPrimaryWindow && Application.Current is App appWindowsBeforeClose)
+        {
+            foreach (var other in appWindowsBeforeClose.Windows.Where(w => !w.IsPrimaryWindow && !ReferenceEquals(w, this)).ToList())
+                other.Close();
+        }
+        _quitting = true; _timer.Stop(); _gitTimer.Stop(); _sshChildTimer?.Stop(); FlushPendingSettings();
         if (IsPrimaryWindow) SaveLayout();
         // An owned window keeps the application alive; it must not outlive the main window.
         _downloadWindow?.CloseForReal(); _downloadWindow = null;
@@ -1929,13 +1934,11 @@ public sealed partial class MainWindow : Window
         _windowClosedCts.Cancel();
         if (!IsPrimaryWindow)
         {
+            _globalHotkey?.Dispose();
+            _bgImageBitmap?.Dispose();
+            _bgImageBitmap = null;
             if (Application.Current is App app) app.UnregisterWindow(this);
             return;
-        }
-        if (Application.Current is App appWindows)
-        {
-            foreach (var other in appWindows.Windows.Where(w => !w.IsPrimaryWindow && !ReferenceEquals(w, this)).ToList())
-                other.Close();
         }
         if (MultiWindowPolicy.ShouldStopHostOnClose(IsPrimaryWindow))
             _client.Dispose();

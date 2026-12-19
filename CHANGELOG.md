@@ -4,6 +4,13 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.0 - 2026-12-19
+- OSC 133 command blocks: right-click or press `Ctrl+Shift+O` to copy the full output of a command block, copy command + output, rerun the command, or inspect long output in a viewer
+- Multi-window & tear-off workspaces: open secondary windows (`Ctrl+Shift+Alt+N` / `--new-window`) or open any workspace in a new window while sharing a single persistent `TermFold.SessionHost` with exclusive session claims
+- Git Worktree lifecycle closure: merge (with optional `--squash`), rebase onto target branch, and one-click Pull Request creation (GitHub, GitLab, Gitee) directly from the Worktree Manager
+- Remote ops & triggers: SFTP local edit-and-sync (watches editor saves with SHA256 debounce and auto-uploads), SSH host groups & favorites, and viewport-cached in-terminal regex trigger highlighting
+- Terminal & settings polish: Sixel/Kitty image protocol toggle, portable settings & snippets sync bundle export/import, `Shift+Arrow` passthrough for main-buffer AI agents using Kitty Keyboard Protocol, per-pane anchored `TerminalFindBar` with restored card styling, and wrapped paste confirmation preview
+
 ## 0.2.70 - 2026-12-19
 - SSH & SFTP sidebar: automatic child `ssh` detection in PowerShell/Bash panes (zero-fork Win32 inspection), docked mutually exclusive right sidebar with live CPU/MEM bars, full keyboard navigation (Up/Down/Left/Right/Enter/Shift+F10/Esc), download progress/speed with Reveal in Explorer, and one-click SSH working directory sync
 - Restored PowerShell sessions: fixed cursor row desync where typing appeared at the top line of a restored pane by clearing the visible viewport after moving history into scrollback and triggering a resize nudge for PSReadLine

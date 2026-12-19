@@ -58,6 +58,7 @@ public sealed class SettingsSyncService
         copy.ErrorExplainCommand = "";
         copy.GlobalHotkey = "";
         copy.Worktrees = new();
+        copy.SshHosts = new();
         copy.Shortcuts = new(StringComparer.Ordinal);
         copy.CommandTemplates = new();
         copy.LayoutTemplates = new();

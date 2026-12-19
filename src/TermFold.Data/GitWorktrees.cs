@@ -284,6 +284,8 @@ public sealed class GitWorktrees(GitService git)
             return new(false, "Repository, source branch and target branch are required.");
         sourceBranch = sourceBranch.Trim();
         targetBranch = targetBranch.Trim();
+        if (sourceBranch.StartsWith('-') || targetBranch.StartsWith('-'))
+            return new(false, "Branch name cannot start with '-'.");
 
         var status = await git.RunAsync(repository, ["status", "--porcelain"], ct);
         if (!status.Succeeded)
@@ -293,6 +295,12 @@ public sealed class GitWorktrees(GitService git)
 
         var currentResult = await git.RunAsync(repository, ["rev-parse", "--abbrev-ref", "HEAD"], ct, trimOutput: true);
         var originalBranch = currentResult.Succeeded ? currentResult.Output.Trim() : "";
+        string? originalCommit = null;
+        if (originalBranch == "HEAD")
+        {
+            var headSha = await git.RunAsync(repository, ["rev-parse", "HEAD"], ct, trimOutput: true);
+            if (headSha.Succeeded && headSha.Output.Trim().Length > 0) originalCommit = headSha.Output.Trim();
+        }
         var switched = false;
         if (originalBranch != targetBranch)
         {
@@ -303,6 +311,7 @@ public sealed class GitWorktrees(GitService git)
         }
 
         GitCommandResult merge;
+        var squashStaged = false;
         if (squash)
         {
             merge = await git.RunAsync(repository, ["merge", "--squash", "--", sourceBranch], ct);
@@ -313,6 +322,7 @@ public sealed class GitWorktrees(GitService git)
                     merge = staged;
                 else if (!string.IsNullOrWhiteSpace(staged.Output))
                 {
+                    squashStaged = true;
                     var commit = await git.RunAsync(repository, ["commit", "-m", $"Merge branch '{sourceBranch}' into {targetBranch} (squash)"], ct);
                     if (!commit.Succeeded) merge = commit;
                 }
@@ -327,7 +337,7 @@ public sealed class GitWorktrees(GitService git)
             return new(true, $"Merged {sourceBranch} into {targetBranch}.");
 
         var hasConflicts = await HasConflictsAsync(repository, ct) || LooksLikeConflict(merge);
-        if (hasConflicts)
+        if (hasConflicts || squashStaged)
         {
             if (squash)
                 await git.RunAsync(repository, ["reset", "--merge"], ct);
@@ -337,8 +347,13 @@ public sealed class GitWorktrees(GitService git)
                 if (!abort.Succeeded) await git.RunAsync(repository, ["reset", "--merge"], ct);
             }
         }
-        if (switched && originalBranch.Length > 0 && originalBranch != "HEAD")
-            await git.RunAsync(repository, ["checkout", originalBranch], ct);
+        if (switched)
+        {
+            if (originalBranch.Length > 0 && originalBranch != "HEAD")
+                await git.RunAsync(repository, ["checkout", originalBranch], ct);
+            else if (originalCommit is not null)
+                await git.RunAsync(repository, ["checkout", "--detach", originalCommit], ct);
+        }
         return new(false, hasConflicts ? $"Merge of {sourceBranch} into {targetBranch} has conflicts." : $"Merge failed: {Describe(merge)}", hasConflicts);
     }
 
@@ -391,12 +406,14 @@ public sealed class GitWorktrees(GitService git)
         var baseName = (baseBranch ?? "").Trim();
         var headName = (headBranch ?? "").Trim();
         if (baseName.Length == 0 || headName.Length == 0) return null;
+        var escapedBase = string.Join('/', baseName.Split('/').Select(Uri.EscapeDataString));
+        var escapedHead = string.Join('/', headName.Split('/').Select(Uri.EscapeDataString));
 
         return host switch
         {
-            "github.com" => $"https://github.com/{owner}/{repo}/compare/{baseName}...{headName}?expand=1",
-            "gitlab.com" => $"https://gitlab.com/{owner}/{repo}/-/merge_requests/new?merge_request[source_branch]={headName}&merge_request[target_branch]={baseName}",
-            "gitee.com" => $"https://gitee.com/{owner}/{repo}/compare/{baseName}...{headName}",
+            "github.com" => $"https://github.com/{owner}/{repo}/compare/{escapedBase}...{escapedHead}?expand=1",
+            "gitlab.com" => $"https://gitlab.com/{owner}/{repo}/-/merge_requests/new?merge_request[source_branch]={Uri.EscapeDataString(headName)}&merge_request[target_branch]={Uri.EscapeDataString(baseName)}",
+            "gitee.com" => $"https://gitee.com/{owner}/{repo}/compare/{escapedBase}...{escapedHead}",
             _ => null
         };
     }
@@ -419,7 +436,10 @@ public sealed class GitWorktrees(GitService git)
     /// <summary>Pushes <paramref name="branch"/> and sets its upstream on origin.</summary>
     public async Task<WorktreeOperationResult> PushBranchAsync(string worktreePath, string branch, CancellationToken ct = default)
     {
-        var result = await git.RunAsync(worktreePath, ["push", "-u", "origin", branch], ct);
+        branch = (branch ?? "").Trim();
+        if (branch.Length == 0 || branch.StartsWith('-'))
+            return new(false, "Invalid branch name.");
+        var result = await git.RunAsync(worktreePath, ["push", "-u", "origin", "--", branch], ct);
         return result.Succeeded
             ? new(true, $"Pushed {branch} to origin.")
             : new(false, $"Push failed: {Describe(result)}");

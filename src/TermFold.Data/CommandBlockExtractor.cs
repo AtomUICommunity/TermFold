@@ -130,9 +130,9 @@ public static class CommandBlockExtractor
                 var text = CleanLine(lines[row].Text);
                 if (row == prompt)
                 {
-                    if (commandColumn > 0 && commandColumn <= text.Length)
-                        text = text[commandColumn..];
-                    else if (commandColumn == 0)
+                    if (commandColumn > 0)
+                        text = commandColumn <= text.Length ? text[commandColumn..] : string.Empty;
+                    else
                         text = StripPromptPrefix(text);
                 }
                 commandLines.Add(text);

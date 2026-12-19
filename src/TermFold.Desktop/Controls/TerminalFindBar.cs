@@ -176,20 +176,49 @@ internal sealed class TerminalFindBar : Border
     {
         if (!ReferenceEquals(_target, target))
         {
+            if (_target is not null) _target.LayoutUpdated -= OnTargetLayoutUpdated;
             _searchCts?.Cancel();
             _target?.ClearSearch();
         }
 
         _target = target;
+        _target.LayoutUpdated -= OnTargetLayoutUpdated;
+        _target.LayoutUpdated += OnTargetLayoutUpdated;
         _onClosed = onClosed;
         _regexMatches = [];
         _regexCurrentIndex = -1;
         RefreshLocalization();
         IsVisible = true;
+        PositionToTarget();
+        Avalonia.Threading.Dispatcher.UIThread.Post(PositionToTarget, Avalonia.Threading.DispatcherPriority.Render);
         if (!string.IsNullOrEmpty(_queryBox.Text))
             ScheduleSearch();
         _queryBox.Focus();
         _queryBox.SelectAll();
+    }
+
+    private void OnTargetLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (IsVisible) PositionToTarget();
+    }
+
+    private void PositionToTarget()
+    {
+        if (_target is { } target && Parent is Visual container && container.Bounds.Width > 0)
+        {
+            var topRight = target.TranslatePoint(new Point(target.Bounds.Width, 0), container);
+            if (topRight is { } p)
+            {
+                var rightMargin = Math.Max(12, container.Bounds.Width - p.X + 12);
+                var maxRight = Math.Max(12, container.Bounds.Width - Math.Max(Bounds.Width, 380) - 8);
+                rightMargin = Math.Clamp(rightMargin, 12, maxRight);
+                var topMargin = Math.Max(8, p.Y + 8);
+                var next = new Thickness(0, topMargin, rightMargin, 0);
+                if (!Margin.Equals(next)) Margin = next;
+                return;
+            }
+        }
+        Margin = new Thickness(0, 40, 16, 0);
     }
 
     public void Close(bool restoreFocus = true)
@@ -197,6 +226,7 @@ internal sealed class TerminalFindBar : Border
         _searchCts?.Cancel();
         _regexMatches = [];
         _regexCurrentIndex = -1;
+        if (_target is not null) _target.LayoutUpdated -= OnTargetLayoutUpdated;
         _target?.ClearSearch();
         _target = null;
         IsVisible = false;

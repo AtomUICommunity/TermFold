@@ -1169,6 +1169,7 @@ namespace Iciclecreek.Terminal
         private IReadOnlyList<TerminalHighlightRule>? _lastHighlightRules;
         private long _highlightRuleVersion;
         private readonly Dictionary<(long Version, string Text), IReadOnlyList<TerminalHighlightSpan>> _highlightCache = new();
+        private readonly Dictionary<Color, ImmutableSolidColorBrush> _highlightBrushCache = new();
 
         /// <summary>
         /// Hold the cursor back even when a process IS attached. Between spawning a shell and
