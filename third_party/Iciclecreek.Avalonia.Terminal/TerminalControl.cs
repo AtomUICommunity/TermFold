@@ -628,6 +628,28 @@ namespace Iciclecreek.Terminal
         public static readonly StyledProperty<TerminalGestureTable?> GesturesProperty =
             AvaloniaProperty.Register<TerminalControl, TerminalGestureTable?>(nameof(Gestures));
 
+        /// <inheritdoc cref="TerminalView.HighlightRulesProperty"/>
+        public static readonly StyledProperty<IReadOnlyList<TerminalHighlightRule>?> HighlightRulesProperty =
+            AvaloniaProperty.Register<TerminalControl, IReadOnlyList<TerminalHighlightRule>?>(nameof(HighlightRules));
+
+        /// <inheritdoc cref="HighlightRulesProperty"/>
+        public IReadOnlyList<TerminalHighlightRule>? HighlightRules
+        {
+            get => GetValue(HighlightRulesProperty);
+            set => SetValue(HighlightRulesProperty, value);
+        }
+
+        /// <inheritdoc cref="TerminalView.EnableImagesProperty"/>
+        public static readonly StyledProperty<bool> EnableImagesProperty =
+            AvaloniaProperty.Register<TerminalControl, bool>(nameof(EnableImages), defaultValue: true);
+
+        /// <inheritdoc cref="EnableImagesProperty"/>
+        public bool EnableImages
+        {
+            get => GetValue(EnableImagesProperty);
+            set => SetValue(EnableImagesProperty, value);
+        }
+
         /// <inheritdoc cref="GesturesProperty"/>
         public TerminalGestureTable? Gestures
         {

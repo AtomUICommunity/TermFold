@@ -10,6 +10,8 @@ too; keep TermFold-only behaviour behind an option the host sets rather than a h
 | Commit / release | Files | Change | Upstreamable |
 | --- | --- | --- | --- |
 | uncommitted (2026-12) | `TerminalView.Viewport.cs`, `TerminalControl.cs` | `BufferRowAtY`: exposes the absolute buffer row under a viewport Y coordinate so the host can find the OSC 133 command block under a right-click | Yes |
+| uncommitted (2026-12) | `TerminalHighlightRule.cs` (new), `TerminalView.cs`, `TerminalView.Render.cs`, `TerminalControl.cs`, `TerminalControlTheme.axaml` | Trigger highlights: `HighlightRules` property, viewport-only cached regex matching with 20 ms timeout, semantic/hex colour resolution and translucent rounded background spans | Option |
+| uncommitted (2026-12) | `TerminalView.cs`, `TerminalView.Render.cs`, `TerminalControl.cs`, `TerminalControlTheme.axaml`, `Skia/PictureLayer.cs` | `EnableImages` switch: Sixel/Kitty pictures are not drawn or uploaded when the host disables terminal images | Yes (option) |
 | `c923123` v0.2.27 | `TerminalControlTheme.axaml` | Edge-to-edge terminal padding for the pane quick-action toolbar | Option |
 | `4af6f80` v0.2.36 | `TerminalView.Pty.cs` | PTY output no longer raises IME surrounding-text notifications that cleared an active composition (Rime) | Yes |
 | `9027ca4` v0.2.40 | `TerminalView.Viewport.cs` | Invalidate and re-sync the terminal size after the hosting workspace switches | Yes |

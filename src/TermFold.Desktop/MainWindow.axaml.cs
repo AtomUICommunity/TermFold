@@ -452,6 +452,8 @@ public sealed partial class MainWindow : Window
             GutterWidth = _settings.ShowPromptGutter ? 4 : 0,
             Padding = TerminalPaddingThickness(_settings.TerminalPadding), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
 
+        var highlightRules = HighlightRulesFor(session.ProjectId);
+        if (highlightRules.Count > 0) term.HighlightRules = highlightRules;
         term.ProcessExited += (_, _) =>
         {
 

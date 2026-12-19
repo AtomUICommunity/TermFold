@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using Avalonia;
@@ -32,6 +32,7 @@ namespace Iciclecreek.Terminal.Skia
     internal sealed class PictureLayer : ICustomDrawOperation
     {
         private readonly List<PictureDraw> _draws;
+        private readonly bool _enabled;
         private int _released;
         private int _unsupported;
         private readonly Action? _onUnsupported;
@@ -42,9 +43,10 @@ namespace Iciclecreek.Terminal.Skia
         /// nothing else repaints -- an image viewer waiting for a key, with the cursor hidden -- otherwise
         /// never appears.
         /// </param>
-        public PictureLayer(List<PictureDraw> draws, Rect bounds, Action? onUnsupported = null)
+        public PictureLayer(List<PictureDraw> draws, Rect bounds, Action? onUnsupported = null, bool enabled = true)
         {
             _draws = draws;
+            _enabled = enabled;
             Bounds = bounds;
             _onUnsupported = onUnsupported;
         }
@@ -62,7 +64,7 @@ namespace Iciclecreek.Terminal.Skia
 
         public void Render(ImmediateDrawingContext context)
         {
-            if (Volatile.Read(ref _released) != 0)
+            if (!_enabled || Volatile.Read(ref _released) != 0)
                 return;
 
             var feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();

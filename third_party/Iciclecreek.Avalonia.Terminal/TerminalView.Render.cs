@@ -42,6 +42,60 @@ namespace Iciclecreek.Terminal
         /// reason the emulator stores hits by row: each visible row asks <c>HitsOnRow</c> once and
         /// the answer is almost always an empty span.
         /// </remarks>
+        /// <summary>
+        /// Paints trigger highlights on the visible viewport rows only. Rule matching is cached per
+        /// (rule version, row text) so static lines do not run regexes on every frame.
+        /// </summary>
+        private void RenderTriggerHighlights(DrawingContext context, int startLine, int endLine, double scale)
+        {
+            var rules = HighlightRules;
+            if (rules is null || rules.Count == 0 || _charWidth <= 0 || _charHeight <= 0)
+                return;
+            if (!ReferenceEquals(_lastHighlightRules, rules))
+            {
+                _lastHighlightRules = rules;
+                _highlightRuleVersion++;
+                _highlightCache.Clear();
+            }
+            if (_highlightCache.Count > 1024)
+                _highlightCache.Clear();
+            var version = _highlightRuleVersion;
+            var lines = _terminal.Buffer.Lines;
+            var cols = _terminal.Cols;
+            for (var y = startLine; y < endLine && y < lines.Length; y++)
+            {
+                if (y >= _terminal.Buffer.Length) break;
+                var line = _terminal.Buffer.GetLine(y);
+                if (line is null) continue;
+                string text;
+                try { text = line.TranslateToString(trimRight: true) ?? ""; }
+                catch { continue; }
+                if (text.Length == 0) continue;
+                var key = (version, text);
+                if (!_highlightCache.TryGetValue(key, out var spans))
+                {
+                    spans = TerminalHighlightRule.FindMatches(text, rules);
+                    if (_highlightCache.Count < 1024) _highlightCache[key] = spans;
+                }
+                if (spans.Count == 0) continue;
+                var screenY = y - startLine;
+                var y1 = Snap(screenY * _charHeight, scale);
+                var y2 = Snap((screenY + 1) * _charHeight, scale);
+                var height = Math.Max(0, y2 - y1);
+                foreach (var span in spans)
+                {
+                    var startCol = Math.Clamp(span.StartColumn, 0, cols);
+                    var endCol = Math.Clamp(span.StartColumn + span.Length, 0, cols);
+                    if (endCol <= startCol) continue;
+                    var x1 = Snap(startCol * _charWidth, scale);
+                    var x2 = Snap(endCol * _charWidth, scale);
+                    var c = span.Color;
+                    var brush = new SolidColorBrush(Color.FromArgb(0x40, c.R, c.G, c.B));
+                    context.DrawRectangle(brush, null, new Rect(x1, y1, Math.Max(0, x2 - x1), height), 3, 3);
+                }
+            }
+        }
+
         private void RenderSearchHighlights(DrawingContext context, int viewportY, double scale)
         {
             if (_search is null || _search.Count == 0)
@@ -426,6 +480,8 @@ namespace Iciclecreek.Terminal
                     }
                 }
 
+                RenderTriggerHighlights(context, startLine, endLine, scale);
+
                 for (int y = startLine; y < endLine; y++)
                 {
                     // The buffer can SHRINK underneath a render. CSI 3 J — what cmd.exe's `cls` sends —
@@ -544,6 +600,8 @@ namespace Iciclecreek.Terminal
         /// </remarks>
         private void RenderFrontImages(DrawingContext context, double scale)
         {
+            if (!EnableImages)
+                return;
             if (TryRenderFrontPicturesOnSkia(context, scale))
                 return;
 
@@ -683,7 +741,7 @@ namespace Iciclecreek.Terminal
                 return true;
 
             var layer = new Skia.PictureLayer(draws, new Rect(Bounds.Size),
-                onUnsupported: () => Dispatcher.UIThread.Post(RequestPaint));
+                onUnsupported: () => Dispatcher.UIThread.Post(RequestPaint), enabled: EnableImages);
             context.Custom(layer);
             _lastPictureLayer = layer;
             return true;
@@ -1125,6 +1183,8 @@ namespace Iciclecreek.Terminal
                                     List<CachedTextRun> textRuns,
                                     List<XT.Graphics.LinePlacement> alreadyPainted)
         {
+            if (!EnableImages)
+                return;
             var image = ImageFor(line, placement);
             if (image is null)
                 return;
@@ -2383,7 +2443,7 @@ namespace Iciclecreek.Terminal
                     // The Sixel pixels, over the text and under the Kitty pictures in front of it, as
                     // on an ordinary row -- and inside the transform, so they are doubled with it.
                     // Only the columns a doubled row can show.
-                    if (line.Sixel is { } dwStrip)
+                    if (EnableImages && line.Sixel is { } dwStrip)
                     {
                         var dwStripCols = Math.Min(dwStrip.PaintedColumns, Math.Min(line.Length, effectiveCols));
                         if (dwStripCols > 0)

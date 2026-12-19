@@ -37,6 +37,8 @@ public sealed record TriggerDefinition
     public string Pattern { get; init; } = "";
     /// <summary>"attention" or "url".</summary>
     public string Action { get; init; } = "attention";
+    /// <summary>Optional terminal viewport highlight: "#RRGGBB" or "error"|"warning"|"info"|"success".</summary>
+    public string HighlightColor { get; init; } = "";
 }
 
 public sealed record SessionInfo

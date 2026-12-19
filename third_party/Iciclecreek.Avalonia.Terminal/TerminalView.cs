@@ -1146,6 +1146,30 @@ namespace Iciclecreek.Terminal
 
         private TerminalGestureTable EffectiveGestures => Gestures ?? TerminalGestureTable.ForMode(ShortcutMode);
 
+        /// <summary>Rules that tint keyword matches on the visible viewport rows.</summary>
+        public static readonly StyledProperty<IReadOnlyList<TerminalHighlightRule>?> HighlightRulesProperty =
+            AvaloniaProperty.Register<TerminalView, IReadOnlyList<TerminalHighlightRule>?>(nameof(HighlightRules));
+
+        public IReadOnlyList<TerminalHighlightRule>? HighlightRules
+        {
+            get => GetValue(HighlightRulesProperty);
+            set => SetValue(HighlightRulesProperty, value);
+        }
+
+        /// <summary>When false, Sixel/Kitty pictures are parsed but never drawn or uploaded.</summary>
+        public static readonly StyledProperty<bool> EnableImagesProperty =
+            AvaloniaProperty.Register<TerminalView, bool>(nameof(EnableImages), defaultValue: true);
+
+        public bool EnableImages
+        {
+            get => GetValue(EnableImagesProperty);
+            set => SetValue(EnableImagesProperty, value);
+        }
+
+        private IReadOnlyList<TerminalHighlightRule>? _lastHighlightRules;
+        private long _highlightRuleVersion;
+        private readonly Dictionary<(long Version, string Text), IReadOnlyList<TerminalHighlightSpan>> _highlightCache = new();
+
         /// <summary>
         /// Hold the cursor back even when a process IS attached. Between spawning a shell and
         /// its first byte of output the buffer is still empty, so the cursor paints at (0,0) — which is
@@ -1691,7 +1715,9 @@ namespace Iciclecreek.Terminal
                 // A brush change must repaint live highlights -- the same missing-invalidation
                 // class Copilot found on the gutter properties in the OSC work.
                 SearchHighlightBrushProperty,
-                SearchCurrentBrushProperty);
+                SearchCurrentBrushProperty,
+                HighlightRulesProperty,
+                EnableImagesProperty);
 
             AffectsMeasure<TerminalView>(
                 GutterWidthProperty,
@@ -4661,7 +4687,7 @@ namespace Iciclecreek.Terminal
 
             // The Sixel pixels: over the text, as Sixel always draws, and under any Kitty picture in
             // front of it. One run for the whole line however many Sixels painted it.
-            if (line.Sixel is { } strip)
+            if (EnableImages && line.Sixel is { } strip)
             {
                 var stripCols = Math.Min(strip.PaintedColumns, Math.Min(line.Length, _terminal.Cols));
                 if (stripCols > 0)

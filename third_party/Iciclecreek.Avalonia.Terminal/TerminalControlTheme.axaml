@@ -1,4 +1,4 @@
-<!-- The control's default look, as a ControlTheme keyed by its type.
+﻿<!-- The control's default look, as a ControlTheme keyed by its type.
 
      Where it comes from: TerminalControl applies it to itself when nothing else supplies a theme for it (see
      TerminalControl.ApplyDefaultTheme), so a host does not have to include anything and the library never edits
@@ -68,6 +68,8 @@
                                        DrawBlockGlyphs="{TemplateBinding DrawBlockGlyphs}"
                                        ShortcutMode="{TemplateBinding ShortcutMode}"
                                        Gestures="{TemplateBinding Gestures}"
+                                       HighlightRules="{TemplateBinding HighlightRules}"
+                                       EnableImages="{TemplateBinding EnableImages}"
                                        ClearSelectionOnTyping="{TemplateBinding ClearSelectionOnTyping}"
                                        LinkClickModifiers="{TemplateBinding LinkClickModifiers}"
                                        LinkHighlightRequiresModifier="{TemplateBinding LinkHighlightRequiresModifier}"
