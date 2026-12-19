@@ -22,6 +22,7 @@ namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
     private readonly Dictionary<string, Border> _paneBorders = [];
+    private readonly Dictionary<PaneNode, Grid> _splitGrids = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, Grid> _terminalHosts = [];
     private readonly Dictionary<string, LineEdit> _paneTitles = [];
     private readonly SemaphoreSlim _createLock = new(1, 1);
@@ -309,8 +310,21 @@ public sealed partial class MainWindow
         {
             if (id == _layout.SelectedSessionId) border.Classes.Add("active");
             else border.Classes.Remove("active");
+            if (_broadcastInput) border.Classes.Add("broadcast");
+            else border.Classes.Remove("broadcast");
         }
     }
+
+    private void UpdateZoomBroadcastBadges()
+    {
+        if (this.FindControl<AtomUI.Desktop.Controls.Button>("ZoomBadge") is { } zoom)
+            zoom.IsVisible = _zoomedSessionId is not null;
+        if (this.FindControl<AtomUI.Desktop.Controls.Button>("BroadcastBadge") is { } broadcast)
+            broadcast.IsVisible = _broadcastInput;
+    }
+
+    private void ZoomBadgeClick(object? sender, RoutedEventArgs e) => TogglePaneZoom();
+    private void BroadcastBadgeClick(object? sender, RoutedEventArgs e) => ToggleBroadcastInput();
 
     private void UpdatePaneHeaders()
     {
@@ -445,6 +459,7 @@ public sealed partial class MainWindow
         {
             return;
         }
+        UpdateZoomBroadcastBadges();
         _ = RenderWorkspaceAsync();
     }
 
@@ -463,6 +478,7 @@ public sealed partial class MainWindow
         foreach (var id in _terminals.Keys.Where(id => !visibleIds.Contains(id)).ToList()) ReleaseTerminal(id);
         _paneBorders.Clear();
         _paneTitles.Clear();
+        _splitGrids.Clear();
         area.Children.Clear(); area.ColumnDefinitions = new ColumnDefinitions("*"); area.RowDefinitions = new RowDefinitions("*");
         if (_layout.Panes is null) return;
         var rootNode = _zoomedSessionId is { } zoomed ? new PaneNode { SessionId = zoomed } : _layout.Panes;
@@ -525,6 +541,10 @@ public sealed partial class MainWindow
                     BeginTitleEdit: () => BeginPaneTitleEdit(id),
                     RestoreTitleAsync: () => Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); }),
                     SplitAsync: orientation => Guard(() => CreateShellAsync(orientation)),
+                    MoveTargets: () => _layout.WorkspaceTabs
+                        .Where(w => w.Id != _layout.SelectedWorkspaceId && w.ProjectId == session.ProjectId)
+                        .Select(w => (w.Id, w.Name)).ToList(),
+                    MoveToWorkspaceAsync: targetId => Guard(() => MovePaneToWorkspaceAsync(id, targetId)),
                     CopyAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.CopyAsync(); }),
                     PasteAsync: () => Guard(() => PasteIntoSessionAsync(id)),
                     ClearScreen: () => { if (_terminals.TryGetValue(id, out var t)) t.ClearScreen(); },
@@ -549,6 +569,7 @@ public sealed partial class MainWindow
         }
         var vertical = node.Orientation == "vertical";
         var grid = new Grid();
+        _splitGrids[node] = grid;
         var firstLength = new GridLength(node.Ratio, GridUnitType.Star);
         var secondLength = new GridLength(1 - node.Ratio, GridUnitType.Star);
         if (vertical)
@@ -595,7 +616,22 @@ public sealed partial class MainWindow
         var split = Find(_layout.Panes);
         if (split is null) return;
         split.Ratio = Math.Clamp(split.Ratio + (direction is Key.Right or Key.Down ? 0.05 : -0.05), 0.1, 0.9);
-        _workspaceKey = ""; SaveLayout(); _ = RenderWorkspaceAsync();
+        if (_splitGrids.TryGetValue(split, out var grid))
+        {
+            var first = new GridLength(split.Ratio, GridUnitType.Star);
+            var second = new GridLength(1 - split.Ratio, GridUnitType.Star);
+            if (orientation == "vertical" && grid.ColumnDefinitions.Count >= 3)
+            {
+                grid.ColumnDefinitions[0].Width = first;
+                grid.ColumnDefinitions[2].Width = second;
+            }
+            else if (orientation == "horizontal" && grid.RowDefinitions.Count >= 3)
+            {
+                grid.RowDefinitions[0].Height = first;
+                grid.RowDefinitions[2].Height = second;
+            }
+        }
+        SaveLayout();
     }
 
     private void MovePaneFocus(Key direction)

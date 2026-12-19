@@ -23,6 +23,8 @@ internal sealed record TerminalPaneActions(
     Action BeginTitleEdit,
     Func<Task> RestoreTitleAsync,
     Func<string, Task> SplitAsync,
+    Func<IReadOnlyList<(string Id, string Name)>> MoveTargets,
+    Func<string?, Task> MoveToWorkspaceAsync,
     Func<Task> CopyAsync,
     Func<Task> PasteAsync,
     Action ClearScreen,
@@ -298,6 +300,17 @@ internal sealed class TerminalPaneView : Border
         splitDown.Click += async (_, _) => { actions.Activate(); await actions.SplitAsync("horizontal"); };
         var duplicateItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Duplicate"), Icon = ThemeTokens.Icon(AntDesignIconKind.SwitcherOutlined) };
         duplicateItem.Click += async (_, _) => { actions.Activate(); await actions.DuplicateAsync(); };
+        var moveMenu = new MenuItem { Header = Localization.Strings.T("Pane.Menu.MoveToWorkspace"), Icon = ThemeTokens.Icon(AntDesignIconKind.ExportOutlined) };
+        foreach (var (workspaceId, workspaceName) in actions.MoveTargets())
+        {
+            var target = new MenuItem { Header = workspaceName };
+            target.Click += async (_, _) => { actions.Activate(); await actions.MoveToWorkspaceAsync(workspaceId); };
+            moveMenu.Items.Add(target);
+        }
+        if (moveMenu.Items.Count > 0) moveMenu.Items.Add(new AtomUI.Desktop.Controls.MenuSeparator());
+        var newWorkspaceItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitToNewWorkspace") };
+        newWorkspaceItem.Click += async (_, _) => { actions.Activate(); await actions.MoveToWorkspaceAsync(null); };
+        moveMenu.Items.Add(newWorkspaceItem);
         var zoomItem = new MenuItem
         {
             Header = Localization.Strings.T(isZoomed ? "Pane.Menu.Unzoom" : "Pane.Menu.Zoom"),
@@ -338,7 +351,7 @@ internal sealed class TerminalPaneView : Border
         };
         _restoreTitleItem.Click += async (_, _) => await actions.RestoreTitleAsync();
         menuItems.Add(_restoreTitleItem);
-        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, zoomItem, exportItem, new AtomUI.Desktop.Controls.MenuSeparator(), restartItem });
+        menuItems.AddRange(new object[] { markerMenu, splitRight, splitDown, duplicateItem, moveMenu, zoomItem, exportItem, new AtomUI.Desktop.Controls.MenuSeparator(), restartItem });
         if (AgentResume.CanResume(session))
         {
             var resumeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Resume"), Icon = ThemeTokens.Icon(AntDesignIconKind.HistoryOutlined) };

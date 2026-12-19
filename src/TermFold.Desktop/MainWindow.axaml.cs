@@ -423,6 +423,7 @@ public sealed partial class MainWindow : Window
         statusText.Cursor = !string.IsNullOrWhiteSpace(currentDir) ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : Avalonia.Input.Cursor.Default;
         ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
         RenderWorkspaceStrip();
+        UpdateZoomBroadcastBadges();
         C<TextBlock>("SessionDetails").Text = Session is {} info ? Localization.Strings.F("Inspector.DetailsFmt", info.Name, info.Executable, System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString), info.WorkingDirectory, info.Pid, info.State, info.Columns, info.Rows, info.CreatedAt.LocalDateTime.ToString("g", System.Globalization.CultureInfo.CurrentCulture)) : Localization.Strings.T("Inspector.NoSessionHint");
     }
     private void ToggleProjectCollapsed(string projectId)
@@ -1327,6 +1328,8 @@ public sealed partial class MainWindow : Window
         _broadcastInput = !_broadcastInput;
         Notice(Localization.Strings.T(_broadcastInput ? "Broadcast.On" : "Broadcast.Off"));
         C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == SessionStates.Running));
+        UpdatePaneHighlights();
+        UpdateZoomBroadcastBadges();
     }
 
     private async Task BroadcastToSiblingPanesAsync(string activeId, byte[] bytes)

@@ -89,6 +89,17 @@ public sealed partial class SidebarPanel : UserControl
 
     public T? FindChild<T>(string name) where T : Control => this.FindControl<T>(name);
 
+    /// <summary>The workspace row under a point in sidebar coordinates, for dropping a dragged pane.</summary>
+    public string? WorkspaceIdAt(Point point)
+    {
+        var list = this.FindControl<ItemsControl>("ProjectList");
+        if (list is null || !list.IsEffectivelyVisible) return null;
+        if (this.TranslatePoint(point, list) is not { } local) return null;
+        var hit = list.InputHitTest(local) as Visual;
+        return hit?.GetSelfAndVisualAncestors().OfType<StyledElement>()
+            .Select(element => element.DataContext).OfType<WorkspaceRow>().FirstOrDefault()?.WorkspaceId;
+    }
+
     private void OnFilterToggleClick(object? sender, RoutedEventArgs e) => FilterToggleRequested?.Invoke(sender, e);
     private void OnAddProjectClick(object? sender, RoutedEventArgs e) => AddProjectRequested?.Invoke(sender, e);
     private void OnClearFilterClick(object? sender, RoutedEventArgs e) => ClearFilterRequested?.Invoke(sender, e);

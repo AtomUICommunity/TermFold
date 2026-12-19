@@ -13,18 +13,25 @@ namespace TermFold.Desktop.Controls;
 
 /// <summary>
 /// Floating AtomUI search bar for the active terminal buffer, backed by TerminalControl's
-/// built-in XTerm BufferSearch API.
+/// built-in XTerm BufferSearch API (literal) and a debounced regex scanner.
 /// </summary>
 internal sealed class TerminalFindBar : Border
 {
     private readonly LineEdit _queryBox;
     private readonly Avalonia.Controls.TextBlock _countLabel;
     private readonly Button _caseButton;
+    private readonly Button _regexButton;
+    private readonly Button _wholeWordButton;
     private readonly Button _prevButton;
     private readonly Button _nextButton;
     private readonly Button _closeButton;
     private TerminalControl? _target;
     private bool _caseSensitive;
+    private bool _useRegex;
+    private bool _wholeWord;
+    private CancellationTokenSource? _searchCts;
+    private IReadOnlyList<TerminalRegexMatch> _regexMatches = [];
+    private int _regexCurrentIndex = -1;
     private Action? _onClosed;
 
     public TerminalFindBar()
@@ -43,7 +50,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             PlaceholderText = Localization.Strings.T("TerminalFind.Placeholder")
         };
-        _queryBox.TextChanged += (_, _) => RunSearch();
+        _queryBox.TextChanged += (_, _) => ScheduleSearch();
         _queryBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -79,7 +86,38 @@ internal sealed class TerminalFindBar : Border
         {
             _caseSensitive = !_caseSensitive;
             _caseButton.ButtonType = _caseSensitive ? ButtonType.Primary : ButtonType.Text;
-            RunSearch();
+            ScheduleSearch();
+            _queryBox.Focus();
+        };
+
+        _regexButton = new Button
+        {
+            Content = "(.*)",
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small
+        };
+        ToolTip.SetTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
+        _regexButton.Click += (_, _) =>
+        {
+            _useRegex = !_useRegex;
+            _regexButton.ButtonType = _useRegex ? ButtonType.Primary : ButtonType.Text;
+            _target?.ClearSearch();
+            ScheduleSearch();
+            _queryBox.Focus();
+        };
+
+        _wholeWordButton = new Button
+        {
+            Content = "\\b",
+            ButtonType = ButtonType.Text,
+            SizeType = CustomizableSizeType.Small
+        };
+        ToolTip.SetTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
+        _wholeWordButton.Click += (_, _) =>
+        {
+            _wholeWord = !_wholeWord;
+            _wholeWordButton.ButtonType = _wholeWord ? ButtonType.Primary : ButtonType.Text;
+            ScheduleSearch();
             _queryBox.Focus();
         };
 
@@ -114,7 +152,7 @@ internal sealed class TerminalFindBar : Border
         {
             Orientation = Orientation.Horizontal,
             Spacing = 4,
-            Children = { _queryBox, _countLabel, _caseButton, _prevButton, _nextButton, _closeButton }
+            Children = { _queryBox, _countLabel, _caseButton, _regexButton, _wholeWordButton, _prevButton, _nextButton, _closeButton }
         };
     }
 
@@ -122,6 +160,8 @@ internal sealed class TerminalFindBar : Border
     {
         _queryBox.PlaceholderText = Localization.Strings.T("TerminalFind.Placeholder");
         ToolTip.SetTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
+        ToolTip.SetTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
+        ToolTip.SetTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
         ToolTip.SetTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
         ToolTip.SetTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
         ToolTip.SetTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
@@ -130,20 +170,28 @@ internal sealed class TerminalFindBar : Border
     public void Open(TerminalControl target, Action? onClosed = null)
     {
         if (!ReferenceEquals(_target, target))
+        {
+            _searchCts?.Cancel();
             _target?.ClearSearch();
+        }
 
         _target = target;
         _onClosed = onClosed;
+        _regexMatches = [];
+        _regexCurrentIndex = -1;
         RefreshLocalization();
         IsVisible = true;
         if (!string.IsNullOrEmpty(_queryBox.Text))
-            RunSearch();
+            ScheduleSearch();
         _queryBox.Focus();
         _queryBox.SelectAll();
     }
 
     public void Close(bool restoreFocus = true)
     {
+        _searchCts?.Cancel();
+        _regexMatches = [];
+        _regexCurrentIndex = -1;
         _target?.ClearSearch();
         _target = null;
         IsVisible = false;
@@ -159,31 +207,118 @@ internal sealed class TerminalFindBar : Border
             Close(restoreFocus: false);
     }
 
-    private void RunSearch()
+    private void ScheduleSearch()
     {
-        if (_target is null) return;
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        _ = DebounceAndSearchAsync(cts);
+    }
+
+    private async Task DebounceAndSearchAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(120, cts.Token);
+            await RunSearchAsync(cts.Token);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task RunSearchAsync(CancellationToken token)
+    {
+        var target = _target;
+        if (target is null || token.IsCancellationRequested) return;
         var query = _queryBox.Text ?? "";
         if (string.IsNullOrEmpty(query))
         {
-            _target.ClearSearch();
+            target.ClearSearch();
+            _regexMatches = [];
+            _regexCurrentIndex = -1;
             _countLabel.Text = "0 / 0";
             return;
         }
-        _target.FindInBuffer(query, new SearchOptions { CaseSensitive = _caseSensitive });
-        UpdateCount();
+        if (_useRegex)
+        {
+            target.ClearSearch();
+            var lines = SnapshotLines(target);
+            IReadOnlyList<TerminalRegexMatch> matches;
+            try
+            {
+                matches = await Task.Run(
+                    () => TerminalSearchPattern.FindRegex(lines, query, _caseSensitive, _wholeWord), token);
+            }
+            catch (OperationCanceledException) { return; }
+            if (token.IsCancellationRequested || !ReferenceEquals(_target, target)) return;
+            _regexMatches = matches;
+            _regexCurrentIndex = matches.Count > 0 ? 0 : -1;
+            if (matches.Count > 0) ScrollToMatch(target, matches[0]);
+            UpdateCount();
+            return;
+        }
+        _regexMatches = [];
+        _regexCurrentIndex = -1;
+        try
+        {
+            await target.FindInBufferAsync(query, new SearchOptions
+            {
+                CaseSensitive = _caseSensitive,
+                WholeWord = _wholeWord
+            }, token);
+        }
+        catch (OperationCanceledException) { return; }
+        if (!token.IsCancellationRequested && ReferenceEquals(_target, target)) UpdateCount();
+    }
+
+    private static IReadOnlyList<string> SnapshotLines(TerminalControl target)
+    {
+        try
+        {
+            var lines = target.Terminal.Buffer.Lines;
+            var snapshot = new List<string>(lines.Length);
+            for (var i = 0; i < lines.Length; i++)
+                snapshot.Add(lines[i]?.TranslateToString(trimRight: true) ?? "");
+            return snapshot;
+        }
+        catch { return []; }
+    }
+
+    private void ScrollToMatch(TerminalControl target, TerminalRegexMatch match)
+    {
+        try
+        {
+            var rows = Math.Max(1, target.Terminal.Rows);
+            var top = Math.Clamp(match.Line - rows / 2, 0, Math.Max(0, target.MaxScrollback));
+            target.Terminal.Buffer.ViewportY = top;
+            target.Refresh();
+        }
+        catch { }
     }
 
     private void FindNext()
     {
         if (_target is null) return;
-        _target.FindNext();
+        if (_useRegex)
+        {
+            if (_regexMatches.Count == 0) return;
+            _regexCurrentIndex = (_regexCurrentIndex + 1 + _regexMatches.Count) % _regexMatches.Count;
+            ScrollToMatch(_target, _regexMatches[_regexCurrentIndex]);
+        }
+        else _target.FindNext();
         UpdateCount();
     }
 
     private void FindPrevious()
     {
         if (_target is null) return;
-        _target.FindPrevious();
+        if (_useRegex)
+        {
+            if (_regexMatches.Count == 0) return;
+            _regexCurrentIndex = (_regexCurrentIndex - 1 + _regexMatches.Count) % _regexMatches.Count;
+            ScrollToMatch(_target, _regexMatches[_regexCurrentIndex]);
+        }
+        else _target.FindPrevious();
         UpdateCount();
     }
 
@@ -192,6 +327,12 @@ internal sealed class TerminalFindBar : Border
         if (_target is null)
         {
             _countLabel.Text = "0 / 0";
+            return;
+        }
+        if (_useRegex)
+        {
+            var totalRegex = _regexMatches.Count;
+            _countLabel.Text = totalRegex == 0 ? "0 / 0" : $"{Math.Max(1, _regexCurrentIndex + 1)} / {totalRegex}";
             return;
         }
         var total = _target.SearchHitCount;

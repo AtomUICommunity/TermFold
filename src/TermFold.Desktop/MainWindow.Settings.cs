@@ -840,8 +840,30 @@ public sealed partial class MainWindow
         d.Add(new ScrollViewer { Content = list, MaxHeight = 440, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         var usage = _paletteUsage ??= new PaletteUsage(Path.Combine(Program.DataDirectory, "palette-usage.tsv"));
         // Static commands are keyed by their localization key, so their history survives a language switch.
-        static (string Key, string Title, Func<Task> Run) P(string key, Func<Task> run) => (key, Localization.Strings.T(key), run);
-        var actions = new List<(string Key,string Title,Func<Task> Run)>
+        static (string Key, string Title, string? HintId, Func<Task> Run) P(string key, Func<Task> run) =>
+            (key, Localization.Strings.T(key), ShortcutIdForPaletteKey(key), run);
+        static string? ShortcutIdForPaletteKey(string key) => key switch
+        {
+            "Palette.NewSession" => "terminal.new",
+            "Palette.NewWorkspace" => "workspace.new",
+            "Palette.SplitVertical" => "pane.split-vertical",
+            "Palette.SplitHorizontal" => "pane.split-horizontal",
+            "Palette.ToggleZoom" => "pane.zoom",
+            "Palette.SearchTerminal" => "terminal.search",
+            "Palette.RenameSession" => "session.rename",
+            "Palette.CloseSession" => "session.close",
+            "Palette.OpenFolder" => "folder.open",
+            "Palette.ToggleInspector" => "inspector.toggle",
+            "Palette.NewTool" => "terminal.pick-tool",
+            "Palette.AddProject" => "project.add",
+            "Palette.Settings" => "window.settings",
+            "Palette.ToggleSidebar" => "sidebar.toggle",
+            "Palette.FilterProjects" => "project.filter",
+            "Palette.Broadcast" => "pane.broadcast",
+            "Palette.NextAttention" => "attention.next",
+            _ => null
+        };
+        var actions = new List<(string Key,string Title,string? HintId,Func<Task> Run)>
         {
             P("Palette.NewSession",NewSessionAsync),
             P("Palette.NewWorkspace",NewWorkspaceAsync),
@@ -886,12 +908,25 @@ public sealed partial class MainWindow
             P("Palette.Quit",() => { Quit(); return Task.CompletedTask; }),
             P("Palette.QuitAll",QuitAllAsync)
         };
+        if (Session is { } currentPane)
+        {
+            actions.Add(("pane-move-new", Localization.Strings.T("Palette.MovePaneToNewWorkspace"), null,
+                () => MovePaneToWorkspaceAsync(currentPane.Id, null)));
+            foreach (var targetWorkspace in _layout.WorkspaceTabs.Where(w =>
+                w.Id != _layout.SelectedWorkspaceId && w.ProjectId == currentPane.ProjectId))
+            {
+                var workspaceId = targetWorkspace.Id;
+                actions.Add(("pane-move:" + workspaceId,
+                    Localization.Strings.F("Palette.MovePaneToWorkspace", targetWorkspace.Name), null,
+                    () => MovePaneToWorkspaceAsync(currentPane.Id, workspaceId)));
+            }
+        }
         foreach (var command in ShortcutMap.ExtraPaletteCommands)
-            actions.Add(("shortcut:" + command.Id, command.Label, () => ExecuteShortcutAsync(command.Id)));
+            actions.Add(("shortcut:" + command.Id, command.Label, command.Id, () => ExecuteShortcutAsync(command.Id)));
         foreach (var (_, label, preset) in BuildDefaultShellChoices())
         {
             var capturedTool = preset;
-            actions.Add(("preset:" + label, Localization.Strings.F("Palette.NewWithPreset", label), () => CreateShellAsync(explicitTool: capturedTool)));
+            actions.Add(("preset:" + label, Localization.Strings.F("Palette.NewWithPreset", label), null, () => CreateShellAsync(explicitTool: capturedTool)));
         }
         foreach (var tpl in _settings.CommandTemplates
             .Where(t => t.Scope == "global"
@@ -901,7 +936,7 @@ public sealed partial class MainWindow
             var captured = tpl;
             var expanded = ExpandCommandTemplate(captured.Command, Session, Project).Replace("\r", " ").Replace("\n", " ").Trim();
             var preview = expanded.Length > 42 ? expanded[..42] + "…" : expanded;
-            actions.Add(("template:" + captured.Name, Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview), async () =>
+            actions.Add(("template:" + captured.Name, Localization.Strings.F("Palette.RunTemplateItem", captured.Name, preview), null, async () =>
             {
                 var payload = ExpandCommandTemplate(captured.Command, Session, Project).TrimEnd('\r', '\n') + (captured.AutoExecute ? "\r" : "");
                 await SendTextToActivePaneAsync(payload);
@@ -912,7 +947,7 @@ public sealed partial class MainWindow
             var capturedScheme = schemeId;
             var label = TerminalPalettes.DisplayLabel(capturedScheme);
             var activeMark = string.Equals(_settings.TerminalColorScheme, capturedScheme, StringComparison.OrdinalIgnoreCase) ? " ✓" : "";
-            actions.Add(("scheme:" + capturedScheme, Localization.Strings.F("Palette.SwitchColorScheme", label + activeMark), () =>
+            actions.Add(("scheme:" + capturedScheme, Localization.Strings.F("Palette.SwitchColorScheme", label + activeMark), null, () =>
             {
                 _settings.TerminalColorScheme = capturedScheme;
                 _store.SaveSettings(_settings);
@@ -929,7 +964,7 @@ public sealed partial class MainWindow
         {
             foreach (var id in PaneLayout.SessionIds(workspace.Panes)) owners.TryAdd(id, workspace.Name);
             var title = string.Join(" / ", projectNames.GetValueOrDefault(workspace.ProjectId), workspace.Name);
-            unique.Add(("workspace:" + workspace.Id, Localization.Strings.F("Palette.SwitchWorkspace", title), () => SelectWorkspaceAsync(workspace)));
+            unique.Add(("workspace:" + workspace.Id, Localization.Strings.F("Palette.SwitchWorkspace", title), null, () => SelectWorkspaceAsync(workspace)));
         }
         var destinations = _sessions.Where(session => session.ProjectId is not null && projectNames.ContainsKey(session.ProjectId))
             .Select(session => new PaletteDestination(session.Id, projectNames[session.ProjectId!], owners.GetValueOrDefault(session.Id),
@@ -946,10 +981,10 @@ public sealed partial class MainWindow
             await SelectSessionAsync(target);
         }
         foreach (var item in destinations)
-            unique.Add(("session:" + item.Id, Localization.Strings.F("Palette.SwitchSession", item.Label), () => Jump(item.Id, false)));
+            unique.Add(("session:" + item.Id, Localization.Strings.F("Palette.SwitchSession", item.Label), null, () => Jump(item.Id, false)));
         var buttons = new List<Button>();
         var current = 0;
-        List<(string Key, string Title, Func<Task> Run)> visible = [];
+        List<(string Key, string Title, string? HintId, Func<Task> Run)> visible = [];
 
         void Highlight()
         {
@@ -985,7 +1020,7 @@ public sealed partial class MainWindow
                 {
                     var reason = item.Agent == AgentStates.Blocked ? Localization.Strings.T("Palette.Blocked")
                         : Localization.Strings.F("Palette.Failed", item.ExitCode);
-                    visible.Add(("session:" + item.Id, $"{reason}  ·  {item.Label}", () => Jump(item.Id, true)));
+                    visible.Add(("session:" + item.Id, $"{reason}  ·  {item.Label}", null, () => Jump(item.Id, true)));
                 }
             }
             else
@@ -1009,7 +1044,35 @@ public sealed partial class MainWindow
             }
             foreach (var action in visible)
             {
-                var button = new Button { ButtonType = AtomUI.Desktop.Controls.ButtonType.Text, Content = action.Title, Classes = { "nav" } };
+                var hint = action.HintId is null ? "" : ShortcutMap.Hint(_shortcuts, action.HintId);
+                object content = action.Title;
+                if (hint.Length > 0)
+                {
+                    var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = action.Title, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                        TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis
+                    });
+                    var hintLabel = new TextBlock
+                    {
+                        Text = hint,
+                        Classes = { "secondary", "status" },
+                        FontFamily = new Avalonia.Media.FontFamily("Cascadia Mono, Consolas, monospace"),
+                        Opacity = 0.65,
+                        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(hintLabel, 1);
+                    row.Children.Add(hintLabel);
+                    content = row;
+                }
+                var button = new Button
+                {
+                    ButtonType = AtomUI.Desktop.Controls.ButtonType.Text,
+                    Content = content,
+                    HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                    Classes = { "nav" }
+                };
                 var index = buttons.Count;
                 button.Click += (_, _) => Execute(index);
                 button.PointerEntered += (_, _) => { current = index; Highlight(); };

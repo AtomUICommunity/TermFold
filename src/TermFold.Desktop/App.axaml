@@ -102,6 +102,10 @@
     <Style Selector="Border.pane-frame.active">
       <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorPrimary}"/>
     </Style>
+    <Style Selector="Border.pane-frame.broadcast">
+      <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorWarning}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
 
     <!-- Sidebar tree rows: full-width containers with a single active focal highlight and hover-revealed actions. -->
     <Style Selector="Border.nav-row">

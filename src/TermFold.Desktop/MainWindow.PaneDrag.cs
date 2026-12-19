@@ -22,6 +22,7 @@ public partial class MainWindow
     private Point _paneDragStart;
     private bool _paneDragging;
     private (string Id, string Zone)? _paneDropTarget;
+    private string? _paneDropWorkspaceId;
     private Control? _paneDropAdorner;
 
     private void AttachPaneDrag(TerminalPaneView view, string id)
@@ -55,10 +56,12 @@ public partial class MainWindow
             if (_paneDragSource != id) return;
             var dragged = _paneDragging;
             var target = _paneDropTarget;
+            var workspaceTarget = _paneDropWorkspaceId;
             EndPaneDrag(header, e.Pointer);
             if (!dragged) return;
             e.Handled = true;
             if (target is { } drop) await Guard(() => DropPaneAsync(id, drop.Id, drop.Zone));
+            else if (workspaceTarget is not null) await Guard(() => MovePaneToWorkspaceAsync(id, workspaceTarget));
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         header.PointerCaptureLost += (_, _) => { if (_paneDragSource == id && _paneDragging) EndPaneDrag(header, null); };
     }
@@ -70,6 +73,7 @@ public partial class MainWindow
         _paneDragSource = null;
         _paneDragging = false;
         _paneDropTarget = null;
+        _paneDropWorkspaceId = null;
         RemovePaneDropAdorner();
     }
 
@@ -81,6 +85,7 @@ public partial class MainWindow
             var bounds = new Rect(origin, pane.Bounds.Size);
             if (!bounds.Contains(windowPosition)) continue;
             var zone = DropZone(bounds, windowPosition);
+            _paneDropWorkspaceId = null;
             if (_paneDropTarget is { } current && current.Id == id && current.Zone == zone) return;
             _paneDropTarget = (id, zone);
             ShowPaneDropAdorner(pane, zone);
@@ -88,6 +93,17 @@ public partial class MainWindow
         }
         _paneDropTarget = null;
         RemovePaneDropAdorner();
+        _paneDropWorkspaceId = null;
+        if (this.FindControl<Controls.SidebarPanel>("SidebarPanelControl") is { IsEffectivelyVisible: true } sidebar
+            && this.TranslatePoint(windowPosition, sidebar) is { } local
+            && sidebar.WorkspaceIdAt(local) is { } workspaceId
+            && workspaceId != _layout.SelectedWorkspaceId
+            && _layout.WorkspaceTabs.FirstOrDefault(w => w.Id == workspaceId) is { } target
+            && PaneLayout.SessionIds(target.Panes).Contains(sourceId) == false
+            && _sessions.FirstOrDefault(s => s.Id == sourceId)?.ProjectId == target.ProjectId)
+        {
+            _paneDropWorkspaceId = workspaceId;
+        }
     }
 
     /// <summary>The middle half of a pane swaps; the bands along its edges place the pane on that side.</summary>

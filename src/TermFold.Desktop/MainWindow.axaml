@@ -10,7 +10,7 @@
              Icon="avares://TermFold/Assets/app.png"
              LogoVisibility="Always"
              TitleBarFrameBackground="{DynamicResource SurfaceContainer}"
-             Width="1440" Height="900" MinWidth="1000" MinHeight="650">
+             Width="1440" Height="900" MinWidth="720" MinHeight="480">
   <!-- The title bar belongs to AtomUI: caption buttons, Snap Layout, dragging and double-click maximize come from
        atom:Window. The breadcrumb and the global actions sit in its add-on slots, which stay interactive. -->
   <atom:Window.LeftAddOn>
@@ -107,7 +107,7 @@
       </Border>
     </Grid>
     <Border Grid.Row="1" Classes="status-bar">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
         <atom:Button Name="SidebarToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=MenuFoldOutlined}"
                      Click="ToggleSidebarClick" atom:ToolTip.Tip="{l10n:Tr Status.SidebarToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleSidebar}"/>
         <!-- One chip per workspace of the project, with its status: what the sidebar shows, while it is hidden. -->
@@ -118,14 +118,21 @@
           <atom:TextBlock Name="GitStatusLabel" Text="{l10n:Tr Status.ReadingGit}" TextTrimming="CharacterEllipsis"/>
         </atom:Button>
         <atom:TextBlock Grid.Column="3" Name="StatusText" Text="{l10n:Tr Status.Connecting}" VerticalAlignment="Center" Classes="secondary status" TextTrimming="CharacterEllipsis" PointerPressed="StatusTextPointerPressed"/>
-        <atom:Button Grid.Column="4" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
+        <atom:Button Grid.Column="4" Name="ZoomBadge" ButtonType="Primary" SizeType="Small" IsVisible="False"
+                     Content="{l10n:Tr Status.Badge.Zoomed}" Click="ZoomBadgeClick"
+                     atom:ToolTip.Tip="{l10n:Tr Status.Badge.ZoomedTip}" AutomationProperties.Name="{l10n:Tr Status.Badge.Zoomed}"/>
+        <atom:Button Grid.Column="5" Name="BroadcastBadge" ButtonType="Primary" SizeType="Small" IsVisible="False"
+                     Background="{atom:SharedTokenResource ColorWarning}" Foreground="White"
+                     Content="{l10n:Tr Status.Badge.Broadcast}" Click="BroadcastBadgeClick"
+                     atom:ToolTip.Tip="{l10n:Tr Status.Badge.BroadcastTip}" AutomationProperties.Name="{l10n:Tr Status.Badge.Broadcast}"/>
+        <atom:Button Grid.Column="6" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloudDownloadOutlined}"
                      Click="UpdateChipClick" AutomationProperties.Name="{l10n:Tr A11y.UpdateStatus}"/>
-        <atom:Button Grid.Column="5" Name="CheckUpdatesButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=SyncOutlined}"
+        <atom:Button Grid.Column="7" Name="CheckUpdatesButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=SyncOutlined}"
                      Click="CheckUpdatesClick" atom:ToolTip.Tip="{l10n:Tr Tray.CheckUpdates}" AutomationProperties.Name="{l10n:Tr Tray.CheckUpdates}"/>
-        <atom:Button Grid.Column="6" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
+        <atom:Button Grid.Column="8" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
                      Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Status.InspectorToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleInspector}"/>
-        <atom:TextBlock Grid.Column="7" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
+        <atom:TextBlock Grid.Column="9" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
       </Grid>
     </Border>
     <!-- Held open by the modifier of next/previous workspace, above everything else in the window. -->

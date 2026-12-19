@@ -138,6 +138,70 @@ public sealed partial class MainWindow
         _workspaceKey = ""; SaveLayout(); RenderNavigation();
     }
 
+    /// <summary>Moves a pane into another workspace of the same project, or into a new workspace when target is null.</summary>
+    internal async Task MovePaneToWorkspaceAsync(string sessionId, string? targetWorkspaceId)
+    {
+        SaveWorkspaceSnapshot();
+        var source = _layout.WorkspaceTabs.FirstOrDefault(w => PaneLayout.SessionIds(w.Panes).Contains(sessionId));
+        if (source is null) return;
+        if (targetWorkspaceId is not null && targetWorkspaceId == source.Id) return;
+        WorkspacePaneState target;
+        if (targetWorkspaceId is null)
+        {
+            var session = _sessions.FirstOrDefault(s => s.Id == sessionId);
+            target = new WorkspacePaneState
+            {
+                ProjectId = source.ProjectId,
+                Name = session is null ? source.Name : DisplayPaneTitle(session),
+                Panes = PaneLayout.Single(sessionId),
+                SelectedSessionId = sessionId
+            };
+            _layout.WorkspaceTabs.Add(target);
+        }
+        else
+        {
+            var found = _layout.WorkspaceTabs.FirstOrDefault(w => w.Id == targetWorkspaceId);
+            if (found is null || found.ProjectId != source.ProjectId) return;
+            target = found;
+        }
+        var sourceIds = PaneLayout.SessionIds(source.Panes).Where(id => id != sessionId).ToHashSet(StringComparer.Ordinal);
+        source.Panes = PaneLayout.Normalize(source.Panes, sourceIds);
+        if (source.SelectedSessionId == sessionId)
+            source.SelectedSessionId = PaneLayout.SessionIds(source.Panes).FirstOrDefault() ?? sourceIds.FirstOrDefault();
+        source.SecondarySessionId = PaneLayout.SessionIds(source.Panes).FirstOrDefault(id => id != source.SelectedSessionId);
+        if (target.Panes is null || !PaneLayout.SessionIds(target.Panes).Any())
+        {
+            target.Panes = PaneLayout.Single(sessionId);
+        }
+        else
+        {
+            var anchor = target.SelectedSessionId is { } selected && PaneLayout.SessionIds(target.Panes).Contains(selected)
+                ? selected : PaneLayout.SessionIds(target.Panes).First();
+            target.Panes = PaneLayout.Split(target.Panes, anchor, sessionId, "vertical");
+        }
+        target.SelectedSessionId = sessionId;
+        _zoomedSessionId = null;
+        if (source.Panes is null)
+        {
+            _layout.WorkspaceTabs.Remove(source);
+            WorkspaceLayout.Select(_layout, target, target.ProjectId);
+        }
+        else if (_layout.SelectedWorkspaceId == source.Id)
+        {
+            _layout.Panes = source.Panes;
+            _layout.SelectedSessionId = source.SelectedSessionId;
+            _layout.SecondarySessionId = source.SecondarySessionId;
+        }
+        else if (_layout.SelectedWorkspaceId == target.Id)
+        {
+            _layout.Panes = target.Panes;
+            _layout.SelectedSessionId = target.SelectedSessionId;
+            _layout.SecondarySessionId = target.SecondarySessionId ?? PaneLayout.SessionIds(target.Panes).FirstOrDefault(id => id != target.SelectedSessionId);
+        }
+        _workspaceKey = "";
+        SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
+    }
+
     private async Task SelectWorkspaceAsync(WorkspacePaneState workspace)
     {
         _zoomedSessionId = null;

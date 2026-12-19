@@ -227,6 +227,8 @@ public sealed class CommandTemplate
 
 public sealed class PaneNode
 {
+    /// <summary>Optional identifier for a split node; older layouts leave it null.</summary>
+    public string? Id { get; set; }
     public string? SessionId { get; set; }
     public PaneNode? First { get; set; }
     public PaneNode? Second { get; set; }

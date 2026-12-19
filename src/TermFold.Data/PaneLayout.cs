@@ -59,7 +59,7 @@ public static class PaneLayout
         if (node.SessionId is not null) return Copy(node);
         var first = SplitCore(node.First, activeId, newId, orientation, ref found);
         var second = SplitCore(node.Second, activeId, newId, orientation, ref found);
-        return new PaneNode { First = first, Second = second, Orientation = node.Orientation, Ratio = node.Ratio };
+        return new PaneNode { Id = node.Id, First = first, Second = second, Orientation = node.Orientation, Ratio = node.Ratio };
     }
 
     private static PaneNode? NormalizeCore(PaneNode? node, ISet<string> validIds, HashSet<string> retained, HashSet<PaneNode> path)
@@ -79,7 +79,7 @@ public static class PaneLayout
             if (second is null) return first;
             return new PaneNode
             {
-                First = first, Second = second,
+                Id = node.Id, First = first, Second = second,
                 Orientation = node.Orientation is "vertical" or "horizontal" ? node.Orientation : "vertical",
                 Ratio = double.IsFinite(node.Ratio) ? Math.Clamp(node.Ratio, 0.1, 0.9) : 0.5
             };
@@ -97,7 +97,7 @@ public static class PaneLayout
 
         static PaneNode Map(PaneNode node, Func<string, string> map) => IsLeaf(node)
             ? Single(map(node.SessionId!))
-            : new PaneNode { First = node.First is null ? null : Map(node.First, map), Second = node.Second is null ? null : Map(node.Second, map),
+            : new PaneNode { Id = node.Id, First = node.First is null ? null : Map(node.First, map), Second = node.Second is null ? null : Map(node.Second, map),
                 Orientation = node.Orientation, Ratio = node.Ratio };
     }
 
@@ -134,14 +134,73 @@ public static class PaneLayout
                     Orientation = orientation, Ratio = 0.5
                 };
             }
-            return new PaneNode { First = Insert(node.First!), Second = Insert(node.Second!), Orientation = node.Orientation, Ratio = node.Ratio };
+            return new PaneNode { Id = node.Id, First = Insert(node.First!), Second = Insert(node.Second!), Orientation = node.Orientation, Ratio = node.Ratio };
         }
     }
 
     private static bool IsLeaf(PaneNode node) => !string.IsNullOrWhiteSpace(node.SessionId) && node.First is null && node.Second is null;
 
+    /// <summary>Toggles the orientation (vertical ↔ horizontal) of a split node.</summary>
+    public static PaneNode RotateSplit(PaneNode root, string nodeId)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
+        var byId = FindSplitById(root, nodeId);
+        var target = byId ?? FindSplitContaining(root, nodeId);
+        if (target is null) throw new ArgumentException($"Split or pane '{nodeId}' is not present in the pane tree.", nameof(nodeId));
+        target.Orientation = target.Orientation == "horizontal" ? "vertical" : "horizontal";
+        return root;
+
+        static PaneNode? FindSplitById(PaneNode node, string id)
+        {
+            if (IsLeaf(node)) return null;
+            if (string.Equals(node.Id, id, StringComparison.Ordinal)) return node;
+            return (node.First is null ? null : FindSplitById(node.First, id))
+                ?? (node.Second is null ? null : FindSplitById(node.Second, id));
+        }
+
+        static PaneNode? FindSplitContaining(PaneNode node, string sessionId)
+        {
+            if (!SessionIds(node).Contains(sessionId, StringComparer.Ordinal)) return null;
+            if (IsLeaf(node)) return null;
+            var first = node.First is null ? null : FindSplitContaining(node.First, sessionId);
+            if (first is not null) return first;
+            var second = node.Second is null ? null : FindSplitContaining(node.Second, sessionId);
+            return second ?? node;
+        }
+    }
+
+    /// <summary>Resets every split to an even split while keeping the tree shape.</summary>
+    public static PaneNode EqualizeRatios(PaneNode root)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        if (IsLeaf(root)) return root;
+        root.Ratio = 0.5;
+        if (root.First is not null) EqualizeRatios(root.First);
+        if (root.Second is not null) EqualizeRatios(root.Second);
+        return root;
+    }
+
+    /// <summary>Swaps a pane with its visual neighbour in the given direction (left/up/previous or right/down/next).</summary>
+    public static PaneNode SwapAdjacent(PaneNode root, string sessionId, string direction)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        var ids = SessionIds(root).ToList();
+        var index = ids.IndexOf(sessionId);
+        if (index < 0) throw new ArgumentException($"Pane '{sessionId}' is not present in the pane tree.", nameof(sessionId));
+        var delta = direction?.Trim().ToLowerInvariant() switch
+        {
+            "left" or "up" or "previous" or "prev" or "-1" => -1,
+            "right" or "down" or "next" or "1" => 1,
+            _ => throw new ArgumentException("Direction must be left, right, up, down, previous or next.", nameof(direction))
+        };
+        var neighbor = index + delta;
+        return neighbor < 0 || neighbor >= ids.Count ? root : Swap(root, sessionId, ids[neighbor]);
+    }
+
     private static PaneNode Copy(PaneNode node) => new()
     {
+        Id = node.Id,
         SessionId = node.SessionId, First = node.First is null ? null : Copy(node.First),
         Second = node.Second is null ? null : Copy(node.Second), Orientation = node.Orientation, Ratio = node.Ratio
     };
