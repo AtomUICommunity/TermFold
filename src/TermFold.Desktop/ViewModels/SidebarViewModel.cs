@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using AtomUI.Icons.AntDesign;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -23,6 +23,7 @@ internal interface ISidebarActions
     Task SelectWorkspaceAsync(string workspaceId);
     void ToggleWorkspaceCollapsed(string workspaceId);
     Task RenameWorkspaceAsync(string workspaceId);
+    Task OpenWorkspaceInNewWindowAsync(string workspaceId) => Task.CompletedTask;
     void MoveWorkspace(string workspaceId, int delta);
     /// <summary>Puts a workspace where another of the same project is (dragged onto it in the sidebar).</summary>
     void MoveWorkspaceTo(string workspaceId, string targetWorkspaceId);
@@ -154,6 +155,7 @@ internal sealed partial class WorkspaceRow : SidebarRow
         SelectCommand = new AsyncRelayCommand(() => actions.SelectWorkspaceAsync(workspaceId));
         ToggleCommand = new RelayCommand(() => actions.ToggleWorkspaceCollapsed(workspaceId));
         RenameCommand = new AsyncRelayCommand(() => actions.RenameWorkspaceAsync(workspaceId));
+        OpenInNewWindowCommand = new AsyncRelayCommand(() => actions.OpenWorkspaceInNewWindowAsync(workspaceId));
         MoveUpCommand = new RelayCommand(() => actions.MoveWorkspace(workspaceId, -1));
         MoveDownCommand = new RelayCommand(() => actions.MoveWorkspace(workspaceId, 1));
         _actions = actions;
@@ -190,6 +192,7 @@ internal sealed partial class WorkspaceRow : SidebarRow
     public IAsyncRelayCommand SelectCommand { get; }
     public IRelayCommand ToggleCommand { get; }
     public IAsyncRelayCommand RenameCommand { get; }
+    public IAsyncRelayCommand OpenInNewWindowCommand { get; }
     public IRelayCommand MoveUpCommand { get; }
     public IRelayCommand MoveDownCommand { get; }
     public IAsyncRelayCommand RestartCommand { get; }

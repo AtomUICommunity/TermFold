@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -998,6 +998,7 @@ public sealed partial class MainWindow
             "Palette.FilterProjects" => "project.filter",
             "Palette.Broadcast" => "pane.broadcast",
             "Palette.NextAttention" => "attention.next",
+            "Palette.NewWindow" => "Window.NewWindow",
             _ => null
         };
         var commandHistory = _store.LoadCommandHistory(200);
@@ -1011,6 +1012,7 @@ public sealed partial class MainWindow
             P("Palette.ToggleZoom",() => { TogglePaneZoom(); return Task.CompletedTask; }),
             P("Palette.NewProfile",LaunchDiscoveredProfileAsync),
             P("Palette.ExportOutput",() => ExportTerminalOutputAsync()),
+            P("Palette.NewWindow",OpenNewWindowAsync),
             P("Palette.RestartSession",() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
             P("Palette.ResumeSession",() => Session is {} resumeTarget ? RestartSessionAsync(resumeTarget.Id, resume: true) : Task.CompletedTask),
             P("Palette.RestartWorkspace",() => WorkspaceLayout.Current(_layout) is {} restartWorkspace ? RestartWorkspaceAsync(restartWorkspace) : Task.CompletedTask),

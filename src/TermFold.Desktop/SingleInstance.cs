@@ -1,4 +1,4 @@
-using System.IO.Pipes;
+﻿using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -26,6 +26,8 @@ internal static class SingleInstance
     internal static Action? ShowRequested { get; set; }
     /// <summary>Set by the main window: toggles show/hide when launched with --toggle.</summary>
     internal static Action? ToggleRequested { get; set; }
+    /// <summary>Set by the primary window: opens a secondary window when another launch passes --new-window.</summary>
+    internal static Action? NewWindowRequested { get; set; }
 
     private static string PipeName => _identity + ".show";
 
@@ -142,9 +144,11 @@ internal static class SingleInstance
                 using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
                 client.Connect(700);
                 using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
-                var command = Program.ToggleRequested
-                    ? "toggle"
-                    : Program.InitialDirectory is { Length: > 0 } dir ? $"open:{dir}" : "show";
+                var command = Program.NewWindowRequested
+                    ? "new-window"
+                    : Program.ToggleRequested
+                        ? "toggle"
+                        : Program.InitialDirectory is { Length: > 0 } dir ? $"open:{dir}" : "show";
                 writer.WriteLine(command);
                 return true;
             }
@@ -168,7 +172,13 @@ internal static class SingleInstance
                 await server.WaitForConnectionAsync().ConfigureAwait(false);
                 using var reader = new StreamReader(server, Encoding.UTF8);
                 var line = await reader.ReadLineAsync().ConfigureAwait(false);
-                if (string.Equals(line, "toggle", StringComparison.Ordinal))
+                if (string.Equals(line, "new-window", StringComparison.Ordinal))
+                {
+                    var newWindow = NewWindowRequested;
+                    if (newWindow is not null) Avalonia.Threading.Dispatcher.UIThread.Post(newWindow);
+                    else if (ShowRequested is { } fallback) Avalonia.Threading.Dispatcher.UIThread.Post(fallback);
+                }
+                else if (string.Equals(line, "toggle", StringComparison.Ordinal))
                 {
                     var toggle = ToggleRequested ?? ShowRequested;
                     if (toggle is not null) Avalonia.Threading.Dispatcher.UIThread.Post(toggle);

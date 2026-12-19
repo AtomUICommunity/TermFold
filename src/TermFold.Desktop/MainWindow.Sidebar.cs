@@ -1,4 +1,4 @@
-using AtomUI.Desktop.Controls;
+﻿using AtomUI.Desktop.Controls;
 using Avalonia.Controls;
 using TermFold.Data;
 using TermFold.Desktop.ViewModels;
@@ -136,6 +136,9 @@ public sealed partial class MainWindow : ISidebarActions
 
     Task ISidebarActions.RenameWorkspaceAsync(string workspaceId) =>
         WorkspaceById(workspaceId) is { } workspace ? Guard(() => RenameWorkspaceAsync(workspace)) : Task.CompletedTask;
+
+    Task ISidebarActions.OpenWorkspaceInNewWindowAsync(string workspaceId) =>
+        WorkspaceById(workspaceId) is not null ? Guard(() => OpenWorkspaceInNewWindowAsync(workspaceId)) : Task.CompletedTask;
 
     void ISidebarActions.MoveWorkspaceTo(string workspaceId, string targetWorkspaceId)
     {

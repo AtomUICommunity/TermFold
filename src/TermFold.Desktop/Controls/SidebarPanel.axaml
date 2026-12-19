@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:atom="https://atomui.net"
              xmlns:antdicons="https://atomui.net/icons/antdesign"
@@ -139,6 +139,7 @@
                         <atom:Button.ContextMenu>
                           <atom:ContextMenu>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.Rename}" Command="{Binding RenameCommand}"/>
+                            <atom:MenuItem Header="{l10n:Tr Workspace.OpenInNewWindow}" Command="{Binding OpenInNewWindowCommand}"/>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.MoveUp}" Command="{Binding MoveUpCommand}"/>
                             <atom:MenuItem Header="{l10n:Tr Workspace.Menu.MoveDown}" Command="{Binding MoveDownCommand}"/>
                             <atom:MenuSeparator/>

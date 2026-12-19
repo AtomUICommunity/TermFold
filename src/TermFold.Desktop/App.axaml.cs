@@ -1,9 +1,43 @@
 using Avalonia;
 using Avalonia.Markup.Xaml;
 using AtomUI;
+using TermFold.Data;
 namespace TermFold.Desktop;
 public sealed partial class App : Application
 {
+    private readonly List<MainWindow> _windows = new();
+    public IReadOnlyList<MainWindow> Windows => _windows;
+    public MainWindow? PrimaryWindow => _windows.FirstOrDefault(w => w.IsPrimaryWindow);
+
+    internal void RegisterWindow(MainWindow window)
+    {
+        if (!_windows.Contains(window)) _windows.Add(window);
+    }
+
+    internal void UnregisterWindow(MainWindow window)
+    {
+        if (!_windows.Remove(window)) return;
+        if (!window.IsPrimaryWindow)
+            PrimaryWindow?.AdoptWorkspacesFromSecondary(window);
+    }
+
+    /// <summary>
+    /// Opens a secondary window sharing the primary's store and SessionClient. When
+    /// <paramref name="workspaceId"/> is given that workspace is detached from the owner and transferred.
+    /// </summary>
+    internal MainWindow? OpenSecondaryWindow(MainWindow owner, string? projectId = null, string? workspaceId = null)
+    {
+        var primary = owner.IsPrimaryWindow ? owner : (owner.PrimaryOwner ?? PrimaryWindow ?? owner);
+        WorkspacePaneState? transferred = null;
+        if (!string.IsNullOrWhiteSpace(workspaceId))
+            transferred = owner.PrepareWorkspaceForTransfer(workspaceId);
+        var secondary = new MainWindow(primary, projectId ?? transferred?.ProjectId, workspaceId ?? transferred?.Id, transferred);
+        RegisterWindow(secondary);
+        if (transferred is not null) owner.CompleteWorkspaceTransfer(transferred, secondary);
+        secondary.Show();
+        return secondary;
+    }
+
     public override void Initialize() { AvaloniaXamlLoader.Load(this); Localization.Strings.ApplyResources(this); }
     public override void RegisterServices() { base.RegisterServices(); ApplicationStartup.Attach(this); }
     public override void OnFrameworkInitializationCompleted()

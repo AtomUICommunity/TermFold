@@ -271,6 +271,7 @@ public sealed partial class MainWindow
 
     private async Task SelectSessionAsync(SessionInfo session)
     {
+        if (TryActivateOtherOwner([session.Id])) return;
         if (session.ProjectId is not { } projectId) return;
         var owner = _layout.WorkspaceTabs.FirstOrDefault(w => w.ProjectId == projectId && PaneLayout.SessionIds(w.Panes).Contains(session.Id));
         if (owner is null) BeginWorkspace(projectId, session.Id, session.Name);
@@ -341,6 +342,7 @@ public sealed partial class MainWindow
     {
         WorkspaceLayout.RemoveSession(_layout, id);
         ReleaseTerminal(id);
+        SessionWindowClaimTable.Release(id, this);
         _workspaceKey = ""; SaveLayout();
         _ = RefreshGitStatusAsync(force: true);
     }

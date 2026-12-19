@@ -26,8 +26,13 @@ namespace TermFold.Desktop;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly TermFoldStore _store = new(Program.DataDirectory);
-    private readonly SessionClient _client = new(Program.CreateSessionClientOptions());
+    private readonly TermFoldStore _store;
+    private readonly SessionClient _client;
+    private readonly string? _initialProjectId;
+    private readonly string? _initialWorkspaceId;
+    private readonly WorkspacePaneState? _initialWorkspace;
+    public bool IsPrimaryWindow { get; }
+    internal MainWindow? PrimaryOwner { get; private set; }
     private ProjectCatalog? _catalogInstance;
     /// <summary>The projects and the rules for changing them; see <see cref="ProjectCatalog"/>.</summary>
     private ProjectCatalog _catalog => _catalogInstance ??= new ProjectCatalog(_store);
@@ -74,8 +79,24 @@ public sealed partial class MainWindow : Window
         ?? this.FindControl<Controls.SidebarPanel>("SidebarPanelControl")?.FindChild<T>(name);
     private T C<T>(string name) where T : Control => TryFind<T>(name)!;
 
-    public MainWindow()
+    public MainWindow() : this(null, null, null, null, null, true) { }
+
+    internal MainWindow(MainWindow primary, string? initialProjectId, string? initialWorkspaceId, WorkspacePaneState? initialWorkspace)
+        : this(primary._store, primary._client, initialProjectId, initialWorkspaceId, initialWorkspace, false)
     {
+        PrimaryOwner = primary;
+    }
+
+    private MainWindow(TermFoldStore? sharedStore, SessionClient? sharedClient, string? initialProjectId,
+        string? initialWorkspaceId, WorkspacePaneState? initialWorkspace, bool isPrimary)
+    {
+        _store = sharedStore ?? new TermFoldStore(Program.DataDirectory);
+        _client = sharedClient ?? new SessionClient(Program.CreateSessionClientOptions());
+        IsPrimaryWindow = isPrimary;
+        _initialProjectId = initialProjectId;
+        _initialWorkspaceId = initialWorkspaceId;
+        _initialWorkspace = initialWorkspace;
+        if (Application.Current is App app) app.RegisterWindow(this);
 
         // Request transparency before the native window exists, led by the material the user picked.
         // Program starts the WinUI compositor on Windows, so AcrylicBlur/Mica are available.
@@ -97,6 +118,7 @@ public sealed partial class MainWindow : Window
             if (_initialized) return;
             _initialized = true;
             Log.Information("Boot: window shown at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
+            if (Application.Current is App appWindow) appWindow.RegisterWindow(this);
             await InitializeAsync();
         };
         Closing += OnClosing;
@@ -141,7 +163,25 @@ public sealed partial class MainWindow : Window
             // with settings, palette and the first frame instead of sitting behind them.
             var hostHandshake = _client.EnsureHostAsync();
             _catalog.Reload(); _tools = _store.LoadTools().ToList();
-            _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); RefreshShortcuts(); ApplySidebarState();
+            _settings = _store.LoadSettings();
+            if (MultiWindowPolicy.ShouldPersistLayout(IsPrimaryWindow))
+                _layout = _store.LoadLayout();
+            else
+            {
+                _layout = new SavedLayout();
+                if (_initialWorkspace is not null)
+                {
+                    _layout.WorkspaceTabs.Add(_initialWorkspace);
+                    _layout.SelectedProjectId = _initialWorkspace.ProjectId;
+                    _layout.SelectedWorkspaceId = _initialWorkspace.Id;
+                    _layout.ActiveWorkspaceIds[_initialWorkspace.ProjectId] = _initialWorkspace.Id;
+                }
+                else if (_initialProjectId is not null)
+                {
+                    _layout.SelectedProjectId = _initialProjectId;
+                }
+            }
+            RefreshShortcuts(); ApplySidebarState();
             if (OperatingSystem.IsWindows())
             {
                 _globalHotkey ??= new Interop.WindowsGlobalHotkey(this, ToggleSummonFromHotkey);
@@ -166,7 +206,7 @@ public sealed partial class MainWindow : Window
                     RenderNavigation();
             };
             Deactivated += (_, _) => UpdateCursorBlink();
-            SetupTray();
+            if (MultiWindowPolicy.ShouldOwnTray(IsPrimaryWindow)) SetupTray();
             _timer.Start();
             _gitTimer.Start();
             _ = RefreshGitStatusAsync(force: true);
@@ -175,16 +215,17 @@ public sealed partial class MainWindow : Window
 
             if (!Program.VerifyMode)
             {
-                _sessions = (await _client.ListAsync()).ToList();
+                _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList();
                 RestoreRunningWorkspaces();
-                RestoreWorkspaceSnapshot(_layout.SelectedProjectId!);
-                if (Program.InitialDirectory is { } initialDir && Directory.Exists(initialDir))
+                RestoreWorkspaceSnapshot(_layout.SelectedProjectId ?? _projects.FirstOrDefault()?.Id ?? "");
+                if (IsPrimaryWindow && Program.InitialDirectory is { } initialDir && Directory.Exists(initialDir))
                     await OpenOrAddProjectDirectoryAsync(initialDir);
-                else if (WorkspaceLayout.Current(_layout) is null)
+                else if (IsPrimaryWindow && WorkspaceLayout.Current(_layout) is null)
                     await CreateShellAsync();
             }
             await RefreshAsync(skipGit: true);
-            if (!Program.VerifyMode) { _ = RunEventSubscriptionAsync(_windowClosedCts.Token); }
+            if (!Program.VerifyMode && MultiWindowPolicy.ShouldRunHostEventSubscription(IsPrimaryWindow))
+                _ = RunEventSubscriptionAsync(_windowClosedCts.Token);
             Log.Information("Boot: ready (host + first refresh) at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
             // Git status spawns processes; it decorates the status bar and must not delay the first frame.
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshGitStatusAsync(force: true), Avalonia.Threading.DispatcherPriority.Background);
@@ -195,8 +236,11 @@ public sealed partial class MainWindow : Window
 #else
             await CheckHostVersionAsync();
 #endif
-            if (!Program.VerifyMode) AnnounceUpdateIfNew();
-            await CheckForUpdatesAsync();
+            if (MultiWindowPolicy.ShouldRunUpdateChecks(IsPrimaryWindow))
+            {
+                if (!Program.VerifyMode) AnnounceUpdateIfNew();
+                await CheckForUpdatesAsync();
+            }
         }
         catch(Exception ex)
         {
@@ -236,7 +280,7 @@ public sealed partial class MainWindow : Window
                 await _client.EnsureHostAsync();
             }
             var previous = _sessions.ToDictionary(s => s.Id);
-            _sessions = (await _client.ListAsync()).ToList();
+            _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList();
             _hostConnected = true;
             updateHostWhenIdle = await ReconcileSessionsAsync(previous, skipGit);
         }
@@ -337,10 +381,12 @@ public sealed partial class MainWindow : Window
                     // A snapshot is taken when the subscription (re)connects or its backlog overflows, and can be
                     // older than a terminal created while it waited for this lock: applied as is, it drops that
                     // terminal's pane for good. The host's current list, read under the lock, cannot be older.
-                    try { _sessions = (await _client.ListAsync()).ToList(); }
-                    catch { _sessions = ev.Sessions.ToList(); }
+                    try { _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList(); }
+                    catch { _sessions = ev.Sessions.Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList(); }
                     break;
                 case "upsert" when ev.Session is { } session:
+                    if (SessionWindowClaimTable.IsClaimedByOther(session.Id, this))
+                        break;
                     if (previous.TryGetValue(session.Id, out var prev))
                     {
                         if (session.Id == _layout.SelectedSessionId && !PathEquals(prev.WorkingDirectory, session.WorkingDirectory))
@@ -438,6 +484,11 @@ public sealed partial class MainWindow : Window
     private async Task<TerminalControl> GetTerminalAsync(SessionInfo session)
     {
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
+        if (!SessionWindowClaimTable.TryClaim(session.Id, this))
+        {
+            TryActivateOtherOwner([session.Id]);
+            throw new InvalidOperationException("The terminal is attached in another window.");
+        }
         var term = new TerminalControl { FontFamily = new FontFamily(EffectiveTerminalFontFamily()), FontSize = _settings.FontSize,
             LineHeight = NormalizeLineHeight(_settings.TerminalLineHeight),
             Background = (Translucent || _bgImageBitmap is not null) ? Brushes.Transparent : TerminalBackgroundBrush(), Foreground = TextBrush,
@@ -970,7 +1021,11 @@ public sealed partial class MainWindow : Window
             ?? _layout.WorkspaceTabs.FirstOrDefault(w => w.ProjectId == projectId);
         WorkspaceLayout.Select(_layout, workspace, projectId);
     }
-    private void SaveLayout() { SaveWorkspaceSnapshot(); _store.SaveLayout(_layout); }
+    private void SaveLayout()
+    {
+        SaveWorkspaceSnapshot();
+        if (MultiWindowPolicy.ShouldPersistLayout(IsPrimaryWindow)) _store.SaveLayout(_layout);
+    }
     /// <summary>
     /// The notice bar enters from above and leaves upwards, as Ant Design's message does, through AtomUI's
     /// motion owner: it plays the theme's Mid duration and honours the system's reduce-motion setting. From
@@ -1787,6 +1842,7 @@ public sealed partial class MainWindow : Window
             ShowFromTray();
             _ = Guard(() => OpenOrAddProjectDirectoryAsync(dir));
         };
+        SingleInstance.NewWindowRequested = () => _ = Guard(OpenNewWindowAsync);
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", OperatingSystem.IsWindows() ? "app.ico" : "app.png");
         var hasIcon = File.Exists(iconPath);
         if (hasIcon) Icon = new WindowIcon(iconPath);
@@ -1849,17 +1905,18 @@ public sealed partial class MainWindow : Window
     }
     private void OnClosing(object? s,WindowClosingEventArgs e)
     {
-        if(!_quitting && _settings.CloseToTray && HasTray)
+        if (IsPrimaryWindow && !_quitting && _settings.CloseToTray && HasTray)
         {
             e.Cancel = true; Hide();
             // The download window is owned, so it has to be hidden explicitly; the transfer continues.
             _downloadWindow?.Hide();
             SetPolling(false); return;
         }
-        _quitting = true; _timer.Stop(); _gitTimer.Stop(); FlushPendingSettings(); SaveLayout();
+        _quitting = true; _timer.Stop(); _gitTimer.Stop(); FlushPendingSettings();
+        if (IsPrimaryWindow) SaveLayout();
         // An owned window keeps the application alive; it must not outlive the main window.
         _downloadWindow?.CloseForReal(); _downloadWindow = null;
-        if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktopLifetime)
+        if (IsPrimaryWindow && Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktopLifetime)
         {
             foreach (var w in desktopLifetime.Windows.ToList())
             {
@@ -1867,10 +1924,24 @@ public sealed partial class MainWindow : Window
             }
         }
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
-        _client.Dispose();
+        SessionWindowClaimTable.ReleaseAll(this);
+        _windowClosedCts.Cancel();
+        if (!IsPrimaryWindow)
+        {
+            if (Application.Current is App app) app.UnregisterWindow(this);
+            return;
+        }
+        if (Application.Current is App appWindows)
+        {
+            foreach (var other in appWindows.Windows.Where(w => !w.IsPrimaryWindow && !ReferenceEquals(w, this)).ToList())
+                other.Close();
+        }
+        if (MultiWindowPolicy.ShouldStopHostOnClose(IsPrimaryWindow))
+            _client.Dispose();
         SingleInstance.ShowRequested = null;
         SingleInstance.ToggleRequested = null;
         SingleInstance.OpenDirectoryRequested = null;
+        SingleInstance.NewWindowRequested = null;
         _globalHotkey?.Dispose();
         _bgImageBitmap?.Dispose();
         _bgImageBitmap = null;
@@ -2291,6 +2362,9 @@ public sealed partial class MainWindow : Window
             case "terminal.cut": if (Session is { } cutFrom && _terminals.TryGetValue(cutFrom.Id, out var cutTerminal)) await cutTerminal.CutAsync(); break;
             case "terminal.select-input": if (Session is { } selectIn && _terminals.TryGetValue(selectIn.Id, out var selectTerminal)) await selectTerminal.SelectInputAsync(); break;
             case "session.reopen": await ReopenLastClosedAsync(); break;
+            case "Window.NewWindow":
+            case "window.new":
+                await OpenNewWindowAsync(); break;
             case "pane.broadcast": ToggleBroadcastInput(); break;
             case "pane.zoom": TogglePaneZoom(); break;
             case "git.diff": await OpenGitDiffDrawerAsync(); break;

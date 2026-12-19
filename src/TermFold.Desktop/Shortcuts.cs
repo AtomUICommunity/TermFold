@@ -64,6 +64,7 @@ internal static class ShortcutMap
         new("workspace.previous", "上一个工作区", Key.Tab, Ctrl | Shift),
         new("session.rename", "重命名当前终端", Key.F2, KeyModifiers.None),
         new("workspace.rename", "重命名当前工作区", Key.F2, Shift),
+        new("Window.NewWindow", "打开新的辅助窗口", Key.N, Ctrl | Shift | Alt),
         new("session.close", "关闭当前终端", Key.W, Ctrl | Shift),
         new("pane.duplicate", "复制当前终端（同目录同程序）", Key.D, Ctrl | Shift),
         new("session.reopen", "重开最近关闭的终端", Key.T, Ctrl | Shift | Alt),
@@ -167,7 +168,7 @@ internal static class ShortcutMap
         || command.Id.StartsWith("pane.resize-", StringComparison.Ordinal)
         || command.Id.StartsWith("terminal.scroll-", StringComparison.Ordinal)
         || command.Id == "terminal.clear-screen"
-        || command.Id is "terminal.previous-prompt" or "terminal.next-prompt" or "Terminal.CopyLastCommandOutput" or "git.diff"
+        || command.Id is "terminal.previous-prompt" or "terminal.next-prompt" or "Terminal.CopyLastCommandOutput" or "Window.NewWindow" or "git.diff"
         || command.Id.StartsWith("terminal.zoom-", StringComparison.Ordinal)
         || command.Id.StartsWith("window.opacity-", StringComparison.Ordinal)));
 

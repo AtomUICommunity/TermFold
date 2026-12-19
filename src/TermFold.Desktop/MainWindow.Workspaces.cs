@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using AtomUI.Desktop.Controls;
 using AtomUI.Icons.AntDesign;
 using Avalonia;
@@ -53,12 +53,14 @@ public sealed partial class MainWindow
         if (_layout.SelectedWorkspaceId is not null && !_layout.WorkspaceTabs.Any(w => w.Id == _layout.SelectedWorkspaceId))
             RestoreWorkspaceSnapshot(_layout.SelectedProjectId ?? _projects.FirstOrDefault()?.Id ?? "");
         var owned = _layout.WorkspaceTabs.SelectMany(w => PaneLayout.SessionIds(w.Panes)).ToHashSet();
-        foreach (var session in _sessions.Where(s => !owned.Contains(s.Id) && _projects.Any(p => p.Id == s.ProjectId)))
+        foreach (var session in _sessions.Where(s => !owned.Contains(s.Id) && _projects.Any(p => p.Id == s.ProjectId)
+            && !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)))
         {
             if (TryPlaceNear(session)) continue;
             _layout.WorkspaceTabs.Add(new WorkspacePaneState { ProjectId = session.ProjectId!, Name = session.Name,
                 Panes = PaneLayout.Single(session.Id), SelectedSessionId = session.Id });
         }
+        foreach (var workspace in _layout.WorkspaceTabs) ClaimWorkspaceSessions(workspace);
     }
 
     /// <summary>
@@ -204,6 +206,7 @@ public sealed partial class MainWindow
 
     private async Task SelectWorkspaceAsync(WorkspacePaneState workspace)
     {
+        if (TryActivateOtherOwner(PaneLayout.SessionIds(workspace.Panes))) return;
         _zoomedSessionId = null;
         this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
         SaveWorkspaceSnapshot();
@@ -227,6 +230,7 @@ public sealed partial class MainWindow
             {
                 if (_sessions.Any(s => s.Id == id && s.State == SessionStates.Running)) await _client.StopAsync(id);
                 await _client.DeleteAsync(id); ReleaseTerminal(id);
+                SessionWindowClaimTable.Release(id, this);
                 _sessions.RemoveAll(s => s.Id == id);
             }
             _layout.WorkspaceTabs.Remove(workspace);

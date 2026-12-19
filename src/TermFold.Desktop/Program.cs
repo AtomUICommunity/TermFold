@@ -1,4 +1,4 @@
-using AtomUI;
+﻿using AtomUI;
 using AtomUI.Desktop.Controls;
 using AtomUI.DesignLanguages.AntDesign;
 using AtomUI.Desktop.Controls.Themes.AntDesign;
@@ -26,6 +26,8 @@ internal static class Program
     internal static string? InitialDirectory { get; private set; }
     /// <summary>Set when --toggle is passed so an already-running instance toggles visibility instead of just showing.</summary>
     internal static bool ToggleRequested { get; private set; }
+    /// <summary>Set when --new-window is passed so an already-running instance opens a secondary window.</summary>
+    internal static bool NewWindowRequested { get; private set; }
     [STAThread]
     public static void Main(string[] args)
     {
@@ -59,6 +61,7 @@ internal static class Program
         if (UpdatePlan is null)
         {
             ToggleRequested = args.Contains("--toggle");
+            NewWindowRequested = args.Contains("--new-window");
             var folderArg = args.FirstOrDefault(a => !a.StartsWith('-') && Directory.Exists(a));
             if (folderArg is not null) InitialDirectory = Path.GetFullPath(folderArg);
         }
