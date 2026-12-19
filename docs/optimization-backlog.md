@@ -464,3 +464,25 @@ remediation-plan.md            历史问题清单（P0–P3，部分已并入本
      1. 生成离线 ECDSA P-256 签名密钥对，将公钥常量内置到客户端（`UpdateService`），私钥存入 GitHub Actions Secret（`UPDATE_SIGNING_PRIVATE_KEY`）。
      2. 在 [scripts/create-channel-manifest.ps1](../scripts/create-channel-manifest.ps1) 与 [.github/workflows/release.yml](../.github/workflows/release.yml) 中读取私钥对规范化后的清单摘要签发 `signature`，未配置私钥时仅允许在非正式预览/本地构建跳过或显式告警。
      3. （后续）接入 Windows Authenticode 证书与 macOS Developer ID / Notarization 凭据，消除 SmartScreen 与 Gatekeeper 拦截。
+
+---
+
+## 11. v0.4+ 后续演进待办（2026-12-19 竞品对标收官后登记）
+
+| ID | 主题 | 优先级 | 推荐方案 | 预估成本 | 状态 |
+|---|---|---|---|---:|:---:|
+| **TF-P4-1** | 轻量行内 AI 命令生成浮条（`Ctrl+K` 自然语言转命令） | 中 | **方案 2-B**（按需行内浮条，不侵入 Shell 行编辑器） | 2–3 天 | 待开始 |
+| **TF-P4-2** | 终端极端高吞吐刷屏定向优化（Skia 脏行缓存 & 批处理背压） | 低 | **方案 1-B**（现有 Avalonia + Skia 定向优化，不重写 GPU 着色器） | 3–5 天 | 暂缓（待实测高负载日志掉帧时触发） |
+
+### 11.1 TF-P4-1：轻量行内 AI 命令生成浮条（推荐方案 2-B）
+- **为什么推荐 2-B 而不是实时每键 Ghost Text（2-A）**：
+  - 实时每敲一个字符调 LLM 延迟高、消耗 Token，且在 Windows PowerShell 7 下会与 `PSReadLine` 自带的灰字预测重叠冲突；
+  - 2-B 通过快捷键（如 `Ctrl+K`）在当前焦点分屏顶部/右上角弹出轻量浮条（直接复用 `TerminalFindBar` 的分屏定位与 `:is(Border).card` 样式），输入自然语言后调用用户配置的轻量模型（OpenAI 兼容接口 / 本地 Ollama / 外部 CLI 如 `claude -p`），生成命令并展示简短解释，按 `Enter` 直接填入当前终端光标处（默认不自动回车执行，保证安全）。
+  - 跨 PowerShell / Git Bash / CMD / WSL / SSH 全通用，与已有「行内报错诊断」组成完整的轻 AI 闭环。
+
+### 11.2 TF-P4-2：终端极端高吞吐刷屏定向优化（低优先级，方案 1-B）
+- **方向**：在保留现有 Avalonia + Skia + CJK/Nerd Font/IME 稳定性的前提下，按需做三项定向优化：
+  1. 单帧涌入大流量日志（如 >64 KB）时先完成 VT 解析批处理再合并触发重绘；
+  2. 对未变动的静态终端行缓存 `GlyphRun`，仅重排脏行；
+  3. 清理渲染热路径上的临时字符串与数组分配（`Span` / 缓存复用）。
+- **暂缓原因**：当前正常开发与多 Agent 并行场景帧率与流畅度已达标，等实际遇到百万行构建日志明显掉帧时再启动。
