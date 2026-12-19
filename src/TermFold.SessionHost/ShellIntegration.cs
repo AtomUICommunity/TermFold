@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace TermFold.SessionHost;
 
@@ -104,6 +104,7 @@ internal static class ShellIntegration
               elif [ -r ~/.profile ]; then . ~/.profile
               fi
             else
+              export LANG="${LANG:-zh_CN.UTF-8}"
               [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
               [ -r ~/.bashrc ] && . ~/.bashrc
             fi
@@ -111,7 +112,11 @@ internal static class ShellIntegration
               # Back at the prompt: drop keyboard encodings a program left on (Kitty keys, modifyOtherKeys).
               printf '\033[=0;1u\033[<99u\033[>4m'
               local p="$PWD"
-              if command -v cygpath >/dev/null 2>&1; then
+              if [[ "$p" =~ ^/([a-zA-Z])(/.*)?$ ]]; then
+                local d="${BASH_REMATCH[1]^^}"
+                p="${d}:${BASH_REMATCH[2]:-/}"
+                printf '\033]7;file://localhost/%s\007' "$p"
+              elif command -v cygpath >/dev/null 2>&1; then
                 p="$(cygpath -m "$PWD" 2>/dev/null || printf '%s' "$PWD")"
                 printf '\033]7;file://localhost/%s\007' "${p#/}"
               else

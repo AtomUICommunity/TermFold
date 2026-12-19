@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 
 namespace TermFold.Data;
 
@@ -31,7 +31,7 @@ public static class ShellDiscovery
             AddUnique("Command Prompt (cmd)", "cmd.exe", [], "shell");
 
             if (FindGitBash() is { } gitBash)
-                AddUnique("Git Bash", gitBash, ["--login", "-i"], "shell");
+                AddUnique("Git Bash", gitBash, ["-i"], "shell");
 
             if (FindOnPath("wsl.exe") is { } wslExe)
             {
@@ -141,7 +141,7 @@ public static class ShellDiscovery
     }
 
     /// <summary>
-    /// A launch of Git for Windows' git-bash.exe (or its usr\bin\bash) turned into bin\bash.exe --login -i,
+    /// A launch of Git for Windows' git-bash.exe (or its usr\bin\bash) turned into bin\bash.exe -i,
     /// which runs inside the terminal instead of opening a window of its own. Anything else is returned as is.
     /// </summary>
     public static (string Executable, string[] Arguments) InTerminalGitBash(string executable, string[] arguments)
@@ -157,7 +157,7 @@ public static class ShellDiscovery
             // git-bash.exe's own switches (--cd-to-home, --cd=...) mean nothing to bash.
             var rest = arguments.Where(a => !a.StartsWith("--cd", StringComparison.OrdinalIgnoreCase)
                                             && a is not ("--login" or "-l" or "-i")).ToList();
-            return (bash, ["--login", "-i", .. rest]);
+            return (bash, ["-i", .. rest]);
         }
         catch { return (executable, arguments); }
     }

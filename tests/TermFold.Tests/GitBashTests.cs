@@ -23,7 +23,7 @@ public sealed class GitBashTests
         {
             var (exe, args) = ShellDiscovery.InTerminalGitBash(Path.Combine(root, "git-bash.exe"), ["--cd-to-home"]);
             Assert.Equal(Path.Combine(root, "bin", "bash.exe"), exe);
-            Assert.Equal(["--login", "-i"], args);
+            Assert.Equal(["-i"], args);
         }
         finally { Directory.Delete(root, true); }
     }
