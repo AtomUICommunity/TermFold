@@ -189,6 +189,12 @@
 - 在真实 Linux 桌面解压 0.3.3 的 linux-x64.tar.gz，从终端执行 TERMFOLD_DATA="$(mktemp -d)" ./TermFold。确认主窗口可见、新建终端能输入中文、Ctrl+Shift+F 后焦点留在筛选框、拆窗后退出全部可再次启动。若失败，保留终端输出、退出码、发行版、X11 或 Wayland、显卡驱动版本及脱敏日志，用独立目录对照 0.3.2。未复现时仍保留 WSL 条目。
 - 最后一轮 Windows 安装器模拟验证 sandbox-f611ac6d02434721b15dd9164a7e9618 通过。测试用 0.3.2 负载搭配新引导程序，未验证正式 0.3.3 安装包。
 
+## 0.3.3 发布结果
+
+- Validate run 50615327704 的 Windows、Linux x64、macOS arm64、Linux 发行版容器矩阵均成功。Release installers run 50615959776 的 Windows 与 Linux Native AOT、Host Smoke 和生命周期检查成功，macOS arm64 打包成功。v0.3.3 已成为最新稳定版。
+- Release 附件 8 个包及各自校验文件齐全。stable.json 为 schemaVersion 1、版本 0.3.3，六个 Windows 与 Linux 安装资源的声明大小及 SHA-256 均匹配 GitHub 附件元数据。macOS 两个包通过发布工作流追加，不进入当前稳定更新清单。
+- 发布和 CI 证明的是跨平台构建与 Host 行为。Linux 图形界面 WSL 崩溃、外网 SSH、macOS 实机、Windows 中文输入法候选框跨混合 DPI 屏幕仍需人工验收，见上一节。
+
 1. 复验 125% 和 150% 缩放下安装器三语提示。
 2. 验证外网 SSH。
 3. Windows 中文输入法在 125% 与 150% 两屏移动候选框，分别以中简、中繁和英文检查窄窗口、长路径、主题切换。Linux、macOS 分平台复验终端、退出、更新与通知。记录系统、截图和失败步骤。
