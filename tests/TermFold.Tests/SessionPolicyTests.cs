@@ -12,6 +12,60 @@ public sealed class SessionPolicyTests
         State = state, ExitCode = exit, RestoredFromState = restored, AgentState = agent, LastCommandExitCode = lastCommandExit
     };
 
+    [Fact]
+    public void Window_ownership_does_not_limit_global_shutdown_confirmation()
+    {
+        var other = new object();
+        var id = Guid.NewGuid().ToString("N");
+        var all = new[] { Session(id), Session("exit", SessionStates.Exited, 0) };
+        Assert.True(SessionWindowClaimTable.TryClaim(id, other));
+        try
+        {
+            var local = SessionPolicies.WindowSessions(all, new object());
+            Assert.Empty(RunningProcess.Capture(local));
+            Assert.False(RunningProcess.Capture(all).IsSubsetOf(RunningProcess.Capture(local)));
+            var approved = RunningProcess.Capture(all);
+            Assert.True(RunningProcess.Capture(all).IsSubsetOf(approved));
+            Assert.False(RunningProcess.Capture([Session("different")]).IsSubsetOf(approved));
+            Assert.True(RunningProcess.Capture([]).IsSubsetOf(approved));
+        }
+        finally { SessionWindowClaimTable.Release(id, other); }
+    }
+
+    [Fact]
+    public void Broadcast_disarms_when_workspace_or_target_changes()
+    {
+        var pair = new HashSet<string> { "a", "b" };
+        Assert.True(SessionPolicies.CanBroadcast("first", "first", pair, pair));
+        Assert.False(SessionPolicies.CanBroadcast("first", "second", pair, pair));
+        Assert.False(SessionPolicies.CanBroadcast("first", "first", pair, new HashSet<string> { "a", "c" }));
+    }
+
+    [Fact]
+    public void Message_does_not_imply_completion_and_exit_wins_over_message()
+    {
+        var before = Session("s", agent: AgentStates.Working);
+        var message = before with { Notice = "progress", NoticeAt = DateTimeOffset.UtcNow };
+        Assert.Equal("message", SessionPolicies.Notification(before, message));
+        Assert.Null(SessionPolicies.Notification(message, message));
+        Assert.Equal("failed", SessionPolicies.Notification(before, message with { State = SessionStates.Exited, ExitCode = 255 }));
+        Assert.Equal("failed-command", SessionPolicies.Notification(before, message with { AgentState = AgentStates.Idle, LastCommandExitCode = 1 }));
+    }
+
+    [Fact]
+    public void Compact_list_preserves_distinct_prefixes_and_unicode_while_default_retains_full_paths()
+    {
+        var a = Session("12345678a000") with { WorkingDirectory = "/a/b/中文目录/", Name = "one" };
+        var b = a with { Id = "12345678b000", Name = "two" };
+        var lines = TermFold.Cli.SessionListFormatter.Lines([a, b], true).ToArray();
+        Assert.StartsWith("12345678a  ", lines[0]);
+        Assert.StartsWith("12345678b  ", lines[1]);
+        Assert.EndsWith("中文目录", lines[0]);
+        Assert.Equal("12345678a000\trunning\tunknown\tone\t/a/b/中文目录/",
+            Assert.Single(TermFold.Cli.SessionListFormatter.Lines([a], false)));
+        Assert.Empty(TermFold.Cli.SessionListFormatter.Lines([], true));
+    }
+
     [Theory]
     [InlineData(CloseOnExitModes.Graceful, 0, true)]
     [InlineData(CloseOnExitModes.Graceful, 1, false)]

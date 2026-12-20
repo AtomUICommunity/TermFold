@@ -195,10 +195,11 @@ public sealed partial class MainWindow
     {
         if (_updates.State.Version is null) { Notice(Localization.Strings.T("Updates.NoUpdateAvailable")); return; }
         if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
-        var running = _sessions.Count(session => session.State == SessionStates.Running);
+        var confirmed = RunningProcess.Capture(await _client.ListAsync());
+        var running = confirmed.Count;
         if (running == 0)
         {
-            await InstallAsync();
+            await InstallAsync(confirmed);
             return;
         }
         var version = _updates.State.Version!;
@@ -214,11 +215,11 @@ public sealed partial class MainWindow
         dialog.Add(row);
         dialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Updates.InstallBtn"));
         // Install after the dialog is closed, so no modal window is alive while the app exits.
-        if (await dialog.ShowDialog<bool>(this)) await InstallAsync();
+        if (await dialog.ShowDialog<bool>(this)) await InstallAsync(confirmed);
     }
 
     /// <summary>Prepares the updater copy, then hands control to it and exits.</summary>
-    private async Task InstallAsync()
+    private async Task InstallAsync(IReadOnlySet<RunningProcess> confirmed)
     {
         // Outside Windows the payload is a system package.
         if (!OperatingSystem.IsWindows() && _updates.State.Kind != "zip")
@@ -227,30 +228,30 @@ public sealed partial class MainWindow
                 throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
             if (OperatingSystem.IsLinux())
             {
-                await InstallLinuxPackageAsync(package);
+                await InstallLinuxPackageAsync(package, confirmed);
                 return;
             }
+            await RequireHostShutdownAsync(confirmed);
             Process.Start(new ProcessStartInfo(package) { UseShellExecute = true });
             _quitting = true;
-            await ShutdownHostForUpdateAsync();
             Close();
             return;
         }
         Notice(Localization.Strings.T("Updates.PreparingInstall"));
         var prepared = await PrepareInstallAsync();
+        await RequireHostShutdownAsync(confirmed);
         Process.Start(new ProcessStartInfo(prepared.RunnerPath)
         {
             WorkingDirectory = Path.GetDirectoryName(prepared.RunnerPath), UseShellExecute = false, CreateNoWindow = true,
             ArgumentList = { "--apply-update", prepared.PlanFile }
         });
         _quitting = true; // Allow Close() even when close-to-tray is on.
-        await ShutdownHostForUpdateAsync();
         Close();
         if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
             lifetime.Shutdown();
     }
 
-    private async Task InstallLinuxPackageAsync(string package)
+    private async Task InstallLinuxPackageAsync(string package, IReadOnlySet<RunningProcess> confirmed)
     {
         var (tool, args, manualCmd) = ResolveLinuxPackageInstallCommand(package);
         var progressDialog = new FormDialog(Localization.Strings.T("Updates.LinuxInstallingTitle"), 480);
@@ -262,7 +263,7 @@ public sealed partial class MainWindow
         string? errorDetail = null;
         try
         {
-            await ShutdownHostForUpdateAsync();
+            await RequireHostShutdownAsync(confirmed);
             var pkexecPath = File.Exists("/usr/bin/pkexec") ? "/usr/bin/pkexec" : "pkexec";
             var start = new ProcessStartInfo(pkexecPath)
             {
@@ -433,7 +434,7 @@ public sealed partial class MainWindow
             dialog.Close(true); await CheckForUpdatesAsync(false);
         });
         var installNow = new Button { Content = Localization.Strings.T("Updates.InstallNow"), ButtonType = ButtonType.Primary, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, IsVisible = _updates.Stage == UpdateStage.Ready };
-        installNow.Click += async (_, _) => { dialog.Close(true); await OfferInstallAsync(); };
+        installNow.Click += async (_, _) => { dialog.Close(true); await Guard(OfferInstallAsync); };
         dialog.Add(installNow);
         dialog.Add(check);
         dialog.Actions(() => { Apply(channel, startup, auto); return Task.CompletedTask; });
@@ -474,20 +475,30 @@ public sealed partial class MainWindow
     internal UpdateStage UpdateStageForTest => _updates.Stage;
     internal UpdateDownloadWindow? DownloadWindowForTest => _downloadWindow;
 
-    /// <summary>Stops the session host and waits for it to exit before the binaries are replaced.</summary>
-    internal async Task<bool> ShutdownHostForUpdateAsync()
+    private async Task RequireHostShutdownAsync(IReadOnlySet<RunningProcess> confirmed)
+    {
+        if (await TryShutdownHostAsync(confirmed) is { } error)
+            throw new InvalidOperationException(Localization.Strings.T(error));
+    }
+
+    /// <summary>Returns the localized error key, or null once the approved host has exited.</summary>
+    private async Task<string?> TryShutdownHostAsync(IReadOnlySet<RunningProcess> confirmed)
     {
         await _refreshGate.WaitAsync();
         try
         {
-            await _client.ShutdownAsync();
+            if (!await _client.ShutdownConfirmedAsync(confirmed)) return "Recovery.TasksChanged";
             _hostConnected = false;
-            return true;
+            return null;
+        }
+        catch (TermFold.Sessions.SessionException ex) when (ex.Code == ErrorCodes.LegacyShutdown)
+        {
+            return "Recovery.LegacyShutdown";
         }
         catch (Exception ex)
         {
-            Serilog.Log.Warning(ex, "Shutting down the host before an update failed");
-            return false;
+            Serilog.Log.Warning(ex, "Shutting down the host failed");
+            return "Recovery.ExitFailed";
         }
         finally { _refreshGate.Release(); }
     }

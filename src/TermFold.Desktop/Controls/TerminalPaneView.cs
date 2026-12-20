@@ -49,6 +49,28 @@ internal sealed record TerminalPaneActions(
 /// </summary>
 internal sealed class TerminalPaneView : Border
 {
+    private readonly AtomUI.Desktop.Controls.TextBlock _activity = new()
+    {
+        VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(4, 0),
+        MaxWidth = 128, TextTrimming = TextTrimming.CharacterEllipsis
+    };
+
+    internal void UpdateActivity(SessionInfo session)
+    {
+        _activity.Text = session.State == SessionStates.Exited
+            ? Localization.Strings.F("Status.ExitCode", session.ExitCode ?? -1)
+            : session.AgentState switch
+            {
+                AgentStates.Blocked when session.AttentionAt is { } at && DateTimeOffset.UtcNow - at >= TimeSpan.FromMinutes(1)
+                    => Localization.Strings.F("Pane.WaitDuration", (int)(DateTimeOffset.UtcNow - at).TotalMinutes),
+                AgentStates.Blocked => Localization.Strings.T("Palette.Blocked"),
+                AgentStates.Working => Localization.Strings.T("Strip.Activity.Working"),
+                _ => ""
+            };
+        _activity.IsVisible = !string.IsNullOrEmpty(_activity.Text) && (Bounds.Width == 0 || Bounds.Width >= 380);
+        ToolTip.SetTip(_activity, session.Notice ?? _activity.Text);
+    }
+
     private readonly Border _marker;
     private readonly Border _markerHit;
     private readonly MenuItem _restoreTitleItem;
@@ -66,6 +88,7 @@ internal sealed class TerminalPaneView : Border
         ToolTip.SetTip(TitleEditor, session.TitleSource == "manual"
             ? Localization.Strings.T("Pane.EditorTipManual")
             : Localization.Strings.T("Pane.EditorTipAuto"));
+        UpdateActivity(session);
         _restoreTitleItem.IsVisible = session.TitleSource == "manual";
         _diagnoseButton.IsVisible = session.LastCommandExitCode is not null and not 0;
         if (_diagnoseButton.IsVisible)
@@ -99,7 +122,7 @@ internal sealed class TerminalPaneView : Border
         var pane = new Grid { RowDefinitions = new RowDefinitions(showHeader ? "32,*,Auto" : "0,*,Auto"), Background = Brushes.Transparent };
         Child = pane;
 
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(6, 1, 4, 1) };
         var headerChrome = new Border
         {
             BorderThickness = new Thickness(0, 0, 0, 1),
@@ -107,7 +130,8 @@ internal sealed class TerminalPaneView : Border
             Child = header
         };
         HeaderChrome = headerChrome;
-        headerChrome[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfacePaneHeader");
+        headerChrome.Classes.Add("pane-heading");
+
         headerChrome[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceLine");
         _marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(markerColor), Cursor = new Cursor(StandardCursorType.Hand) };
         _markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = _marker, Cursor = new Cursor(StandardCursorType.Hand) };
@@ -237,7 +261,11 @@ internal sealed class TerminalPaneView : Border
         headerChrome.PointerEntered += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 1.0; };
         headerChrome.PointerExited += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 0.25; };
 
-        Grid.SetColumn(headerActions, 2);
+        Grid.SetColumn(_activity, 2);
+        header.Children.Add(_activity);
+        UpdateActivity(session);
+        SizeChanged += (_, e) => _activity.IsVisible = e.NewSize.Width >= 380 && !string.IsNullOrEmpty(_activity.Text);
+        Grid.SetColumn(headerActions, 3);
         header.Children.Add(headerActions);
         pane.Children.Add(headerChrome);
 

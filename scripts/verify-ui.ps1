@@ -16,8 +16,14 @@ try {
     $exe = Join-Path $root "src/TermFold.Desktop/bin/$Configuration/net10.0/TermFold.exe"
     $process = Start-Process -FilePath $exe -ArgumentList '--verify-ui' -WorkingDirectory $root -PassThru
     $resultPath = Join-Path $evidence 'verification/ui-result.json'
-    if (-not $process.WaitForExit(90000)) {
-        $process.Kill()
+    $cycles = 0
+    if ([int]::TryParse($env:TERMFOLD_VERIFY_WINDOW_CYCLES, [ref]$cycles)) {
+        $cycles = [Math]::Clamp($cycles, 1, 100)
+    }
+    $sshTimeout = if ($env:TERMFOLD_VERIFY_SSH_PORT) { 90000 } else { 0 }
+    if (-not $process.WaitForExit(90000 + $sshTimeout + 5000 * $cycles)) {
+        # This isolated verification process owns its dedicated host and test shells.
+        $process.Kill($true)
         # A failed run writes its result and can then stay open: report that failure, not a bare timeout.
         if (Test-Path $resultPath) {
             $timedOut = Get-Content -Raw $resultPath | ConvertFrom-Json

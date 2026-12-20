@@ -8,7 +8,8 @@ namespace TermFold.Desktop;
 
 public sealed partial class MainWindow
 {
-    private readonly ConcurrentDictionary<string, int> _sshReconnectAttempts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _sshReconnectAttempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (RunningProcess Process, int Attempts)> _sshRetries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _manualSftpSpecs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _detectedChildSshSpecs = new(StringComparer.Ordinal);
     private string? _sftpDismissedSessionId;
@@ -364,42 +365,64 @@ public sealed partial class MainWindow
     private void ScheduleSshReconnect(SessionInfo session)
     {
         if (!SshReconnectPolicy.ShouldAutoReconnect(session.Executable, session.ExitCode)) return;
-        if (_sshReconnectAttempts.ContainsKey(session.Id)) return;
-        _sshReconnectAttempts[session.Id] = 1;
-        _ = Task.Run(async () =>
+        if (!_sshReconnectAttempts.Add(session.Id)) return;
+        var attempt = 0;
+        if (_sshRetries.Remove(session.Id, out var prior) &&
+            prior.Process == new RunningProcess(session.Id, session.Pid, session.CreatedAt))
+            attempt = SshReconnectPolicy.AttemptsAfterExit(prior.Attempts, DateTimeOffset.UtcNow - session.CreatedAt);
+        _ = ReconnectSshAsync(session, attempt);
+    }
+
+    // Stay on the UI dispatcher so a rapid exit cannot land between lock release and cleanup.
+    private async Task ReconnectSshAsync(SessionInfo session, int attempt)
+    {
+        bool StillOwned() => !_quitting && !SessionWindowClaimTable.IsClaimedByOther(session.Id, this);
+        try
         {
-            try
+            for (; attempt < SshReconnectPolicy.MaxAttempts; attempt++)
             {
-                for (var attempt = 0; attempt < SshReconnectPolicy.MaxAttempts; attempt++)
+                await Task.Delay(SshReconnectPolicy.DelayForAttempt(attempt), _windowClosedCts.Token);
+                await _createLock.WaitAsync();
+                await _refreshGate.WaitAsync();
+                try
                 {
-                    await Task.Delay(SshReconnectPolicy.DelayForAttempt(attempt), _windowClosedCts.Token);
-                    var ok = false;
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
+                    var current = _sessions.FirstOrDefault(s => s.Id == session.Id);
+                    if (!StillOwned() || current is not { State: SessionStates.Exited } ||
+                        current.CreatedAt != session.CreatedAt || current.Pid != session.Pid) return;
+                    Notice(Localization.Strings.F("Ssh.Reconnecting", attempt + 1, SshReconnectPolicy.MaxAttempts));
+                    var restarted = await _client.RestartExitedAsync(current, _windowClosedCts.Token);
+                    if (!StillOwned()) return;
+                    _sshRetries[session.Id] = (new RunningProcess(session.Id, restarted.Pid, restarted.CreatedAt), attempt + 1);
+                    _attention.Acknowledge(session.Id);
+                    ApplyRestart(session.Id, restarted);
+                    RenderNavigation();
+                    await RenderWorkspaceAsync();
+                    if (!StillOwned()) return;
+                    if (restarted.State == SessionStates.Exited &&
+                        SshReconnectPolicy.ShouldAutoReconnect(restarted.Executable, restarted.ExitCode))
                     {
-                        if (_quitting) return;
-                        var current = _sessions.FirstOrDefault(s => s.Id == session.Id);
-                        if (current is null || current.State == SessionStates.Running) { ok = true; return; }
-                        try
-                        {
-                            _attention.Acknowledge(session.Id);
-                            Notice(Localization.Strings.F("Ssh.Reconnecting", attempt + 1, SshReconnectPolicy.MaxAttempts));
-                            await RestartSessionAsync(session.Id);
-                            ok = true;
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Debug(ex, "SSH reconnect attempt {Attempt} failed", attempt + 1);
-                        }
-                    });
-                    if (ok)
-                    {
-                        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => Notice(Localization.Strings.T("Ssh.Reconnected")));
-                        break;
+                        _sshRetries.Remove(session.Id);
+                        session = restarted;
+                        continue;
                     }
+                    if (restarted.State == SessionStates.Running)
+                        Notice(Localization.Strings.T("Ssh.Reconnected"));
+                    return;
                 }
+                catch (TermFold.Sessions.SessionException ex) when (ex.Code is ErrorCodes.SessionChanged or ErrorCodes.NotFound)
+                {
+                    return;
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex)
+                {
+                    Log.Debug(ex, "SSH reconnect attempt {Attempt} failed", attempt + 1);
+                }
+                finally { _refreshGate.Release(); _createLock.Release(); }
             }
-            catch (OperationCanceledException) { }
-            finally { _sshReconnectAttempts.TryRemove(session.Id, out _); }
-        });
+            if (StillOwned()) Notice(Localization.Strings.T("Ssh.RetryLimit"), true);
+        }
+        catch (OperationCanceledException) { }
+        finally { _sshReconnectAttempts.Remove(session.Id); }
     }
 }

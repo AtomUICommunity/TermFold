@@ -29,8 +29,42 @@ async Task Run(string executable, string cwd, params string[] args)
 }
 
 var storePath = Path.Combine(root, "original");
-var store = new TermFoldStore(storePath);
+var store = new TermFoldStore(storePath, "");
 Check(store.LoadTools().Select(t => t.Id).SequenceEqual(OperatingSystem.IsWindows() ? new[] { "powershell", "cmd", "claude", "codex", "custom" } : new[] { "bash", "sh", "claude", "codex", "custom" }), "five default tools");
+var presetDb = Path.Combine(root, "preset-db");
+var presetBin = Directory.CreateDirectory(Path.Combine(root, "preset-bin")).FullName;
+Check(!new TermFoldStore(presetDb, presetBin).LoadTools().Any(t => t.Id == "aider"), "absent tool stays hidden");
+File.WriteAllText(Path.Combine(presetBin, OperatingSystem.IsWindows() ? "aider.cmd" : "aider"), "");
+var detected = new TermFoldStore(presetDb, presetBin);
+var aider = detected.LoadTools().Single(t => t.Id == "aider");
+detected.DeleteTool("aider");
+var reopened = new TermFoldStore(presetDb, presetBin);
+Check(!reopened.LoadTools().Any(t => t.Id == "aider"), "dismissed tool stays hidden after restart");
+reopened.SaveTool(aider);
+Check(new TermFoldStore(presetDb, presetBin).LoadTools().Count(t => t.Id == "aider") == 1, "restored tool survives restart");
+var historyPath = Path.Combine(root, "history");
+var historyStore = new TermFoldStore(historyPath, "");
+using (var legacyDb = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={historyStore.DatabasePath};Pooling=False"))
+{
+    legacyDb.Open();
+    using var seed = legacyDb.CreateCommand();
+    seed.CommandText = """
+        DROP INDEX recent_history;
+        WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10000)
+        INSERT INTO documents SELECT 'command-history', printf('%05d',i),
+          json_object('Id',printf('%05d',i),'Command','echo '||i,'LastUsedAt',strftime('%Y-%m-%dT%H:%M:%SZ',i,'unixepoch'),'Count',1)
+        FROM seq;
+        """;
+    seed.ExecuteNonQuery();
+}
+historyStore = new TermFoldStore(historyPath, "");
+var queryTime = Stopwatch.StartNew();
+var latest = historyStore.LoadCommandHistory(200);
+Console.WriteLine($"Recent 200 of 10000 read in {queryTime.Elapsed.TotalMilliseconds:F2} ms");
+Check(latest.Count == 200 && latest[0].Command == "echo 10000" && latest[^1].Command == "echo 9801", "legacy history indexed in time order");
+historyStore.AddCommandHistory("echo newest");
+var retained = historyStore.LoadCommandHistory(10001);
+Check(retained.Count == 10000 && retained[0].Command == "echo newest" && retained[^1].Command == "echo 2", "history capacity keeps newest entries");
 var defaults = store.LoadSettings();
 Check(defaults.Theme == "dark" && defaults.ColorTheme == "termfold" && defaults.FontSize == 14 && defaults.FontFamily == "Cascadia Mono" && defaults.CloseToTray && defaults.ReplayEnabled && !defaults.LogEnabled, "settings defaults");
 var project = new ProjectProfile("project';--", "项目 Unicode", root, true) { Environment = new() { ["LAYER"] = "project", ["PROJECT_ONLY"] = "yes" } };
@@ -40,11 +74,11 @@ var plan = new ProjectLaunchPlan { Id = "plan", ProjectId = project.Id, ToolId =
 var session = new SessionMetadata { Id = "session", ProjectId = project.Id, ToolId = tool.Id, LaunchPlanId = plan.Id, Title = "恢复 metadata", WorkingDirectory = root, ExitCode = 7, IsPinned = true };
 var layout = new SavedLayout { SelectedProjectId = project.Id, SelectedSessionId = session.Id, SecondarySessionId = session.Id, SplitOrientation = "horizontal" };
 store.SaveProject(project); store.SaveTool(tool); store.SaveSettings(settings); store.SaveLaunchPlan(plan); store.SaveSession(session); store.SaveLayout(layout);
-store = new TermFoldStore(storePath);
+store = new TermFoldStore(storePath, "");
 Check(store.LoadProjects().Single().Name == project.Name && store.LoadTools().Single(t => t.Id == tool.Id).Arguments.SequenceEqual(tool.Arguments), "SQLite reopen and parameterized ID round trip");
 Check(store.LoadSettings().Theme == "light" && store.LoadSettings().ColorTheme == "vscode" && store.LoadLaunchPlans(project.Id).Single().Arguments!.Single() == "--version" && store.LoadSessions(project.Id).Single().ExitCode == 7 && store.LoadLayout().SecondarySessionId == session.Id, "settings plans sessions layout persistence");
 store.DeleteTool("custom");
-Check(!new TermFoldStore(storePath).LoadTools().Any(t => t.Id == "custom"), "deleted presets stay deleted");
+Check(!new TermFoldStore(storePath, "").LoadTools().Any(t => t.Id == "custom"), "deleted presets stay deleted");
 var export = Path.Combine(root, "snapshot.json");
 await store.ExportAsync(export);
 var target = new TermFoldStore(Path.Combine(root, "imported"));

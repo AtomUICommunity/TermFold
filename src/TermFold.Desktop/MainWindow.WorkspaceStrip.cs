@@ -22,7 +22,7 @@ public sealed partial class MainWindow
 
     private string _workspaceStripKey = "";
 
-    private enum WorkspaceActivity { Idle, Working, Done, Blocked }
+    private enum WorkspaceActivity { Idle, Working, Done, Blocked, Message, Failed }
 
     private bool WorkspaceStripShown => _settings.WorkspaceStrip switch
     {
@@ -41,6 +41,8 @@ public sealed partial class MainWindow
         {
             return WorkspaceActivity.Blocked;
         }
+        if (ids.Any(id => _unreadSessions.GetValueOrDefault(id) == "failed")) return WorkspaceActivity.Failed;
+        if (ids.Any(id => _unreadSessions.GetValueOrDefault(id) == "message")) return WorkspaceActivity.Message;
         if (ids.Any(_unreadSessions.ContainsKey))
         {
             return WorkspaceActivity.Done;
@@ -51,6 +53,8 @@ public sealed partial class MainWindow
     private static Color ActivityColor(WorkspaceActivity activity) => activity switch
     {
         WorkspaceActivity.Blocked => Color.Parse("#F59E0B"),
+        WorkspaceActivity.Failed => Color.Parse("#EF4444"),
+        WorkspaceActivity.Message => Color.Parse("#3B82F6"),
         WorkspaceActivity.Done => Color.Parse("#22C55E"),
         WorkspaceActivity.Working => Color.Parse("#3B82F6"),
         _ => Color.Parse("#6B7280")
@@ -106,7 +110,7 @@ public sealed partial class MainWindow
     private AButton BuildWorkspaceChip(WorkspacePaneState workspace, int index, WorkspaceActivity activity, bool current)
     {
         var dot = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(ActivityColor(activity)), VerticalAlignment = VerticalAlignment.Center };
-        if (activity is WorkspaceActivity.Blocked or WorkspaceActivity.Done)
+        if (activity is WorkspaceActivity.Blocked or WorkspaceActivity.Done or WorkspaceActivity.Message or WorkspaceActivity.Failed)
         {
             dot.Classes.Add("pulsing");
         }

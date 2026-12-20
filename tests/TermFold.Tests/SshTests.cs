@@ -85,6 +85,9 @@ public sealed class SshTests
     [Fact]
     public void Ssh_reconnect_policy_uses_backoff_and_255_exit()
     {
+        Assert.Equal(3, SshReconnectPolicy.AttemptsAfterExit(3, TimeSpan.FromSeconds(29.99)));
+        Assert.Equal(0, SshReconnectPolicy.AttemptsAfterExit(3, TimeSpan.FromSeconds(30)));
+        Assert.False(SshReconnectPolicy.ShouldAutoReconnect("ssh.exe", -1));
         Assert.True(SshReconnectPolicy.ShouldAutoReconnect("/usr/bin/ssh", 255));
         Assert.False(SshReconnectPolicy.ShouldAutoReconnect("/usr/bin/ssh", 1));
         Assert.False(SshReconnectPolicy.ShouldAutoReconnect("pwsh", 255));

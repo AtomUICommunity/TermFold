@@ -22,29 +22,35 @@ public partial class MainWindow
     {
         var isBackground = session.Id != _layout.SelectedSessionId || !IsActive;
         var title = DisplayPaneTitle(session);
-        var newNotice = session.NoticeAt is not null && session.NoticeAt != prev.NoticeAt && !string.IsNullOrWhiteSpace(session.Notice);
-        var stateChanged = prev.AgentState != session.AgentState;
-        var nowBlocked = stateChanged && session.AgentState is AgentStates.Blocked or "waiting";
-        var nowDone = stateChanged && (session.AgentState == AgentStates.Done
-            || (prev.AgentState == AgentStates.Working && session.AgentState == AgentStates.Idle));
-
-        if (nowBlocked || (newNotice && session.AgentState == AgentStates.Blocked))
+        var newNotice = SessionPolicies.HasNewMessage(prev, session);
+        var notification = SessionPolicies.Notification(prev, session);
+        if (notification == AgentStates.Blocked)
         {
             if (isBackground) _unreadSessions[session.Id] = AgentStates.Blocked;
             NotifyAbout(session, Localization.Strings.F("Notify.NeedsYouTitle", title),
                 newNotice ? session.Notice! : Localization.Strings.F("Notify.AgentReadyBody", title), urgent: true);
             NoticeBackgroundWorkspace(session, needsYou: true);
         }
-        else if (nowDone || newNotice)
+        else if (notification == AgentStates.Done)
         {
-            if (isBackground && !_unreadSessions.ContainsKey(session.Id)) _unreadSessions[session.Id] = "done";
+            if (isBackground) _unreadSessions[session.Id] = "done";
             NotifyAbout(session, Localization.Strings.F("Notify.DoneTitle", title),
                 newNotice ? session.Notice! : Localization.Strings.F("Notify.AgentReadyBody", title), urgent: false);
             NoticeBackgroundWorkspace(session, needsYou: false);
         }
-        else if (prev.State == SessionStates.Running && session.State == SessionStates.Exited)
+        else if (notification == "failed-command")
         {
-            if (isBackground) _unreadSessions[session.Id] = "done";
+            if (isBackground) _unreadSessions[session.Id] = "failed";
+            NotifyAbout(session, title, Localization.Strings.F("Pane.Status.FailedCmd", session.LastCommandExitCode), urgent: true);
+        }
+        else if (notification == "message")
+        {
+            if (isBackground) _unreadSessions.TryAdd(session.Id, "message");
+            NotifyAbout(session, Localization.Strings.F("Notify.MessageTitle", title), session.Notice!, urgent: false);
+        }
+        else if (notification is "failed" or "exited")
+        {
+            if (isBackground) _unreadSessions[session.Id] = session.ExitCode is not null and not 0 ? "failed" : "done";
             NotifyAbout(session, Localization.Strings.T("Notify.AgentReadyTitle"),
                 Localization.Strings.F("Notify.SessionExitedBody", title, session.ExitCode?.ToString() ?? "?"), urgent: false);
             ScheduleSshReconnect(session);

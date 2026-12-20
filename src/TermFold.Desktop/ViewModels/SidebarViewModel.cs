@@ -77,6 +77,7 @@ internal sealed partial class AttentionRow : SidebarRow
 {
     public AttentionRow(string key, string sessionId, ISidebarActions actions) : base(key) =>
         OpenCommand = new AsyncRelayCommand(() => actions.OpenAttentionAsync(sessionId));
+    [ObservableProperty] private string _reason = "";
     [ObservableProperty] private string _label = "";
     [ObservableProperty] private string _tip = "";
     [ObservableProperty] private AntDesignIconKind _icon;
@@ -181,7 +182,13 @@ internal sealed partial class WorkspaceRow : SidebarRow
     public bool HasUnread => Unread is not null;
     public bool UnreadIsBlocked => Unread == AgentStates.Blocked;
     public AntDesignIconKind Icon => PaneCount > 1 ? AntDesignIconKind.AppstoreOutlined : AntDesignIconKind.CodeOutlined;
-    public string UnreadTip => Localization.Strings.T(UnreadIsBlocked ? "Sidebar.UnreadBlockedTip" : "Sidebar.UnreadDoneTip");
+    public string UnreadTip => Localization.Strings.T(Unread switch
+    {
+        AgentStates.Blocked => "Sidebar.UnreadBlockedTip",
+        "message" => "Strip.Activity.Message",
+        "failed" => "Strip.Activity.Failed",
+        _ => "Sidebar.UnreadDoneTip"
+    });
 
     partial void OnPaneCountChanged(int value) { OnPropertyChanged(nameof(HasManyPanes)); OnPropertyChanged(nameof(Icon)); }
     partial void OnUnreadChanged(string? value)
@@ -256,6 +263,7 @@ internal sealed class SidebarViewModel(ISidebarActions actions)
                 row.Icon = blocked ? AntDesignIconKind.BellOutlined : AntDesignIconKind.ExclamationCircleOutlined;
                 var reason = blocked ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1);
                 // What the agent said ("Claude needs your permission to use Bash") is the most useful line.
+                row.Reason = reason;
                 row.Tip = item.Notice is { Length: > 0 } notice ? $"{notice}\n{reason}" : reason;
             }
             Row("attention-separator", () => new SeparatorRow("attention-separator"));

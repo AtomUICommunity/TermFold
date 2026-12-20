@@ -17,9 +17,9 @@
     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
       <atom:TextBlock Text="TermFold" FontWeight="SemiBold" Foreground="{atom:SharedTokenResource ColorText}" VerticalAlignment="Center"/>
       <atom:TextBlock Text="·" Classes="secondary" VerticalAlignment="Center"/>
-      <atom:TextBlock Name="ProjectTitle" Text="{l10n:Tr App.Subtitle}" Classes="secondary" VerticalAlignment="Center"/>
+      <atom:TextBlock Name="ProjectTitle" TextTrimming="CharacterEllipsis" Text="{l10n:Tr App.Subtitle}" Classes="secondary" VerticalAlignment="Center"/>
       <atom:TextBlock Text="/" Classes="secondary" VerticalAlignment="Center"/>
-      <atom:LineEdit Name="WorkspaceTitleEdit" StyleVariant="Borderless" SizeType="Small" MinWidth="80" MaxWidth="320"
+      <atom:LineEdit Name="WorkspaceTitleEdit" FontWeight="SemiBold" StyleVariant="Borderless" SizeType="Small" MinWidth="80" MaxWidth="320"
                      Padding="2,0" VerticalAlignment="Center"
                      KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"
                      atom:ToolTip.Tip="{l10n:Tr Title.WorkspaceRenameTip}"/>
@@ -33,7 +33,7 @@
                    HorizontalAlignment="Center" VerticalAlignment="Center"
                    HorizontalContentAlignment="Stretch"
                    atom:ToolTip.Tip="{l10n:Tr Title.CommandPaletteTip}" AutomationProperties.Name="{l10n:Tr A11y.CommandPalette}">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <Grid Name="PaletteHintPanel" ColumnDefinitions="*,Auto" ColumnSpacing="12">
           <atom:TextBlock Text="{l10n:Tr Title.CommandPillHint}" Classes="secondary"
                           FontSize="{atom:SharedTokenResource FontSizeSM}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
           <atom:TextBlock Grid.Column="1" Name="CommandPaletteShortcutText" Text="Ctrl+Shift+P" Classes="secondary"
@@ -113,7 +113,7 @@
         <atom:Button Name="SidebarToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=MenuFoldOutlined}"
                      Click="ToggleSidebarClick" atom:ToolTip.Tip="{l10n:Tr Status.SidebarToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleSidebar}"/>
         <!-- One chip per workspace of the project, with its status: what the sidebar shows, while it is hidden. -->
-        <StackPanel Grid.Column="1" Name="WorkspaceStrip" Orientation="Horizontal" Spacing="2" IsVisible="False" VerticalAlignment="Center"/>
+        <StackPanel Grid.Column="1" Name="WorkspaceStrip" ClipToBounds="True" Orientation="Horizontal" Spacing="2" IsVisible="False" VerticalAlignment="Center"/>
         <atom:Button Grid.Column="2" Name="GitStatusButton" ButtonType="Text" SizeType="Small" MaxWidth="270"
                      Icon="{antdicons:AntDesignIconProvider Kind=BranchesOutlined}"
                      Click="GitStatusClick" atom:ToolTip.Tip="{l10n:Tr Status.GitTip}" AutomationProperties.Name="{l10n:Tr A11y.GitStatus}">

@@ -140,6 +140,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private readonly ConcurrentDictionary<string, HostedSession> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, EventMailbox> _eventSubscribers = new(StringComparer.Ordinal);
+    private bool _shutdownAccepted; // Protected by _management until the pipe reply has flushed.
     private readonly SemaphoreSlim _management = new(1);
     private readonly object _stateGate = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -363,8 +364,13 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                             return;
                         }
                         var resultObject = await ControlAsync(request);
+                        if (request.Action is "shutdown" or "shutdown-confirmed" && resultObject is true)
+                        {
+                            try { await Send(Message.Create(request.Id, "ok", true)); }
+                            finally { _stopping.Cancel(); }
+                            return;
+                        }
                         await Send(Message.Create(request.Id, "ok", resultObject));
-                        if (request.Action == "shutdown") { _stopping.Cancel(); return; }
                     }
                     catch (Exception ex)
                     {
@@ -431,7 +437,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 
     private async Task<object?> ControlAsync(Message request)
     {
-        if (request.Action == "ping") return new HostInfo(System.Environment.ProcessId, Wire.ProtocolVersion, System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Program).Assembly)?.InformationalVersion?.Split('+' )[0]);
+        if (request.Action == "ping") return new HostInfo(System.Environment.ProcessId, Wire.ProtocolVersion, System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Program).Assembly)?.InformationalVersion?.Split('+' )[0], SupportsConfirmedShutdown: true, SupportsConfirmedClose: true);
         if (request.Action == "list") return Snapshot();
         if (request.Action == "read")
         {
@@ -452,9 +458,15 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         await _management.WaitAsync();
         try
         {
-            if (_stopping.IsCancellationRequested) throw new HostCodedException(ErrorCodes.HostStopping, "Host is stopping");
+            if (_shutdownAccepted || _stopping.IsCancellationRequested) throw new HostCodedException(ErrorCodes.HostStopping, "Host is stopping");
             switch (request.Action)
             {
+                case "shutdown-confirmed":
+                    var approval = request.Get<ShutdownRequest>();
+                    if (approval.HostPid != Environment.ProcessId ||
+                        !RunningProcess.Capture(_sessions.Values.Select(s => s.Info)).IsSubsetOf(approval.Confirmed))
+                        return false;
+                    goto case "shutdown";
                 case "shutdown":
                     SaveState();
                     SaveScrollback(all: true);
@@ -467,6 +479,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     }
                     MarkDirty();
                     SaveState();
+                    _shutdownAccepted = true;
                     return true;
                 case "create":
                 {
@@ -484,10 +497,21 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     if (_sessions.TryGetValue(id, out var session)) { await session.StopAsync(); return session.Info; }
                     return _history.TryGetValue(id, out var historic) ? historic : throw new KeyNotFoundException($"Session '{id}' does not exist");
                 }
+                case "close-confirmed":
                 case "delete":
                 {
-                    // No _restarting check: restart holds _management for its whole duration.
-                    var id = request.Get<SessionId>().Id;
+                    // Check identity, stop and delete under one management lock, even across a CLI restart.
+                    var close = request.Action == "close-confirmed" ? request.Get<CloseRequest>() : null;
+                    var id = close?.Id ?? request.Get<SessionId>().Id;
+                    if (close is not null)
+                    {
+                        _sessions.TryGetValue(id, out var live);
+                        var current = live?.Info ?? _history.GetValueOrDefault(id);
+                        if (current is not null && (close.Expected != new RunningProcess(id, current.Pid, current.CreatedAt) ||
+                            (current.State == SessionStates.Running && !close.AllowStop)))
+                            throw new HostCodedException(ErrorCodes.SessionChanged, "The session changed before close.");
+                        if (live?.Info.State == SessionStates.Running) await live.StopAsync();
+                    }
                     if (_sessions.TryGetValue(id, out var old))
                     {
                         if (old.Info.State == SessionStates.Running) throw new InvalidOperationException("A running session cannot be deleted.");
@@ -525,6 +549,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     BroadcastEvent(new SessionEvent("upsert", Session: updated));
                     return updated;
                 }
+                case "restart-exited":
                 case "restart":
                 {
                     var restart = request.Get<RestartRequest>();
@@ -535,6 +560,10 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         _sessions.TryGetValue(id, out var old);
                         _history.TryGetValue(id, out var historic);
                         var previousInfo = old?.Info ?? historic ?? throw new KeyNotFoundException($"Session '{id}' does not exist");
+                        if (request.Action == "restart-exited" &&
+                            (old is null || previousInfo.State != SessionStates.Exited ||
+                             restart.ExpectedExit != new RunningProcess(id, previousInfo.Pid, previousInfo.CreatedAt)))
+                            throw new HostCodedException(ErrorCodes.SessionChanged, "The exited process was replaced.");
                         var validSpec = Validate(previousInfo.Launch);
                         var resumeArguments = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase)
                             ? AgentResume.Arguments(validSpec.ResumeArguments, previousInfo.AgentSessionId) : null;

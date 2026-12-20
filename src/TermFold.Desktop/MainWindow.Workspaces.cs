@@ -219,28 +219,95 @@ public sealed partial class MainWindow
         await RefreshGitStatusAsync(force: true);
     }
 
-    private async Task CloseWorkspaceAsync(WorkspacePaneState workspace)
+    private readonly HashSet<string> _closingSessions = [];
+
+    private async Task<bool> CanCloseConfirmedAsync()
     {
-        if (!await ConfirmCloseSessionsAsync(PaneLayout.SessionIds(workspace.Panes))) return;
+        if ((await _client.GetHostInfoAsync()).SupportsConfirmedClose) return true;
+        Notice(Localization.Strings.T("Recovery.LegacyShutdown"), true);
+        return false;
+    }
+
+    private async Task CloseWorkspaceAsync(WorkspacePaneState workspace) =>
+        await CloseWorkspacesAsync([workspace]);
+
+    private bool ProjectAvailable(string projectId)
+    {
+        if (!((App)Application.Current!).Windows.Any(w => w != this &&
+            w._layout.WorkspaceTabs.Any(tab => tab.ProjectId == projectId))) return true;
+        Notice(Localization.Strings.T("Project.OtherWindow"), true);
+        return false;
+    }
+
+    private async Task<bool> CloseWorkspacesAsync(WorkspacePaneState[] tabs, string? projectId = null)
+    {
+        SaveWorkspaceSnapshot();
+        var panes = tabs.ToDictionary(w => w, w => PaneLayout.SessionIds(w.Panes)
+            .OrderBy(id => id == w.SelectedSessionId).ToArray());
+        var approved = panes.Values.SelectMany(ids => ids).Distinct()
+            .ToDictionary(id => id, id => _sessions.FirstOrDefault(s => s.Id == id));
+        if (!await ConfirmCloseSessionsAsync(approved.Keys)) return false;
+        return await CloseApprovedAsync(panes, approved, projectId);
+    }
+
+    private async Task<bool> CloseApprovedAsync(Dictionary<WorkspacePaneState, string[]> panes,
+        Dictionary<string, SessionInfo?> approved, string? projectId)
+    {
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
+        var changed = false;
         try
         {
+            if (approved.Count > 0 && !await CanCloseConfirmedAsync()) return false;
+            _closingSessions.UnionWith(approved.Keys);
             SaveWorkspaceSnapshot();
-            foreach (var id in PaneLayout.SessionIds(workspace.Panes).ToArray())
+            if (projectId != null && !ProjectAvailable(projectId)) return false;
+            if (panes.Any(pair => !_layout.WorkspaceTabs.Contains(pair.Key) ||
+                    !PaneLayout.SessionIds(pair.Key.Panes).ToHashSet().SetEquals(pair.Value)) ||
+                (projectId != null && _layout.WorkspaceTabs.Any(w => w.ProjectId == projectId && !panes.ContainsKey(w))))
             {
-                if (_sessions.Any(s => s.Id == id && s.State == SessionStates.Running)) await _client.StopAsync(id);
-                await _client.DeleteAsync(id); ReleaseTerminal(id);
+                Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+                return false;
+            }
+            foreach (var (tab, ids) in panes)
+            foreach (var id in ids)
+            {
+                if (!_layout.WorkspaceTabs.Contains(tab) || !PaneLayout.SessionIds(tab.Panes).Contains(id) ||
+                    SessionWindowClaimTable.IsClaimedByOther(id, this))
+                {
+                    Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+                    return false;
+                }
+                var session = approved[id];
+                await _client.CloseConfirmedAsync(id, session);
+                changed = true;
+                WorkspaceLayout.RemoveSession(_layout, id);
+                if (session is not null) RememberClosedSession(session);
+                ReleaseTerminal(id);
                 SessionWindowClaimTable.Release(id, this);
                 _sessions.RemoveAll(s => s.Id == id);
             }
-            _layout.WorkspaceTabs.Remove(workspace);
-            if (_layout.ActiveWorkspaceIds.GetValueOrDefault(workspace.ProjectId) == workspace.Id)
-                _layout.ActiveWorkspaceIds.Remove(workspace.ProjectId);
-            if (_layout.SelectedWorkspaceId == workspace.Id) RestoreWorkspaceSnapshot(workspace.ProjectId);
-            _workspaceKey = ""; SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+            return true;
         }
-        finally { _refreshGate.Release(); _createLock.Release(); }
+        catch (TermFold.Sessions.SessionException ex) when (ex.Code == ErrorCodes.SessionChanged)
+        {
+            Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (changed)
+                {
+                    _workspaceKey = "";
+                    SaveLayout();
+                    RenderNavigation();
+                    await RenderWorkspaceAsync();
+                }
+            }
+            finally { _closingSessions.Clear(); _refreshGate.Release(); _createLock.Release(); }
+        }
     }
 
     private async Task RenameProjectAsync(ProjectProfile project)
@@ -276,14 +343,41 @@ public sealed partial class MainWindow
         start.ArgumentList.Add(path); Process.Start(start);
     }
 
+    private async Task<bool> CloseProjectWorkspacesAsync(ProjectProfile project)
+    {
+        if (!ProjectAvailable(project.Id)) return false;
+        return await CloseWorkspacesAsync(_layout.WorkspaceTabs.Where(w => w.ProjectId == project.Id).ToArray(), project.Id);
+    }
+
     /// <summary>Removes a project after one confirmation, asked over <paramref name="confirmOwner"/> (the main window by default).</summary>
     private async Task RemoveProjectFromListAsync(ProjectProfile project, TopLevel? confirmOwner = null)
     {
+        if (!ProjectAvailable(project.Id)) return;
         if (!await ConfirmAsync(Localization.Strings.T("Project.RemoveTitle"), Localization.Strings.F("Project.RemoveConfirm", project.Name), confirmOwner)) return;
-        foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == project.Id).ToArray()) await CloseWorkspaceAsync(workspace);
+        if (!await CloseProjectWorkspacesAsync(project)) return;
+        if (!ProjectAvailable(project.Id)) return;
+        if (_layout.WorkspaceTabs.Any(w => w.ProjectId == project.Id) ||
+            ((App)Application.Current!).Windows.Any(w => w._createLock.CurrentCount == 0))
+        {
+            Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+            return;
+        }
         _catalog.Remove(project.Id);
+        var windows = ((App)Application.Current!).Windows.ToArray();
+        foreach (var window in windows) window.ApplyProjectRemoval(project);
+        foreach (var window in windows)
+        {
+            await window.RenderWorkspaceAsync();
+            await window.RefreshGitStatusAsync(force: true);
+        }
+    }
+
+    private void ApplyProjectRemoval(ProjectProfile project)
+    {
+        _catalog.Reload();
+        _recentlyClosed.RemoveAll(s => s.ProjectId == project.Id || s.Launch.ProjectId == project.Id);
         WorkspaceLayout.RemoveProject(_layout, project.Id);
         if (_layout.SelectedProjectId is null && _projects.FirstOrDefault() is { } next) RestoreWorkspaceSnapshot(next.Id);
-        SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); await RefreshGitStatusAsync(force: true);
+        SaveLayout(); RenderNavigation();
     }
 }

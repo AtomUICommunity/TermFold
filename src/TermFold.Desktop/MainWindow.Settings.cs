@@ -371,6 +371,11 @@ public sealed partial class MainWindow
         var closeOnExit = sessionTab.Select(T("Settings.CloseOnExit"), new[] { T("Settings.CloseOnExit.Graceful"), T("Settings.CloseOnExit.Always"), T("Settings.CloseOnExit.Never") }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
         var confirmClose = sessionTab.Check(T("Settings.ConfirmClose"), _settings.ConfirmCloseRunningSessions);
         sessionTab.Group(T("Settings.Group.History"));
+        sessionTab.Action(T("History.Retention"), T("History.Clear"), () => _ = Guard(async () =>
+        {
+            if (await ConfirmAsync(T("History.Clear"), T("History.Confirm"), d))
+                await Task.Run(_store.ClearCommandHistory);
+        }));
         var persistScrollback = sessionTab.Check(T("Settings.PersistScrollback"), _settings.PersistScrollback);
         var replay = sessionTab.Check(T("Settings.Replay"), _settings.ReplayEnabled);
         var logging = sessionTab.Check(T("Settings.Logging"), _settings.LogEnabled);
@@ -975,7 +980,7 @@ public sealed partial class MainWindow
                 await _store.ImportAsync(path);
                 _catalog.Reload(); _tools = _store.LoadTools().ToList();
                 _settings = _store.LoadSettings(); _layout = _store.LoadLayout();
-                _sessions = (await _client.ListAsync()).ToList();
+                _sessions = await ListWindowSessionsAsync();
                 if(_layout.SelectedProjectId is null || !_projects.Any(p => p.Id == _layout.SelectedProjectId))
                     _layout.SelectedProjectId = _projects.FirstOrDefault()?.Id;
                 var projectId = _layout.SelectedProjectId;
@@ -1111,7 +1116,7 @@ public sealed partial class MainWindow
             P("Palette.OpenSftp",OpenSftpPanelAsync),
             P("Palette.RunTemplate",ShowRunTemplateDialogAsync),
             P("Palette.ManageTemplates",ShowCommandTemplatesDialogAsync),
-            P("Palette.Broadcast",() => { ToggleBroadcastInput(); return Task.CompletedTask; }),
+            P("Palette.Broadcast", ChooseBroadcastAsync),
             P("Palette.TileGrid",() => ApplyTilingPresetAsync("grid")),
             P("Palette.TileTall",() => ApplyTilingPresetAsync("tall")),
             P("Palette.TileFat",() => ApplyTilingPresetAsync("fat")),

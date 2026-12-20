@@ -19,6 +19,7 @@ internal static class Program
     /// <summary>Process-lifetime stopwatch used by the boot phase log lines.</summary>
     internal static readonly System.Diagnostics.Stopwatch BootWatch = System.Diagnostics.Stopwatch.StartNew();
 
+    internal static bool VerifyReattach { get; private set; }
     public static bool VerifyMode { get; private set; }
     /// <summary>Set when this process runs as the updater (started from a copy in the update directory).</summary>
     internal static UpdateInstallPlan? UpdatePlan { get; private set; }
@@ -33,6 +34,8 @@ internal static class Program
     {
 #if TERMFOLD_VERIFY
         VerifyMode = args.Contains("--verify-ui");
+        VerifyReattach = VerifyMode && args.Contains("--verify-reattach") &&
+            !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TERMFOLD_DATA"));
 #endif
         var planIndex = Array.IndexOf(args, "--apply-update");
         if (planIndex >= 0)
@@ -96,7 +99,7 @@ internal static class Program
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..20];
         var customData = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TERMFOLD_DATA"))
             || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GROUPWORKBENCH_DATA"));
-        var pipe = VerifyMode ? "termfold-ui-verify-" + Environment.ProcessId : customData ? "termfold-v1-" + hash : Wire.DefaultPipeName;
+        var pipe = VerifyReattach ? "termfold-reattach-" + hash : VerifyMode ? "termfold-ui-verify-" + Environment.ProcessId : customData ? "termfold-v1-" + hash : Wire.DefaultPipeName;
         var statePath = Path.Combine(DataDirectory, VerifyMode ? "verification-host-state.json" : "session-host-state.json");
         if (!VerifyMode && !customData && !File.Exists(statePath))
         {

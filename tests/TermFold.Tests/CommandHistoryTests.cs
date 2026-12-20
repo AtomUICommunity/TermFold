@@ -20,6 +20,24 @@ public sealed class CommandHistoryTests
         Assert.Equal("deploy prod clip sel", expanded);
     }
 
+    [Fact]
+    public void History_writes_are_atomic_and_clear_is_scoped()
+    {
+        var dir = Directory.CreateTempSubdirectory("tf-history-");
+        try
+        {
+            var store = new TermFoldStore(dir.FullName);
+            Parallel.For(0, 12, i => store.AddCommandHistory("git status"));
+            Assert.Equal(12, Assert.Single(store.LoadCommandHistory()).Count);
+            store.AddCommandHistory("git log", at: DateTimeOffset.UnixEpoch);
+            Assert.Equal("git status", Assert.Single(store.LoadCommandHistory(1)).Command);
+            store.ClearCommandHistory();
+            Assert.Empty(store.LoadCommandHistory());
+            Assert.NotEmpty(store.LoadTools());
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Theory]
     [InlineData("export PASSWORD=abc", true)]
     [InlineData("curl -H 'Authorization: Bearer xyz'", true)]

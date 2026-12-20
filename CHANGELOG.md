@@ -4,6 +4,11 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.2 - 2026-12-20
+- Quit and update check running tasks across windows. Finish tasks and quit the old background host before upgrading from 0.3.1.
+- Choose broadcast recipients within one workspace. Failed reopen attempts keep their history entry. SSH retries stop after three rapid failures.
+- Deleted presets stay removed. Command history supports cleanup and faster lookup. Use `termfold list --compact` for a shorter list.
+
 ## 0.3.1 - 2026-12-19
 - Inline AI command bar (`Ctrl+K` / `Cmd+K`): press `Ctrl+K` in any pane to describe a command in natural language and insert the generated single-line command safely at the prompt without auto-executing; supports any OpenAI-compatible HTTP endpoint (DeepSeek, OpenAI, local Ollama, etc.) or falls back to the configured external CLI, with dangerous-command warnings and API key protection
 - Search shortcut normalization: `Ctrl+F` now searches the active terminal pane and `Ctrl+Shift+F` filters projects/sessions on Windows and Linux (matching macOS `Cmd+F` / `Shift+Cmd+F` and VS Code); bare `Ctrl+F` and `Ctrl+K` automatically stand aside in alternate-screen programs (Vim, `less`, OpenCode) when the terminal has focus

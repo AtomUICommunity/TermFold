@@ -6,6 +6,9 @@ public static class SshReconnectPolicy
     public const int MaxAttempts = 3;
     public static readonly TimeSpan[] Backoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
 
+    public static int AttemptsAfterExit(int attempts, TimeSpan lifetime) =>
+        lifetime < TimeSpan.FromSeconds(30) ? attempts : 0;
+
     public static bool ShouldAutoReconnect(string executable, int? exitCode) =>
         exitCode == 255 && IsSshExecutable(executable);
 

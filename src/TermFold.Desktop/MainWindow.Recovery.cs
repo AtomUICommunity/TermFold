@@ -22,6 +22,12 @@ public sealed partial class MainWindow
         try
         {
             var host = await _client.GetHostInfoAsync();
+            if (!host.SupportsConfirmedShutdown)
+            {
+                _pendingHostUpdate = false;
+                Notice(Localization.Strings.T("Recovery.LegacyShutdown"), true);
+                return;
+            }
             var current = typeof(MainWindow).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
                 .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
             var hostVersion = NormalizeVersion(host.ProgramVersion);
@@ -51,12 +57,23 @@ public sealed partial class MainWindow
         await _refreshGate.WaitAsync();
         try
         {
-            await _client.ShutdownAsync();
+            if (!await _client.ShutdownConfirmedAsync(new HashSet<RunningProcess>()))
+            {
+                _pendingHostUpdate = true;
+                Notice(Localization.Strings.T("Recovery.RunningStopsRestart"));
+                return;
+            }
             await _client.EnsureHostAsync();
             _hostConnected = true;
             _notifiedHostVersion = null;
             _pendingHostUpdate = false;
             HideNotice();
+        }
+        catch (TermFold.Sessions.SessionException ex) when (ex.Code == ErrorCodes.LegacyShutdown)
+        {
+            _pendingHostUpdate = false;
+            Notice(Localization.Strings.T("Recovery.LegacyShutdown"), true);
+            return;
         }
         finally { _refreshGate.Release(); }
         await RefreshAsync();
@@ -79,7 +96,7 @@ public sealed partial class MainWindow
                 try { await RestartSessionCoreAsync(session.Id, resume: AgentResume.CanResume(session)); }
                 catch (Exception ex) { ShowError(ex); }
             }
-            _sessions = (await _client.ListAsync()).ToList();
+            _sessions = await ListWindowSessionsAsync();
         }
         else if (_settings.RestoreOnHostRestart == "ask")
             Notice(Localization.Strings.F("Recovery.RestoredNotice", restored.Length), Localization.Strings.T("Recovery.RestoreAllBtn"),
@@ -99,7 +116,7 @@ public sealed partial class MainWindow
                 try { await RestartSessionCoreAsync(id, resume: AgentResume.CanResume(session)); }
                 catch (Exception ex) { ShowError(ex); }
             }
-            _sessions = (await _client.ListAsync()).ToList();
+            _sessions = await ListWindowSessionsAsync();
             RenderNavigation(); await RenderWorkspaceAsync();
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
@@ -114,6 +131,11 @@ public sealed partial class MainWindow
             resume = false;
         }
         var restarted = await _client.RestartAsync(id, resume ? "resume" : "original");
+        ApplyRestart(id, restarted);
+    }
+
+    private void ApplyRestart(string id, SessionInfo restarted)
+    {
         _restorationHandled.Remove(id);
         ReleaseTerminal(id);
         var index = _sessions.FindIndex(s => s.Id == id);
@@ -149,10 +171,21 @@ public sealed partial class MainWindow
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
 
+    private void RememberClosedSession(SessionInfo session)
+    {
+        _recentlyClosed.Insert(0, session);
+        if (_recentlyClosed.Count > 12) _recentlyClosed.RemoveAt(_recentlyClosed.Count - 1);
+    }
+
     private async Task<bool> ConfirmCloseSessionsAsync(IEnumerable<string> ids)
     {
         var selected = ids.ToHashSet();
         var count = _sessions.Count(s => selected.Contains(s.Id) && s.State == SessionStates.Running);
+        return await ConfirmRunningCountAsync(count);
+    }
+
+    private async Task<bool> ConfirmRunningCountAsync(int count)
+    {
         if (!_settings.ConfirmCloseRunningSessions || count == 0) return true;
         var dialog = new FormDialog(Localization.Strings.T("Recovery.CloseRunningTitle"), 460);
         dialog.Note(Localization.Strings.F("Recovery.CloseRunningNote", count));

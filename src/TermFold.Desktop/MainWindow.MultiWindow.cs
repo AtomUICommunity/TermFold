@@ -46,7 +46,8 @@ public sealed partial class MainWindow
     internal WorkspacePaneState? PrepareWorkspaceForTransfer(string workspaceId)
     {
         var workspace = _layout.WorkspaceTabs.FirstOrDefault(w => w.Id == workspaceId);
-        return workspace is null ? null : CloneWorkspace(workspace);
+        return workspace is null || PaneLayout.SessionIds(workspace.Panes).Any(_closingSessions.Contains)
+            ? null : CloneWorkspace(workspace);
     }
 
     /// <summary>Detaches the workspace from this window and hands its session claims to the new window.</summary>
@@ -75,7 +76,9 @@ public sealed partial class MainWindow
     /// <summary>Called on the primary when a secondary window closes: its workspaces become available again.</summary>
     internal void AdoptWorkspacesFromSecondary(MainWindow secondary)
     {
-        if (!IsPrimaryWindow || _quitting) return;
+        if (!IsPrimaryWindow) return;
+        // Quit saves one final layout after all secondary windows have detached.
+        if (secondary._layout.WorkspaceTabs.Any(w => _catalog.Find(w.ProjectId) is null)) _catalog.Reload();
         var adopted = false;
         foreach (var workspace in secondary._layout.WorkspaceTabs)
         {
@@ -86,7 +89,7 @@ public sealed partial class MainWindow
             _layout.WorkspaceTabs.Add(workspace);
             adopted = true;
         }
-        if (!adopted) return;
+        if (!adopted || _quitting) return;
         _workspaceKey = "";
         SaveLayout();
         RenderNavigation();

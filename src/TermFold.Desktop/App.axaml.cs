@@ -30,7 +30,10 @@ public sealed partial class App : Application
         var primary = owner.IsPrimaryWindow ? owner : (owner.PrimaryOwner ?? PrimaryWindow ?? owner);
         WorkspacePaneState? transferred = null;
         if (!string.IsNullOrWhiteSpace(workspaceId))
+        {
             transferred = owner.PrepareWorkspaceForTransfer(workspaceId);
+            if (transferred is null) return null;
+        }
         var secondary = new MainWindow(primary, projectId ?? transferred?.ProjectId, workspaceId ?? transferred?.Id, transferred);
         RegisterWindow(secondary);
         if (transferred is not null) owner.CompleteWorkspaceTransfer(transferred, secondary);

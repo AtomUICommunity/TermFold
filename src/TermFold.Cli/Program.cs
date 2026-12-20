@@ -65,7 +65,7 @@ internal static class Program
             termfold - TermFold CLI control plane
 
             Usage:
-              termfold list [--json]
+              termfold list [--json | --compact]
               termfold new [--name <name>] [--cwd <dir>] [--project <id>] [--split <session-id> [--dir right|down]] [--] <executable> [args...]
               termfold send <session-id> <text> [--enter]
               termfold read <session-id> [--lines <n>]
@@ -99,11 +99,8 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(sessions.ToList(), ProtocolJsonContext.Instance.ListSessionInfo));
             return 0;
         }
-        foreach (var s in sessions)
-        {
-            var title = s.TitleSource == "manual" || string.IsNullOrWhiteSpace(s.OscTitle) ? s.Name : s.OscTitle;
-            Console.WriteLine($"{s.Id}\t{s.State}\t{s.AgentState}\t{title}\t{s.WorkingDirectory}");
-        }
+        var compact = args.Contains("--compact");
+        foreach (var line in SessionListFormatter.Lines(sessions, compact)) Console.WriteLine(line);
         return 0;
     }
 

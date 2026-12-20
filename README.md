@@ -85,6 +85,7 @@ Download the latest packages from [GitHub Releases](https://github.com/AtomUICom
 ```powershell
 # Inspect and control live sessions from any shell or AI agent
 termfold list
+termfold list --compact
 termfold explain <session-id>
 termfold send <session-id> "dotnet test" --enter
 termfold wait <session-id> --state idle --timeout 120
@@ -215,6 +216,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 ```powershell
 # 在任意终端或 AI Agent 中查看与编排会话
 termfold list
+termfold list --compact
 termfold explain <session-id>
 termfold send <session-id> "dotnet test" --enter
 termfold wait <session-id> --state idle --timeout 120

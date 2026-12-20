@@ -26,6 +26,7 @@
     <Compile Include="../../src/TermFold.SessionHost/ShellIntegration.cs" Link="Linked/ShellIntegration.cs" />
     <Compile Include="../../src/TermFold.SessionHost/AgentHeuristicTracker.cs" Link="Linked/AgentHeuristicTracker.cs" />
     <Compile Include="../../src/TermFold.SessionHost/TriggerMatcher.cs" Link="Linked/TriggerMatcher.cs" />
+    <Compile Include="../../src/TermFold.Cli/SessionListFormatter.cs" Link="Linked/SessionListFormatter.cs" />
     <Compile Include="../../src/TermFold.Cli/AgentHooks.cs" Link="Linked/AgentHooks.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -7,9 +7,39 @@ internal static class ReconnectVerification
 {
     public static async Task RunAsync(Action<bool, string> check)
     {
+        await LostCloseReplyAsync(check);
         await ScenarioAsync(check, false, false);
         await ScenarioAsync(check, true, false);
         await ScenarioAsync(check, false, true);
+    }
+
+    private static async Task LostCloseReplyAsync(Action<bool, string> check)
+    {
+        var name = SmokePipes.New("close");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = deadline.Token;
+        using var first = Server(name);
+        using var client = new SessionClient(new SessionClientOptions { PipeName = name });
+        var launch = new LaunchSpec { Id = "closed" };
+        var session = new SessionInfo { Id = "closed", Name = "Fixture", Executable = launch.Executable,
+            Arguments = [], WorkingDirectory = launch.WorkingDirectory, Launch = launch, Pid = 12345,
+            State = SessionStates.Running, CreatedAt = DateTimeOffset.UtcNow };
+        var closing = client.CloseConfirmedAsync(session.Id, session, token);
+        await first.WaitForConnectionAsync(token);
+        using var reader = Wire.Reader(first);
+        var original = await Wire.ReadAsync(reader, token) ?? throw new IOException("No close");
+        first.Dispose();
+        using var next = Server(name);
+        await next.WaitForConnectionAsync(token);
+        using var retryReader = Wire.Reader(next);
+        using var writer = Wire.Writer(next);
+        var retry = await Wire.ReadAsync(retryReader, token) ?? throw new IOException("No retry");
+        check(original.Action == "close-confirmed" && retry.Action == original.Action &&
+            retry.Get<CloseRequest>() == original.Get<CloseRequest>() &&
+            retry.Get<CloseRequest>().Expected == new RunningProcess(session.Id, session.Pid, session.CreatedAt),
+            "lost close reply preserves exact process approval");
+        await Wire.WriteAsync(writer, Message.Create(retry.Id, "ok", true), token);
+        check(await closing, "lost close reply recovers after host confirms absence");
     }
 
     private static async Task ScenarioAsync(Action<bool, string> check, bool gap, bool replacement)

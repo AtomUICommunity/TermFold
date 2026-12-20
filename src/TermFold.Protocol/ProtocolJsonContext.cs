@@ -11,6 +11,8 @@ namespace TermFold.Protocol;
 [JsonSerializable(typeof(SessionInfo[]))]
 [JsonSerializable(typeof(List<SessionInfo>))]
 [JsonSerializable(typeof(HostInfo))]
+[JsonSerializable(typeof(CloseRequest))]
+[JsonSerializable(typeof(ShutdownRequest))]
 [JsonSerializable(typeof(SessionId))]
 [JsonSerializable(typeof(RestartRequest))]
 [JsonSerializable(typeof(RenameRequest))]

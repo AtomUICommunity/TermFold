@@ -102,6 +102,12 @@
     <Style Selector="Border.pane-frame.active">
       <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorPrimary}"/>
     </Style>
+    <Style Selector="Border.pane-heading">
+      <Setter Property="Background" Value="{DynamicResource SurfacePaneHeader}"/>
+    </Style>
+    <Style Selector="Border.pane-frame.active Border.pane-heading">
+      <Setter Property="Background" Value="{atom:SharedTokenResource ColorPrimaryBg}"/>
+    </Style>
     <Style Selector="Border.pane-frame.broadcast">
       <Setter Property="BorderBrush" Value="{atom:SharedTokenResource ColorWarning}"/>
       <Setter Property="BorderThickness" Value="2"/>

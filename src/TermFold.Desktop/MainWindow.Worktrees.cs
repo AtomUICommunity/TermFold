@@ -38,7 +38,7 @@ public partial class MainWindow
                 var session = await _client.CreateAsync(spec);
                 BeginWorkspace(project.Id, session.Id, Path.GetFileName(worktree.Path));
                 _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
-                _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList(); NormalizePanes();
+                _sessions = await ListWindowSessionsAsync(); NormalizePanes();
                 SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
                 if (!string.IsNullOrWhiteSpace(WorktreeSetupCommandFor(project)))
                     _ = RunWorktreeSetupCommandAsync(session.Id, WorktreeSetupCommandFor(project));
@@ -87,7 +87,7 @@ public partial class MainWindow
             var session = await _client.CreateAsync(spec);
             BeginWorkspace(project.Id, session.Id, workspaceName ?? Path.GetFileName(directory));
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
-            _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList(); NormalizePanes();
+            _sessions = await ListWindowSessionsAsync(); NormalizePanes();
             SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
             if (!string.IsNullOrWhiteSpace(WorktreeSetupCommandFor(project)))
                 _ = RunWorktreeSetupCommandAsync(session.Id, WorktreeSetupCommandFor(project));

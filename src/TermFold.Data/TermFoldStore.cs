@@ -20,7 +20,9 @@ public sealed class TermFoldStore : IProjectStore
     public string DataDirectory { get; }
     public string DatabasePath { get; }
 
-    public TermFoldStore(string? dataDirectory = null)
+    public TermFoldStore(string? dataDirectory = null) : this(dataDirectory, null) { }
+
+    public TermFoldStore(string? dataDirectory, string? agentPath)
     {
         DataDirectory = Path.GetFullPath(dataDirectory ?? Path.Combine(
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Workbench"));
@@ -31,7 +33,7 @@ public sealed class TermFoldStore : IProjectStore
             DataSource = DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate,
             Pooling = false, DefaultTimeout = 5
         }.ToString();
-        Initialize();
+        Initialize(agentPath);
     }
 
     private SqliteConnection Open()
@@ -41,7 +43,7 @@ public sealed class TermFoldStore : IProjectStore
         return connection;
     }
 
-    private void Initialize()
+    private void Initialize(string? agentPath)
     {
         using var db = Open();
         using (var pragma = db.CreateCommand())
@@ -58,16 +60,18 @@ public sealed class TermFoldStore : IProjectStore
             throw new InvalidDataException($"Database schema {version} is newer than supported schema {SchemaVersion}.");
         command.CommandText = "CREATE TABLE IF NOT EXISTS documents (kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(kind,id));";
         command.ExecuteNonQuery();
+        command.CommandText = $"CREATE INDEX IF NOT EXISTS recent_history ON documents({HistoryOrder}) WHERE kind='command-history'";
+        command.ExecuteNonQuery();
         if (version == 0)
         {
-            foreach (var tool in CreateDefaultTools()) Put(db, tx, "tool", tool.Id, tool);
+            foreach (var tool in CreateDefaultTools(agentPath)) Put(db, tx, "tool", tool.Id, tool);
             Put(db, tx, "settings", "default", new AppSettings());
             Put(db, tx, "layout", "default", new SavedLayout());
             command.CommandText = "PRAGMA user_version=1;";
             command.ExecuteNonQuery();
         }
         SeedResumeTemplates(db, tx);
-        SeedDetectedAgentPresets(db, tx);
+        SeedDetectedAgentPresets(db, tx, agentPath);
         tx.Commit();
     }
 
@@ -90,12 +94,17 @@ public sealed class TermFoldStore : IProjectStore
         Put(db, tx, "settings", "default", settings);
     }
 
-    private static void SeedDetectedAgentPresets(SqliteConnection db, SqliteTransaction tx)
+    private static void SeedDetectedAgentPresets(SqliteConnection db, SqliteTransaction tx, string? agentPath)
     {
         var existing = ReadAll<ToolProfile>(db, tx, "tool").Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var preset in BuiltInAgentPresets)
         {
-            if (existing.Contains(preset.Id) || !AgentIntegration.IsOnPath(preset.Executable)) continue;
+            if (existing.Contains(preset.Id) || !AgentIntegration.IsOnPath(preset.Executable, agentPath)) continue;
+            using var check = db.CreateCommand();
+            check.Transaction = tx;
+            check.CommandText = "SELECT 1 FROM documents WHERE kind='dismissed-preset' AND id=$id";
+            check.Parameters.AddWithValue("$id", preset.Id);
+            if (check.ExecuteScalar() is not null) continue;
             Put(db, tx, "tool", preset.Id, CloneTool(preset));
         }
     }
@@ -178,7 +187,16 @@ public sealed class TermFoldStore : IProjectStore
     }
     public IReadOnlyList<ToolProfile> LoadTools() => Load<ToolProfile>("tool");
     public void SaveTool(ToolProfile tool) { Validate(tool); Save("tool", tool.Id, tool); }
-    public void DeleteTool(string id) => Delete("tool", id);
+    public void DeleteTool(string id)
+    {
+        RequireId(id);
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        Remove(db, tx, "tool", id);
+        if (BuiltInAgentPresets.FirstOrDefault(p => p.Id == id) is { } preset)
+            Put(db, tx, "dismissed-preset", id, preset);
+        tx.Commit();
+    }
     public AppSettings LoadSettings() => Load<AppSettings>("settings").SingleOrDefault() ?? new();
     public void SaveSettings(AppSettings settings) { Validate(settings); Save("settings", "default", settings); }
     public SavedLayout LoadLayout() { var layout = Load<SavedLayout>("layout").SingleOrDefault() ?? new(); WorkspaceLayout.Migrate(layout); return layout; }
@@ -186,13 +204,23 @@ public sealed class TermFoldStore : IProjectStore
     public IReadOnlyList<ProjectLaunchPlan> LoadLaunchPlans(string? projectId = null) => Load<ProjectLaunchPlan>("plan").Where(p => projectId is null || p.ProjectId == projectId).ToList();
     public void SaveLaunchPlan(ProjectLaunchPlan plan) { Validate(plan); Save("plan", plan.Id, plan); }
     public void DeleteLaunchPlan(string id) => Delete("plan", id);
+    // Retain the document format so earlier builds can still read and update history.
+    private const string HistoryOrder = "julianday(json_extract(json,'$.LastUsedAt')) DESC, json_extract(json,'$.Count') DESC, id";
+    private const int HistoryCapacity = 10000;
+
     public CommandHistoryEntry? AddCommandHistory(string command, string? projectId = null, string? directory = null, DateTimeOffset? at = null)
     {
         var text = (command ?? "").Trim();
         if (text.Length is 0 or > 4000 || text.Contains('\0') || CommandTemplateEngine.IsSensitiveCommand(text)) return null;
         var id = CommandTemplateEngine.HistoryId(text);
-        var entries = Load<CommandHistoryEntry>("command-history");
-        var existing = entries.FirstOrDefault(e => e.Id == id);
+        using var db = Open();
+        using var tx = db.BeginTransaction(deferred: false);
+        using var query = db.CreateCommand();
+        query.Transaction = tx;
+        query.CommandText = "SELECT json FROM documents WHERE kind='command-history' AND id=$id";
+        query.Parameters.AddWithValue("$id", id);
+        var existing = query.ExecuteScalar() is string json
+            ? JsonSerializer.Deserialize(json, TypeInfo<CommandHistoryEntry>()) : null;
         var now = at ?? DateTimeOffset.UtcNow;
         var entry = existing is null
             ? new CommandHistoryEntry { Id = id, Command = text, ProjectId = projectId ?? "", Directory = directory ?? "", LastUsedAt = now, Count = 1 }
@@ -201,15 +229,41 @@ public sealed class TermFoldStore : IProjectStore
                 Id = id, Command = text, ProjectId = projectId ?? existing.ProjectId,
                 Directory = directory ?? existing.Directory, LastUsedAt = now, Count = existing.Count + 1
             };
-        Save("command-history", id, entry);
+        Put(db, tx, "command-history", id, entry);
+        if (existing is null)
+        {
+            query.CommandText = $"""
+                DELETE FROM documents WHERE kind='command-history' AND id IN (
+                    SELECT id FROM documents WHERE kind='command-history'
+                    ORDER BY {HistoryOrder} LIMIT 1 OFFSET {HistoryCapacity})
+                """;
+            query.ExecuteNonQuery();
+        }
+        tx.Commit();
         return entry;
     }
 
     public IReadOnlyList<CommandHistoryEntry> LoadCommandHistory(int limit = 200)
     {
         if (limit <= 0) return [];
-        return Load<CommandHistoryEntry>("command-history")
-            .OrderByDescending(e => e.LastUsedAt).ThenByDescending(e => e.Count).Take(limit).ToList();
+        using var db = Open();
+        using var query = db.CreateCommand();
+        query.CommandText = $"SELECT json FROM documents WHERE kind='command-history' ORDER BY {HistoryOrder} LIMIT $limit";
+        query.Parameters.AddWithValue("$limit", limit);
+        using var reader = query.ExecuteReader();
+        var result = new List<CommandHistoryEntry>();
+        while (reader.Read())
+            result.Add(JsonSerializer.Deserialize(reader.GetString(0), TypeInfo<CommandHistoryEntry>())
+                ?? throw new InvalidDataException("Null command history entry."));
+        return result;
+    }
+
+    public void ClearCommandHistory()
+    {
+        using var db = Open();
+        using var query = db.CreateCommand();
+        query.CommandText = "DELETE FROM documents WHERE kind='command-history'";
+        query.ExecuteNonQuery();
     }
 
     public IReadOnlyList<SessionMetadata> LoadSessions(string? projectId = null, int limit = 100)
@@ -309,6 +363,7 @@ public sealed class TermFoldStore : IProjectStore
     {
         using var db = Open();
         using var tx = db.BeginTransaction();
+        if (kind == "tool") Remove(db, tx, "dismissed-preset", id);
         Put(db, tx, kind, id, value);
         tx.Commit();
     }

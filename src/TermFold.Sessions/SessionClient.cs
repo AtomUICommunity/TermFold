@@ -121,13 +121,28 @@ public sealed class SessionClient : IDisposable
     public async Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
         if (!await ProbeAsync(cancellationToken).ConfigureAwait(false)) return;
+        await ShutdownCoreAsync(null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Returns false if a new or restarted process was not approved. Never downgrade to unconditional shutdown.</summary>
+    public Task<bool> ShutdownConfirmedAsync(IReadOnlySet<RunningProcess> confirmed, CancellationToken cancellationToken = default) =>
+        ShutdownCoreAsync(confirmed ?? throw new ArgumentNullException(nameof(confirmed)), cancellationToken);
+
+    private async Task<bool> ShutdownCoreAsync(IReadOnlySet<RunningProcess>? confirmed, CancellationToken cancellationToken)
+    {
         var info = await GetHostInfoAsync(cancellationToken).ConfigureAwait(false);
+        if (confirmed is not null && !info.SupportsConfirmedShutdown)
+            throw new SessionException("The running host cannot verify shutdown approval.", ErrorCodes.LegacyShutdown);
         using var process = Process.GetProcessById(info.ProcessId);
-        await RequestAsync<bool>("shutdown", null, cancellationToken).ConfigureAwait(false);
+        if (confirmed is null)
+            await RequestAsync<bool>("shutdown", null, cancellationToken).ConfigureAwait(false);
+        else if (!await RequestAsync<bool>("shutdown-confirmed", new ShutdownRequest(info.ProcessId, confirmed.ToArray()), cancellationToken).ConfigureAwait(false))
+            return false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_options.RequestTimeout);
         await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
         HostProcessId = null;
+        return true;
     }
 
     public async Task<IReadOnlyList<SessionInfo>> ListAsync(CancellationToken cancellationToken = default) =>
@@ -150,6 +165,10 @@ public sealed class SessionClient : IDisposable
         }
     }
     public Task<SessionInfo> StopAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("stop", new SessionId(id), cancellationToken);
+    public Task<SessionInfo> RestartExitedAsync(SessionInfo exited, CancellationToken cancellationToken = default) =>
+        RequestAsync<SessionInfo>("restart-exited", new RestartRequest(exited.Id,
+            ExpectedExit: new RunningProcess(exited.Id, exited.Pid, exited.CreatedAt)), cancellationToken);
+
     public Task<SessionInfo> RestartAsync(string id, string? mode = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("restart", new RestartRequest(id, mode), cancellationToken);
     public Task<SessionInfo> RenameAsync(string id, string name, string? titleSource = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("rename", new RenameRequest(id, name, titleSource), cancellationToken);
     public Task<SessionInfo> SetStateAsync(string id, string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("set-state", new SetStateRequest(id, agentState, stateSource, attentionAt), cancellationToken);
@@ -161,6 +180,10 @@ public sealed class SessionClient : IDisposable
     /// <summary>Writes to a session's stdin without taking its single attachment slot.</summary>
     public Task<bool> WriteInputAsync(string id, byte[] data, CancellationToken cancellationToken = default) =>
         RequestAsync<bool>("write", new WriteInputRequest(id, data), cancellationToken);
+    public Task<bool> CloseConfirmedAsync(string id, SessionInfo? expected, CancellationToken cancellationToken = default) =>
+        RequestAsync<bool>("close-confirmed", new CloseRequest(id, expected is null ? null :
+            new RunningProcess(expected.Id, expected.Pid, expected.CreatedAt), expected?.State == SessionStates.Running), cancellationToken);
+
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<bool>("delete", new SessionId(id), cancellationToken);
 
     public async Task<IPtyConnection> AttachAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -279,7 +302,9 @@ public sealed class SessionClient : IDisposable
     private async Task<T> RequestAsync<T>(string action, object? payload, CancellationToken cancellationToken)
     {
         try { return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false); }
-        catch (Exception ex) when (action is "ping" or "list" or "read" && IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
+        // A confirmed close is idempotent. The host accepts an absent ID and refuses a replacement
+        // process under its management lock. Replay the original identity once after a lost reply.
+        catch (Exception ex) when (action is "ping" or "list" or "read" or "close-confirmed" && IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
         {
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false);

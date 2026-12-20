@@ -64,7 +64,7 @@ public sealed partial class MainWindow : Window
     private bool _quitting, _hostConnected, _broadcastInput, _initialized;
     private DateTimeOffset _lastHostRetry;
     private readonly HashSet<string> _restorationHandled = [];
-    private readonly List<LaunchSpec> _recentlyClosed = [];
+    private readonly List<SessionInfo> _recentlyClosed = [];
     private TrayIcon? _tray;
     /// <summary>Windows uses a native Shell_NotifyIcon tray; see <see cref="WindowsTrayIcon"/>.</summary>
     private WindowsTrayIcon? _windowsTray;
@@ -142,6 +142,16 @@ public sealed partial class MainWindow : Window
                         FocusActiveTerminal();
                 }, Avalonia.Threading.DispatcherPriority.Input);
         };
+        SizeChanged += (_, e) =>
+        {
+            var compact = e.NewSize.Width < 1050;
+            C<TextBlock>("ProjectTitle").MaxWidth = compact ? 82 : 240;
+            C<LineEdit>("WorkspaceTitleEdit").MaxWidth = compact ? 116 : 320;
+            C<Button>("GitStatusButton").MaxWidth = compact ? 100 : 270;
+            C<StackPanel>("WorkspaceStrip").MaxWidth = Math.Max(0, e.NewSize.Width - 720);
+            C<Button>("CommandPalettePill").MinWidth = compact ? 36 : 260;
+            C<Grid>("PaletteHintPanel").IsVisible = !compact;
+        };
         _settingsSaveTimer.Tick += (_, _) => FlushPendingSettings();
         _timer.Tick += async (_, _) => { try { await RefreshAsync(); } catch (Exception ex) { Log.Error(ex, "refresh tick failed"); } };
         _gitTimer.Tick += async (_, _) => { try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git tick failed"); } };
@@ -214,9 +224,9 @@ public sealed partial class MainWindow : Window
             await hostHandshake;
             _hostConnected = true;
 
-            if (!Program.VerifyMode)
+            if (!Program.VerifyMode || !IsPrimaryWindow || Program.VerifyReattach)
             {
-                _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList();
+                _sessions = await ListWindowSessionsAsync();
                 RestoreRunningWorkspaces();
                 RestoreWorkspaceSnapshot(_layout.SelectedProjectId ?? _projects.FirstOrDefault()?.Id ?? "");
                 if (IsPrimaryWindow && Program.InitialDirectory is { } initialDir && Directory.Exists(initialDir))
@@ -225,14 +235,15 @@ public sealed partial class MainWindow : Window
                     await CreateShellAsync();
             }
             await RefreshAsync(skipGit: true);
-            if (!Program.VerifyMode && MultiWindowPolicy.ShouldRunHostEventSubscription(IsPrimaryWindow))
+            if ((!Program.VerifyMode || Program.VerifyReattach) && MultiWindowPolicy.ShouldRunHostEventSubscription(IsPrimaryWindow))
                 _ = RunEventSubscriptionAsync(_windowClosedCts.Token);
             Log.Information("Boot: ready (host + first refresh) at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
             // Git status spawns processes; it decorates the status bar and must not delay the first frame.
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshGitStatusAsync(force: true), Avalonia.Threading.DispatcherPriority.Background);
 #if TERMFOLD_VERIFY
             if (Program.VerifyMode && Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") == "1") { await RunMeasurementAsync(); }
-            else if (Program.VerifyMode) { await RunVerificationAsync(); }
+            else if (Program.VerifyReattach && IsPrimaryWindow) { await VerifyReattachAsync(); return; }
+            else if (Program.VerifyMode && IsPrimaryWindow) { await RunVerificationAsync(); }
             else { await CheckHostVersionAsync(); }
 #else
             await CheckHostVersionAsync();
@@ -281,7 +292,7 @@ public sealed partial class MainWindow : Window
                 await _client.EnsureHostAsync();
             }
             var previous = _sessions.ToDictionary(s => s.Id);
-            _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList();
+            _sessions = await ListWindowSessionsAsync();
             _hostConnected = true;
             updateHostWhenIdle = await ReconcileSessionsAsync(previous, skipGit);
         }
@@ -303,6 +314,11 @@ public sealed partial class MainWindow : Window
         await HandleRestoredSessionsAsync();
         var updateHostWhenIdle = _pendingHostUpdate && _sessions.All(session => session.State != SessionStates.Running);
         var current = _sessions.ToDictionary(s => s.Id);
+        foreach (var id in _sshRetries.Keys.Where(id => !current.ContainsKey(id)).ToArray()) _sshRetries.Remove(id);
+        // Polling can observe an exit before the event stream, and secondary windows only poll.
+        foreach (var session in current.Values)
+            if (previous.TryGetValue(session.Id, out var prior) && prior != session)
+                OnSessionTransition(prior, session);
         var exitedIds = current.Values.Where(ShouldCloseExited).Select(s => s.Id).ToArray();
         foreach (var id in exitedIds)
         {
@@ -336,6 +352,9 @@ public sealed partial class MainWindow : Window
             RenderNavigation();
             await RenderWorkspaceAsync();
         }
+        foreach (var waiting in _sessions.Where(s => s.AgentState == AgentStates.Blocked))
+            if (_paneBorders.TryGetValue(waiting.Id, out var frame) && frame is Controls.TerminalPaneView view)
+                view.UpdateActivity(waiting);
         foreach (var (id, connection) in _connections)
         {
             if (connection is TermFold.Sessions.PipePtyConnection { ConnectionError: { } error }
@@ -346,6 +365,9 @@ public sealed partial class MainWindow : Window
         C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == SessionStates.Running));
         return updateHostWhenIdle;
     }
+
+    private async Task<List<SessionInfo>> ListWindowSessionsAsync() =>
+        SessionPolicies.WindowSessions(await _client.ListAsync(), this);
 
     private async Task RunEventSubscriptionAsync(CancellationToken ct)
     {
@@ -382,8 +404,8 @@ public sealed partial class MainWindow : Window
                     // A snapshot is taken when the subscription (re)connects or its backlog overflows, and can be
                     // older than a terminal created while it waited for this lock: applied as is, it drops that
                     // terminal's pane for good. The host's current list, read under the lock, cannot be older.
-                    try { _sessions = (await _client.ListAsync()).Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList(); }
-                    catch { _sessions = ev.Sessions.Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, this)).ToList(); }
+                    try { _sessions = await ListWindowSessionsAsync(); }
+                    catch { _sessions = SessionPolicies.WindowSessions(ev.Sessions, this); }
                     break;
                 case "upsert" when ev.Session is { } session:
                     if (SessionWindowClaimTable.IsClaimedByOther(session.Id, this))
@@ -392,7 +414,6 @@ public sealed partial class MainWindow : Window
                     {
                         if (session.Id == _layout.SelectedSessionId && !PathEquals(prev.WorkingDirectory, session.WorkingDirectory))
                             activeCwdChanged = true;
-                        OnSessionTransition(prev, session);
                     }
                     var index = _sessions.FindIndex(s => s.Id == session.Id);
                     if (index >= 0) { _sessions[index] = session; }
@@ -469,9 +490,12 @@ public sealed partial class MainWindow : Window
         var statusText = C<TextBlock>("StatusText");
         var oscSuffix = Session is { OscTitle: { Length: > 0 } reported } && reported != Session?.Name ? $"  ·  {reported}" : "";
         var currentDir = Session?.WorkingDirectory ?? Project?.Directory;
-        statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == SessionStates.Running ? $"PID {active.Pid}" : Localization.Strings.F("Status.ExitCode", active.ExitCode ?? -1))}" : Project?.Directory ?? Localization.Strings.T("Status.AddProjectStart");
+        var statusDetail = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == SessionStates.Running ? $"PID {active.Pid}" : Localization.Strings.F("Status.ExitCode", active.ExitCode ?? -1))}" : Project?.Directory ?? Localization.Strings.T("Status.AddProjectStart");
+        var directoryName = string.IsNullOrEmpty(currentDir) ? null : Path.GetFileName(Path.TrimEndingDirectorySeparator(currentDir));
+        statusText.Text = Session is { } visibleSession && !string.IsNullOrEmpty(directoryName)
+            ? $"{directoryName}  ·  {DisplayPaneTitle(visibleSession)}" : statusDetail;
         statusText.Cursor = !string.IsNullOrWhiteSpace(currentDir) ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : Avalonia.Input.Cursor.Default;
-        ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusText.Text}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusText.Text);
+        ToolTip.SetTip(statusText, !string.IsNullOrWhiteSpace(currentDir) ? $"{statusDetail}\n{Localization.Strings.T("Status.ClickOpenDirTip")}" : statusDetail);
         RenderWorkspaceStrip();
         UpdateZoomBroadcastBadges();
         UpdateSftpPanel();
@@ -1258,7 +1282,7 @@ public sealed partial class MainWindow : Window
             }
             else BeginWorkspace(project.Id, session.Id, displayName);
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
-            _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
+            _sessions = await ListWindowSessionsAsync(); NormalizePanes();
             // Normalization may repair a stale imported selection; for a newly created pane,
             // explicitly leave focus on the session just launched.
             if (_sessions.Any(s => s.Id == session.Id) && PaneLayout.SessionIds(_layout.Panes).Contains(session.Id))
@@ -1330,7 +1354,7 @@ public sealed partial class MainWindow : Window
                 _layout.SplitOrientation = "vertical";
             }
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = clone.Id;
-            _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
+            _sessions = await ListWindowSessionsAsync(); NormalizePanes();
             Log.Information("Duplicated pane {Source} as {Clone} in {Directory}", source.Id, clone.Id, clone.WorkingDirectory);
             SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
             // A focus event from the pane that was focused before the re-render can write the selection back;
@@ -1432,46 +1456,27 @@ public sealed partial class MainWindow : Window
         await RefreshGitStatusAsync();
     }
 
-    private void ToggleBroadcastInput()
-    {
-        _broadcastInput = !_broadcastInput;
-        Notice(Localization.Strings.T(_broadcastInput ? "Broadcast.On" : "Broadcast.Off"));
-        C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(s => s.State == SessionStates.Running));
-        UpdatePaneHighlights();
-        UpdateZoomBroadcastBadges();
-    }
-
-    private async Task BroadcastToSiblingPanesAsync(string activeId, byte[] bytes)
-    {
-        if (!_broadcastInput || bytes.Length == 0) return;
-        foreach (var siblingId in PaneLayout.SessionIds(_layout.Panes))
-        {
-            if (siblingId == activeId) continue;
-            if (!_sessions.Any(s => s.Id == siblingId && s.State == SessionStates.Running)) continue;
-            if (_connections.TryGetValue(siblingId, out var conn))
-            {
-                try { await conn.WriterStream.WriteAsync(bytes); await conn.WriterStream.FlushAsync(); }
-                catch (Exception ex) { Log.Debug(ex, "Broadcast write failed for {SessionId}", siblingId); }
-            }
-        }
-    }
     private async Task ReopenLastClosedAsync()
     {
         if (_recentlyClosed.Count == 0) { Notice(Localization.Strings.T("Notice.NoRecentlyClosed")); return; }
-        var spec = _recentlyClosed[0];
-        _recentlyClosed.RemoveAt(0);
-        var args = spec.ResumeArguments.Count > 0 ? spec.ResumeArguments : spec.Arguments;
+        var closed = _recentlyClosed[0];
+        var spec = closed.Launch with { Id = null };
+        var resume = AgentResume.Arguments(spec.ResumeArguments, closed.AgentSessionId);
+        var args = resume ?? spec.Arguments;
         var reopenTool = _tools.FirstOrDefault(t => string.Equals(t.Executable, spec.Executable, StringComparison.OrdinalIgnoreCase));
         await RegionGuard.VerifyLaunchAsync(reopenTool, spec.Environment);
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
         {
+            if (!_recentlyClosed.Any(item => ReferenceEquals(item, closed))) return;
             var created = await _client.CreateAsync(spec with { Arguments = args });
+            _recentlyClosed.RemoveAll(item => ReferenceEquals(item, closed));
+            Notice(Localization.Strings.T(resume is null ? "Notice.ReopenFresh" : "Notice.ReopenResume"));
             var projectId = spec.ProjectId ?? Project?.Id ?? _projects.First().Id;
             AttachSessionToWorkspace(projectId, created.Id, created.Name);
             _layout.SelectedSessionId = created.Id;
-            _sessions = (await _client.ListAsync()).ToList();
+            _sessions = await ListWindowSessionsAsync();
             SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
@@ -1537,21 +1542,18 @@ public sealed partial class MainWindow : Window
 
     private async Task CloseSessionAsync(string sessionId)
     {
-        if (!await ConfirmCloseSessionsAsync([sessionId])) return;
+        var session = _sessions.FirstOrDefault(item => item.Id == sessionId);
+        if (!await ConfirmCloseSessionsAsync([sessionId]) || !await CanCloseConfirmedAsync()) return;
         SessionInfo? closedSession = null;
         await _refreshGate.WaitAsync();
         try
         {
-            var session = _sessions.FirstOrDefault(item => item.Id == sessionId);
-            if (session is not null)
-            {
-                _recentlyClosed.Insert(0, session.Launch with { Id = null });
-                if (_recentlyClosed.Count > 12) _recentlyClosed.RemoveAt(_recentlyClosed.Count - 1);
-            }
-            if (session?.State == SessionStates.Running) await _client.StopAsync(sessionId);
+            if (SessionWindowClaimTable.IsClaimedByOther(sessionId, this)) return;
+            _closingSessions.Add(sessionId);
             // Remove host history and local navigation state as one serialized close operation;
             // a timer refresh or PTY exit callback must not repaint the node between those steps.
-            await _client.DeleteAsync(sessionId);
+            await _client.CloseConfirmedAsync(sessionId, session);
+            if (session is not null) RememberClosedSession(session);
             CloseExitedPane(sessionId);
             _sessions.RemoveAll(item => item.Id == sessionId);
             RenderNavigation();
@@ -1559,7 +1561,11 @@ public sealed partial class MainWindow : Window
             C<TextBlock>("HostStatus").Text = (_broadcastInput ? Localization.Strings.T("Status.HostBroadcastPrefix") : "") + Localization.Strings.F("Status.HostRunning", _sessions.Count(item => item.State == SessionStates.Running));
             closedSession = session;
         }
-        finally { _refreshGate.Release(); }
+        catch (SessionException ex) when (ex.Code == ErrorCodes.SessionChanged)
+        {
+            Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+        }
+        finally { _closingSessions.Remove(sessionId); _refreshGate.Release(); }
         if (closedSession is not null) await OfferWorktreeCleanupAsync(closedSession);
     }
     private void ReleaseTerminal(string id)
@@ -1865,7 +1871,7 @@ public sealed partial class MainWindow : Window
                     Entry("Tray.RestartHost", () => { ShowFromTray(); _ = Guard(RestartIdleHostAsync); }),
                     Entry("Tray.Settings", () => { ShowFromTray(); SettingsClick(this, new RoutedEventArgs()); }),
                     Entry("Tray.CheckUpdates", () => { ShowFromTray(); _ = CheckForUpdatesAsync(false); }, separatorBefore: true),
-                    Entry("Tray.InstallUpdate", () => { ShowFromTray(); _ = OfferInstallAsync(); }),
+                    Entry("Tray.InstallUpdate", () => { ShowFromTray(); _ = Guard(OfferInstallAsync); }),
                     Entry("Tray.Quit", Quit, separatorBefore: true),
                     Entry("Tray.QuitAll", () => _ = QuitAllAsync())
                 ]);
@@ -1893,7 +1899,7 @@ public sealed partial class MainWindow : Window
         var about = new NativeMenuItem(Localization.Strings.T("Tray.About"));
         about.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await Guard(ShowAboutAsync); });
         var installUpdate = new NativeMenuItem(Localization.Strings.T("Tray.InstallUpdate"));
-        installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await OfferInstallAsync(); });
+        installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await Guard(OfferInstallAsync); });
         var quit = new NativeMenuItem(Localization.Strings.T("Tray.Quit"));
         quit.Click += (_,_) => Quit();
         var quitAll = new NativeMenuItem(Localization.Strings.T("Tray.QuitAll"));
@@ -1917,6 +1923,7 @@ public sealed partial class MainWindow : Window
         }
         if (IsPrimaryWindow && Application.Current is App appWindowsBeforeClose)
         {
+            _quitting = true;
             foreach (var other in appWindowsBeforeClose.Windows.Where(w => !w.IsPrimaryWindow && !ReferenceEquals(w, this)).ToList())
                 other.Close();
         }
@@ -1988,12 +1995,14 @@ public sealed partial class MainWindow : Window
         if (enabled)
         {
             if (!_timer.IsEnabled) _timer.Start();
+            _sshChildTimer?.Start();
             if (!_gitTimer.IsEnabled) _gitTimer.Start();
             _ = RefreshAsync();
             return;
         }
         _timer.Stop();
         _gitTimer.Stop();
+        _sshChildTimer?.Stop();
         // Free terminal control buffers while hidden in the tray; Host replay restores them on show.
         foreach (var id in _terminals.Keys.ToList()) ReleaseTerminal(id);
         _workspaceKey = "";
@@ -2015,14 +2024,22 @@ public sealed partial class MainWindow : Window
     /// </summary>
     internal async Task QuitAllAsync()
     {
-        if (!await ConfirmCloseSessionsAsync(_sessions.Where(s => s.State == SessionStates.Running).Select(s => s.Id)))
+        HashSet<RunningProcess> running;
+        try { running = RunningProcess.Capture(await _client.ListAsync()); }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Unable to list sessions before exit");
+            Notice(Localization.Strings.T("Recovery.ExitFailed"), true);
+            return;
+        }
+        if (!await ConfirmRunningCountAsync(running.Count))
         {
             Log.Information("Quit all cancelled by the running-session prompt");
             return;
         }
         Log.Information("Quitting everything: stopping the session host and closing the window");
-        await ShutdownHostForUpdateAsync();
-        Quit();
+        if (await TryShutdownHostAsync(running) is { } error) Notice(Localization.Strings.T(error), true);
+        else Quit();
     }
     /// <summary>
     /// Avalonia only has to hand us an alpha-capable surface. The blur itself is requested from DWM (see
@@ -2379,7 +2396,7 @@ public sealed partial class MainWindow : Window
             case "Window.NewWindow":
             case "window.new":
                 await OpenNewWindowAsync(); break;
-            case "pane.broadcast": ToggleBroadcastInput(); break;
+            case "pane.broadcast": await ChooseBroadcastAsync(); break;
             case "pane.zoom": TogglePaneZoom(); break;
             case "git.diff": await OpenGitDiffDrawerAsync(); break;
             case "pane.focus-previous": FocusPreviousPane(); break;

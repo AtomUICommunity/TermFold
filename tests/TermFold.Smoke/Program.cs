@@ -175,6 +175,66 @@ static async Task<int> SmokeAsync(string[] args)
     try
     {
         await CheckProtocolAsync();
+        if (args is [_, "--upgrade-from", var baseline])
+        {
+            using var previous = new SessionClient(options with { HostExecutablePath = baseline });
+            try
+            {
+                await previous.EnsureHostAsync();
+                var old = await client.GetHostInfoAsync();
+                Check(!old.SupportsConfirmedShutdown && !old.SupportsConfirmedClose, $"baseline {old.ProgramVersion} lacks conditional close and shutdown");
+                var child = await previous.CreateAsync(new LaunchSpec
+                {
+                    Name = "升级测试", ProjectId = "upgrade", Executable = Environment.ProcessPath!,
+                    Arguments = ["--child"], WorkingDirectory = cwd
+                });
+                await ReadUntilAsync(client, child.Id, "BOOT_READY");
+                try
+                {
+                    await client.ShutdownConfirmedAsync(RunningProcess.Capture([child]));
+                    throw new Exception("Old host accepted conditional shutdown.");
+                }
+                catch (SessionException ex) when (ex.Code == ErrorCodes.LegacyShutdown) { }
+                await client.WriteInputAsync(child.Id, Encoding.UTF8.GetBytes("upgrade-probe\r"));
+                var marker = "ECHO=" + B64("upgrade-probe");
+                await ReadUntilAsync(client, child.Id, marker);
+                Check((await client.ListAsync()).Single().Pid == child.Pid, "legacy refusal preserves the interactive PTY");
+                await previous.ShutdownAsync();
+                await client.EnsureHostAsync();
+                var updated = await client.GetHostInfoAsync();
+                Check(updated.SupportsConfirmedClose && updated.SupportsConfirmedShutdown, "replacement host advertises both capabilities");
+                var migrated = (await client.ListAsync()).Single();
+                Check(migrated.RestoredFromState && migrated.Id == child.Id && migrated.Name == child.Name &&
+                    (await client.ReadAsync(migrated.Id)).Contains(marker), "old history and scrollback survive upgrade");
+                var running = await client.RestartAsync(migrated.Id);
+                await ReadUntilAsync(client, running.Id, "BOOT_READY", occurrences: 2);
+                Check(await client.CloseConfirmedAsync(running.Id, running) && (await client.ListAsync()).Count == 0,
+                    "upgraded session restarts and closes cleanly");
+                Check(await client.ShutdownConfirmedAsync(new HashSet<RunningProcess>()), "new host exits after migration");
+                return 0;
+            }
+            finally { await previous.ShutdownAsync(); }
+        }
+        var legacy = options with { PipeName = SmokePipes.New("legacy") };
+        using (var pipe = new NamedPipeServerStream(Wire.FitPipeName(legacy.PipeName), PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+        using (var legacyClient = new SessionClient(legacy))
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+        {
+            var pending = legacyClient.ShutdownConfirmedAsync(new HashSet<RunningProcess>(), deadline.Token);
+            await pipe.WaitForConnectionAsync(deadline.Token);
+            using var reader = Wire.Reader(pipe);
+            using var writer = Wire.Writer(pipe);
+            var ping = await Wire.ReadAsync(reader, deadline.Token);
+            Check(ping?.Action == "ping", "conditional shutdown checks host capabilities first");
+            var payload = System.Text.Json.JsonSerializer.SerializeToElement(new { processId = Environment.ProcessId, protocolVersion = 2 });
+            await Wire.WriteAsync(writer, new Message { Id = ping!.Id, Action = "ok", Payload = payload }, deadline.Token);
+            try { await pending; throw new Exception("Legacy shutdown should have been rejected."); }
+            catch (SessionException ex) when (ex.Code == ErrorCodes.LegacyShutdown)
+            {
+                Check(true, "missing host capability refuses shutdown without fallback");
+            }
+        }
         await ReconnectVerification.RunAsync(Check);
         await OscVerification.RunAsync(Check, client, cwd);
         CheckDataSmoke(Path.Combine(temp, "data"));
@@ -463,6 +523,7 @@ static async Task<int> SmokeAsync(string[] args)
                 await first.WaitContains("BOOT_READY");
                 await first.StopAsync();
             }
+            Check(!await quiet.ShutdownConfirmedAsync(new HashSet<RunningProcess>()), "idle shutdown refuses a newly started child");
             using (var again = await quiet.AttachAsync(quietSession.Id))
             {
                 var live = new Recorder(again.ReaderStream);
@@ -471,11 +532,22 @@ static async Task<int> SmokeAsync(string[] args)
                 Check(!live.Text.Contains("BOOT_READY"), "disabled replay retains live output but omits old output");
                 await live.StopAsync();
             }
+            var staleApproval = RunningProcess.Capture([quietSession]);
+            var priorExit = await quiet.StopAsync(quietSession.Id);
+            quietSession = await quiet.RestartExitedAsync(priorExit);
+            try
+            {
+                await quiet.RestartExitedAsync(priorExit);
+                throw new Exception("Stale reconnect replaced a running terminal.");
+            }
+            catch (SessionException ex) when (ex.Code == ErrorCodes.SessionChanged) { }
+            Check((await quiet.ListAsync()).Single().Pid == quietSession.Pid, "stale reconnect leaves replacement process intact");
+            Check(!await quiet.ShutdownConfirmedAsync(staleApproval), "same-id restart invalidates shutdown approval");
             var modified = File.GetLastWriteTimeUtc(quietState);
             await Task.Delay(1200);
             Check(File.GetLastWriteTimeUtc(quietState) == modified, "idle host does not rewrite unchanged state");
             using var childProcess = Process.GetProcessById(quietSession.Pid);
-            await quiet.ShutdownAsync();
+            Check(await quiet.ShutdownConfirmedAsync(RunningProcess.Capture([quietSession])), "confirmed shutdown accepted");
             Check(childProcess.HasExited, "graceful shutdown reaps running PTY child");
             Check(!File.Exists(quietLog), "disabled host logging creates no log file");
             await quiet.EnsureHostAsync(); hostPids.Add(quiet.HostProcessId!.Value);

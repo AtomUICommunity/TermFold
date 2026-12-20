@@ -22,6 +22,29 @@ internal static class RestoreModes
 /// <summary>Decisions about session lifecycle that depend only on state and settings, kept out of the window.</summary>
 internal static class SessionPolicies
 {
+    public static bool CanBroadcast(string? sourceWorkspace, string? currentWorkspace,
+        IReadOnlySet<string> participants, IReadOnlySet<string> running) =>
+        sourceWorkspace is not null && sourceWorkspace == currentWorkspace && participants.IsSubsetOf(running);
+
+    public static string? Notification(SessionInfo previous, SessionInfo current)
+    {
+        if (previous.State == SessionStates.Running && current.State == SessionStates.Exited)
+            return current.ExitCode is not null and not 0 ? "failed" : "exited";
+        var changed = previous.AgentState != current.AgentState;
+        var message = HasNewMessage(previous, current);
+        if ((changed || message) && current.AgentState is AgentStates.Blocked or "waiting") return AgentStates.Blocked;
+        if (changed && (current.AgentState == AgentStates.Done ||
+            (previous.AgentState == AgentStates.Working && current.AgentState == AgentStates.Idle)))
+            return current.LastCommandExitCode is not null and not 0 ? "failed-command" : AgentStates.Done;
+        return message ? "message" : null;
+    }
+
+    public static bool HasNewMessage(SessionInfo previous, SessionInfo current) =>
+        current.NoticeAt is not null && current.NoticeAt != previous.NoticeAt && !string.IsNullOrWhiteSpace(current.Notice);
+
+    public static List<SessionInfo> WindowSessions(IEnumerable<SessionInfo> sessions, object window) =>
+        sessions.Where(s => !SessionWindowClaimTable.IsClaimedByOther(s.Id, window)).ToList();
+
     /// <summary>
     /// Whether an exited session's pane closes by itself. A session the host restored from its state file
     /// after a restart never does, whatever the restore setting: it did not exit, the host went away, and

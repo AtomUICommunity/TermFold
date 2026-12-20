@@ -220,7 +220,7 @@ public sealed partial class MainWindow
             BeginWorkspace(project.Id, first, template.Name);
             _layout.Panes = root;
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = first;
-            _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
+            _sessions = await ListWindowSessionsAsync(); NormalizePanes();
             SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         }
         catch
@@ -311,7 +311,7 @@ public sealed partial class MainWindow
         {
             if (id == _layout.SelectedSessionId) border.Classes.Add("active");
             else border.Classes.Remove("active");
-            if (_broadcastInput) border.Classes.Add("broadcast");
+            if (_broadcastInput && _broadcastTargets.Contains(id)) border.Classes.Add("broadcast");
             else border.Classes.Remove("broadcast");
         }
     }
@@ -321,7 +321,10 @@ public sealed partial class MainWindow
         if (this.FindControl<AtomUI.Desktop.Controls.Button>("ZoomBadge") is { } zoom)
             zoom.IsVisible = _zoomedSessionId is not null;
         if (this.FindControl<AtomUI.Desktop.Controls.Button>("BroadcastBadge") is { } broadcast)
+        {
             broadcast.IsVisible = _broadcastInput;
+            broadcast.Content = $"{Localization.Strings.T("Status.Badge.Broadcast")} · {_broadcastTargets.Count}";
+        }
     }
 
     private void ZoomBadgeClick(object? sender, RoutedEventArgs e) => TogglePaneZoom();
@@ -439,6 +442,7 @@ public sealed partial class MainWindow
 
     private async Task RenderWorkspaceAsync()
     {
+        ValidateBroadcast();
         await _renderLock.WaitAsync();
         try { await RenderWorkspaceCoreAsync(); }
         catch { _workspaceKey = ""; throw; }

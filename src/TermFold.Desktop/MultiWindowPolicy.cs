@@ -38,14 +38,14 @@ internal static class SessionWindowClaimTable
     {
         if (string.IsNullOrWhiteSpace(sessionId) || owner is null) return;
         if (Owners.TryGetValue(sessionId, out var existing) && ReferenceEquals(existing, owner))
-            Owners.TryRemove(sessionId, out _);
+            Owners.TryRemove(new KeyValuePair<string, object>(sessionId, owner));
     }
 
     public static void ReleaseAll(object owner)
     {
         if (owner is null) return;
         foreach (var pair in Owners)
-            if (ReferenceEquals(pair.Value, owner)) Owners.TryRemove(pair.Key, out _);
+            if (ReferenceEquals(pair.Value, owner)) Owners.TryRemove(pair);
     }
 
     public static IReadOnlyList<string> ClaimsOf(object owner) =>

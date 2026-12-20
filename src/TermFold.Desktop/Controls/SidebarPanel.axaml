@@ -76,9 +76,14 @@
               <DataTemplate DataType="vm:AttentionRow" x:DataType="vm:AttentionRow">
                 <!-- Flashes when the entry first appears; a kept row keeps its button, so it does not repeat. -->
                 <atom:Button Classes="nav attention-flash" ButtonType="Text" SizeType="Small"
-                             Content="{Binding Label}" Command="{Binding OpenCommand}"
+                             Command="{Binding OpenCommand}" HorizontalContentAlignment="Stretch"
                              Icon="{Binding Icon, Converter={x:Static vm:IconKindConverter.Instance}}"
-                             atom:ToolTip.Tip="{Binding Tip}"/>
+                             atom:ToolTip.Tip="{Binding Tip}">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <atom:TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                    <atom:TextBlock Grid.Column="1" Text="{Binding Reason}" Classes="secondary" FontSize="12" MaxWidth="108" TextTrimming="CharacterEllipsis"/>
+                  </Grid>
+                </atom:Button>
               </DataTemplate>
               <DataTemplate DataType="vm:ProjectRow" x:DataType="vm:ProjectRow">
                 <Border Classes="nav-row project-row" Classes.first="{Binding IsFirst}" Classes.active="{Binding IsActive}"

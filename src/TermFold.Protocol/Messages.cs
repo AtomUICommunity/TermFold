@@ -81,9 +81,17 @@ public sealed record SessionInfo
     public required LaunchSpec Launch { get; init; }
 }
 
-public sealed record HostInfo(int ProcessId, int ProtocolVersion, string? ProgramVersion = null);
+public sealed record HostInfo(int ProcessId, int ProtocolVersion, string? ProgramVersion = null, bool SupportsConfirmedShutdown = false, bool SupportsConfirmedClose = false);
+public sealed record RunningProcess(string Id, int Pid, DateTimeOffset CreatedAt)
+{
+    public static HashSet<RunningProcess> Capture(IEnumerable<SessionInfo> sessions) =>
+        sessions.Where(s => s.State == SessionStates.Running)
+            .Select(s => new RunningProcess(s.Id, s.Pid, s.CreatedAt)).ToHashSet();
+}
+public sealed record CloseRequest(string Id, RunningProcess? Expected, bool AllowStop);
+public sealed record ShutdownRequest(int HostPid, RunningProcess[] Confirmed);
 public sealed record SessionId(string Id);
-public sealed record RestartRequest(string Id, string? Mode = null);
+public sealed record RestartRequest(string Id, string? Mode = null, RunningProcess? ExpectedExit = null);
 public sealed record RenameRequest(string Id, string Name, string? TitleSource = null);
 public sealed record SetStateRequest(string Id, string AgentState, string? StateSource = "hook", DateTimeOffset? AttentionAt = null,
     string? AgentSessionId = null, string? AgentKind = null, string? Notice = null);
@@ -162,6 +170,8 @@ public static class ErrorCodes
     public const string InvalidDirectory = "invalid-directory";
     public const string SpawnFailed = "spawn-failed";
     public const string InvalidArgument = "invalid-argument";
+    public const string SessionChanged = "session-changed";
+    public const string LegacyShutdown = "legacy-shutdown";
     public const string HostStopping = "host-stopping";
     public const string ProtocolMismatch = "protocol-mismatch";
     public const string HostNotFound = "host-not-found";
@@ -204,6 +214,8 @@ public static class Wire
         SessionInfo x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionInfo>()),
         SessionInfo[] x => JsonSerializer.SerializeToElement(x.ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()),
         HostInfo x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<HostInfo>()),
+        CloseRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<CloseRequest>()),
+        ShutdownRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ShutdownRequest>()),
         SessionId x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionId>()),
         RestartRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RestartRequest>()),
         RenameRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RenameRequest>()),
