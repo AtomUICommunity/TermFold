@@ -364,6 +364,30 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                             return;
                         }
                         var resultObject = await ControlAsync(request);
+#if TERMFOLD_VERIFY
+                        // Hold only the reply, allowing another window to observe the new process.
+                        if (request.Action == "restart-exited" && pipeName.StartsWith("termfold-ui-verify-", StringComparison.Ordinal))
+                        {
+                            var marker = statePath + ".hold-restart";
+                            if (File.Exists(marker) && File.ReadAllText(marker) == request.Get<RestartRequest>().Id)
+                            {
+                                File.Move(marker, marker + ".waiting");
+                                for (var i = 0; i < 400 && File.Exists(marker + ".waiting"); i++)
+                                    await Task.Delay(25, _stopping.Token);
+                            }
+                        }
+                        // Drop the transport after the real deletion, before acknowledging it.
+                        if (request.Action == "close-confirmed" && resultObject is true &&
+                            pipeName.StartsWith("termfold-ui-verify-", StringComparison.Ordinal))
+                        {
+                            var marker = statePath + ".drop-close";
+                            if (File.Exists(marker) && File.ReadAllText(marker) == request.Get<CloseRequest>().Id)
+                            {
+                                File.Move(marker, marker + ".consumed");
+                                return;
+                            }
+                        }
+#endif
                         if (request.Action is "shutdown" or "shutdown-confirmed" && resultObject is true)
                         {
                             try { await Send(Message.Create(request.Id, "ok", true)); }

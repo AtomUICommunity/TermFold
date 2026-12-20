@@ -23,6 +23,7 @@ internal sealed class HostedSession
     private bool _replayTrimmed;
     private long _offset;
     private int? _exitCode;
+    private DateTimeOffset? _exitedAt;
     private int _exitSignal;
     private string _name;
     private int _columns;
@@ -106,6 +107,8 @@ internal sealed class HostedSession
 
     private static string? WslDistroOf(LaunchSpec launch)
     {
+        // Linux hosts inside WSL already use native paths, even with WSL_DISTRO_NAME set.
+        if (!OperatingSystem.IsWindows()) return null;
         if (Path.GetFileNameWithoutExtension(launch.Executable.Trim().Trim('"')).Equals("wsl", StringComparison.OrdinalIgnoreCase))
         {
             for (var i = 0; i < launch.Arguments.Count; i++)
@@ -124,7 +127,7 @@ internal sealed class HostedSession
     {
         Id = Launch.Id!, Name = _name, ProjectId = Launch.ProjectId, Executable = Launch.Executable,
         Arguments = Launch.Arguments, WorkingDirectory = Launch.WorkingDirectory, RemoteDirectory = _remoteDirectory, Pid = _pid,
-        State = _exitCode.HasValue ? SessionStates.Exited : SessionStates.Running, ExitCode = _exitCode, ExitSignal = _exitSignal,
+        State = _exitCode.HasValue ? SessionStates.Exited : SessionStates.Running, ExitCode = _exitCode, ExitSignal = _exitSignal, ExitedAt = _exitedAt,
         Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, TitleSource = _titleSource,
         AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
         AgentSessionId = _agentSessionId, AgentKind = _agentKind, Notice = _notice, NoticeAt = _noticeAt, UsageLimit = _usageLimit,
@@ -516,6 +519,7 @@ internal sealed class HostedSession
                 lock (_gate)
                 {
                     _exitCode = reaped ? _pty.ExitCode : -1;
+                    _exitedAt = DateTimeOffset.UtcNow;
                     _exitSignal = reaped ? _pty.ExitSignal : 0;
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
                 }

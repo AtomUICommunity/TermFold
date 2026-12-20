@@ -533,7 +533,9 @@ public sealed partial class MainWindow : Window
         if (highlightRules.Count > 0) term.HighlightRules = highlightRules;
         term.ProcessExited += (_, _) =>
         {
-
+#if TERMFOLD_VERIFY
+            if (_pollOnlySession == session.Id) return;
+#endif
             Dispatcher.UIThread.Post(async () => await RefreshAsync());
         };
         term.UrlClicked += (_, e) => OpenExternalUrl(e.Url);

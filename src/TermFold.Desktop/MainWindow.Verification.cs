@@ -18,6 +18,7 @@ using TermFold.Protocol;
 namespace TermFold.Desktop;
 public sealed partial class MainWindow
 {
+    private volatile string? _pollOnlySession;
     /// <summary>Alpha of a palette brush resource, so opacity assertions read the real rendered value.</summary>
     private static int ResourceAlpha(string key) =>
         Application.Current!.Resources[key] is ISolidColorBrush brush ? brush.Color.A : -1;
@@ -85,7 +86,7 @@ public sealed partial class MainWindow
             _timer.Stop(); _gitTimer.Stop(); _settings.CloseToTray = false; _settings.ConfirmCloseRunningSessions = false;
             _settings.CloseOnExit = "graceful"; _settings.RestoreOnHostRestart = "ask";
             var project = Project!;
-            _settings.DefaultShell = "powershell"; _store.SaveSettings(_settings);
+            _settings.DefaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash"; _store.SaveSettings(_settings);
             await _client.EnsureHostAsync();
             var settingsDialog = CreateSettingsDialog();
             if (settingsDialog.IsMinimizeCaptionButtonVisible || settingsDialog.IsMaximizeCaptionButtonVisible || !settingsDialog.IsCloseCaptionButtonVisible)
@@ -202,7 +203,9 @@ public sealed partial class MainWindow
                 .Count(button => button.Content is Grid);
             bool SidebarTerminalsShown() => SidebarDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content is TextBlock);
-            var a = await _client.CreateAsync(new LaunchSpec { Name = "PowerShell · UI 验证",ProjectId = project.Id,Executable = "pwsh.exe",Arguments = new[]{"-NoLogo"},WorkingDirectory = project.Directory });
+            var a = await _client.CreateAsync(new LaunchSpec { Name = OperatingSystem.IsWindows() ? "PowerShell · UI 验证" : "Bash · UI 验证",
+                ProjectId = project.Id, Executable = OperatingSystem.IsWindows() ? "pwsh.exe" : "/bin/bash",
+                Arguments = OperatingSystem.IsWindows() ? ["-NoLogo"] : ["-i"], WorkingDirectory = project.Directory });
             created.Add(a.Id); _sessions = await ListWindowSessionsAsync(); await SelectSessionAsync(a);
             if(PaneLayout.SessionIds(_layout.Panes).Count() != 1) throw new Exception("A newly opened workspace must start with exactly one pane.");
             var launched = _sessions.First(session => session.Id == a.Id);
@@ -257,10 +260,13 @@ public sealed partial class MainWindow
             checks.Add("Sidebar filter and add-folder actions are AtomUI icon buttons");
             var searchButton = headerIcons.First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
             searchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
-            await Task.Delay(200);
             var filterEdit = C<TextBox>("ProjectFilter");
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+            var filterWait = System.Diagnostics.Stopwatch.StartNew();
+            while ((filterEdit.Bounds.Width < 80 || !filterEdit.IsFocused) && filterWait.ElapsedMilliseconds < 3000)
+                await Task.Delay(40);
             if (!filterEdit.IsVisible || C<Grid>("SidebarHeader").IsVisible || filterEdit.Bounds.Width < 80 || !filterEdit.IsFocused)
-                throw new Exception($"The filter field did not take over the sidebar header row: visible={filterEdit.IsVisible}, header={C<Grid>("SidebarHeader").IsVisible}, width={filterEdit.Bounds.Width}, focused={filterEdit.IsFocused}.");
+                throw new Exception($"The filter field did not take over the sidebar header row: visible={filterEdit.IsVisible}, header={C<Grid>("SidebarHeader").IsVisible}, width={filterEdit.Bounds.Width}, focused={filterEdit.IsFocused}, active={IsActive}, owner={FocusManager?.GetFocusedElement()?.GetType().Name}.");
             using(var searchBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { searchBitmap.Render(this); searchBitmap.Save(Path.Combine(output,"sidebar-search.png"), PngBitmapEncoderOptions.Default); }
             ToggleProjectFilter();
@@ -483,12 +489,17 @@ public sealed partial class MainWindow
             checks.Add("Stale host version notices are normalized and shown only once per host version");
             checks.Add("F2 renames the terminal, Shift+F2 renames the workspace and shortcuts can be rebound");
             await UntilAsync(() => Task.FromResult(_terminals.ContainsKey(a.Id)));
-            await _terminals[a.Id].SendInputAsync("Write-Output ('WB_UI_NATIVE_' + 'OK_你好')\r");
-            await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync("Write-Output") > 0);
-            checks.Add("Native terminal rendered interactive PowerShell output including Chinese");
+            var outputCommand = OperatingSystem.IsWindows() ? "Write-Output" : "printf";
+            await _terminals[a.Id].SendInputAsync(OperatingSystem.IsWindows()
+                ? "Write-Output ('WB_UI_NATIVE_' + 'OK_你好')\r"
+                : "printf '%s%s\\n' 'WB_UI_NATIVE_' 'OK_你好'\r");
+            await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync(outputCommand) > 0);
+            checks.Add($"Native terminal rendered interactive {(OperatingSystem.IsWindows() ? "PowerShell" : "Bash")} output including Chinese");
             // A program that turns on Kitty keys and ends without turning them off (an agent killed mid-run)
             // must not leave the shell receiving keys it cannot read: the next prompt clears them.
-            await _terminals[a.Id].SendInputAsync("[Console]::Write([char]27 + '[>5u'); Write-Output ('KITTY_' + 'LEFT_ON')\r");
+            await _terminals[a.Id].SendInputAsync(OperatingSystem.IsWindows()
+                ? "[Console]::Write([char]27 + '[>5u'); Write-Output ('KITTY_' + 'LEFT_ON')\r"
+                : "printf '\\033[>5u%s%s\\n' 'KITTY_' 'LEFT_ON'\r");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("KITTY_LEFT_ON") > 0);
             try { await UntilAsync(() => Task.FromResult(!_terminals[a.Id].Terminal.KittyKeyboardActive)); }
             catch (TimeoutException) { throw new Exception($"Kitty keys still on after the prompt: active={_terminals[a.Id].Terminal.KittyKeyboardActive} shell={_terminals[a.Id].Terminal.ShellState}"); }
@@ -691,10 +702,18 @@ public sealed partial class MainWindow
             HandleWheel(KeyModifiers.Control | KeyModifiers.Shift, -1);
             if (_settings.TerminalBackgroundOpacity != 50)
                 throw new Exception("Ctrl+Shift+wheel did not step the background opacity back.");
-            ToggleFullScreen();
-            if (WindowState != WindowState.FullScreen) throw new Exception("Full screen toggle did not enter full screen.");
-            ToggleFullScreen();
-            if (WindowState == WindowState.FullScreen) throw new Exception("Full screen toggle did not leave full screen.");
+            // X11 reports state changes asynchronously through the window manager.
+            async Task VerifyFullScreenAsync(bool expected)
+            {
+                ToggleFullScreen();
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                while ((WindowState == WindowState.FullScreen) != expected && elapsed.ElapsedMilliseconds < 3000)
+                    await Task.Delay(40);
+                if ((WindowState == WindowState.FullScreen) != expected)
+                    throw new Exception($"Full screen request failed: expected={expected}, state={WindowState}, active={IsActive}.");
+            }
+            await VerifyFullScreenAsync(true);
+            await VerifyFullScreenAsync(false);
             checks.Add("Windows Terminal parity gestures: Ctrl+Shift+wheel opacity step and F11 full screen");
 
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 40; await ApplyThemeAsync();
@@ -888,12 +907,20 @@ public sealed partial class MainWindow
                 [otherSplit.Id] = otherSplit,
                 [other.Id] = other with { CreatedAt = other.CreatedAt.AddSeconds(-1) }
             };
+            var dropClose = Path.Combine(Program.DataDirectory, "verification-host-state.json.drop-close");
+            File.WriteAllText(dropClose, otherSplit.Id);
             if (await CloseApprovedAsync(new() { [otherWorkspace] = [otherSplit.Id, other.Id] }, staleApproval, null) ||
                 !PaneLayout.SessionIds(_store.LoadLayout().Panes).SequenceEqual(new[] { other.Id }) ||
                 !(await _client.ListAsync()).Any(s => s.Id == other.Id && s.State == SessionStates.Running) ||
                 _connections.ContainsKey(otherSplit.Id) || _recentlyClosed.First().Id != otherSplit.Id)
                 throw new Exception("Partial close failed to preserve the remaining pane.");
             checks.Add("Host refused stale close after first deletion and saved the remaining pane for retry");
+            if (!File.Exists(dropClose + ".consumed") || (await _client.ListAsync()).Any(s => s.Id == otherSplit.Id) ||
+                _recentlyClosed.Count(s => s.Id == otherSplit.Id) != 1 ||
+                _recentlyClosed.Any(s => s.Id == other.Id) ||
+                _store.LoadLayout().WorkspaceTabs.Any(w => PaneLayout.SessionIds(w.Panes).Contains(otherSplit.Id)))
+                throw new Exception("Lost close reply left inconsistent layout or reopen history.");
+            checks.Add("Lost reply after actual Host deletion leaves one reopen entry and no persisted pane");
             await CloseWorkspaceAsync(otherWorkspace);
             if (!_recentlyClosed.Take(2).Select(s => s.Id).SequenceEqual(new[] { other.Id, otherSplit.Id }))
                 throw new Exception("Closing a workspace did not preserve both panes with the focused pane first.");
@@ -993,7 +1020,30 @@ public sealed partial class MainWindow
             checks.Add("Pointer hit-testing reaches the pane title editor trigger");
             checks.Add("Pane right-click menu exposes rename, split, restart and close");
             checks.Add("Split pane title is editable and the window title shows folder and workspace");
-            await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0);
+            // Replay can wrap differently after a split. Join only soft continuations.
+            bool ReplayContainsMarker()
+            {
+                var buffer = _terminals[a.Id].Terminal.Buffer;
+                var logical = new System.Text.StringBuilder();
+                for (int row = 0; row < buffer.Length; row++)
+                {
+                    var line = buffer.GetLine(row);
+                    if (line is null || !line.IsWrapped) logical.Clear();
+                    if (line is null) continue;
+                    logical.Append(line.TranslateToString(trimRight: true));
+                    if (logical.ToString().Contains("WB_UI_NATIVE_OK_你好", StringComparison.Ordinal)) return true;
+                }
+                return false;
+            }
+            try { await UntilAsync(() => Task.FromResult(ReplayContainsMarker())); }
+            catch (TimeoutException)
+            {
+                var replay = ReadTerminalBufferText(a.Id);
+                var fragments = System.Text.RegularExpressions.Regex.Matches(replay, @"WB_UI_NATIVE_[OK_你好\s']{0,14}");
+                File.WriteAllLines(Path.Combine(output, "replay-markers.txt"), fragments.Select(m => m.Value.Replace("\n", "<LF>").Replace("\r", "<CR>")));
+                var current = (await ListWindowSessionsAsync()).SingleOrDefault(session => session.Id == a.Id);
+                throw new Exception($"Replay marker missing: original PID={a.Pid}, current PID={current?.Pid}, state={current?.State}, chars={replay.Length}, prefix={replay.Contains("WB_UI_NATIVE_")}, Chinese={replay.Contains("你好")}, later output={replay.Contains("KITTY_LEFT_ON")}.");
+            }
             checks.Add("Terminal replay recovered output after view recreation");
 
             await SelectSessionAsync(c);
@@ -1012,13 +1062,16 @@ public sealed partial class MainWindow
             using(var lightBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { lightBitmap.Render(this); lightBitmap.Save(Path.Combine(output,"desktop-light.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "dark"; await ApplyThemeAsync(); await Task.Delay(500); checks.Add("Light and dark themes applied");
-            _settings.DefaultShell = "cmd"; _store.SaveSettings(_settings);
+            var shellId = OperatingSystem.IsWindows() ? "cmd" : "sh";
+            _settings.DefaultShell = shellId; _store.SaveSettings(_settings);
             var workspacesBeforeTerminal = SidebarWorkspaceRows();
             var panesBeforeTerminal = PaneLayout.SessionIds(_layout.Panes).Count();
             await ExecuteShortcutAsync("terminal.new");
             var cmd = Session ?? throw new InvalidOperationException("Ctrl+Shift+T did not create a shell."); created.Add(cmd.Id);
-            if(!Path.GetFileName(cmd.Executable).Equals("cmd.exe",StringComparison.OrdinalIgnoreCase) || _store.LoadSettings().DefaultShell != "cmd")
-                throw new Exception("Default cmd shell setting did not persist or launch.");
+            var expectedDefaultShell = OperatingSystem.IsWindows() ? "cmd.exe" : "sh";
+            if (!Path.GetFileName(cmd.Executable).Equals(expectedDefaultShell, StringComparison.OrdinalIgnoreCase)
+                || _store.LoadSettings().DefaultShell != shellId)
+                throw new Exception($"Default shell setting did not persist or launch. expected={expectedDefaultShell} actual={cmd.Executable}");
             if (SidebarWorkspaceRows() != workspacesBeforeTerminal
                 || PaneLayout.SessionIds(_layout.Panes).Count() != panesBeforeTerminal + 1)
                 throw new Exception("A new terminal added a workspace node instead of a pane in the current workspace.");
@@ -1071,13 +1124,14 @@ public sealed partial class MainWindow
             if (SidebarDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible && (text.Text ?? "").Contains(cmdName, StringComparison.Ordinal)))
                 throw new Exception("Closing a session failed to remove its sidebar node.");
             checks.Add("Closing a terminal pane ends its process and removes it from the tree, tab and sidebar");
-            _settings.DefaultShell = "powershell"; _store.SaveSettings(_settings);
+            _settings.DefaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash"; _store.SaveSettings(_settings);
             await _client.RenameAsync(a.Id,"重命名验证"); await RefreshAsync();
             if(!_sessions.Any(s => s.Id == a.Id && s.Name == "重命名验证")) throw new Exception("Session rename failed.");
             checks.Add("Renamed session reflected in navigation");
 
-            var exiting = await _client.CreateAsync(new LaunchSpec { Name = "退出自动关闭验证", ProjectId = project.Id, Executable = "pwsh.exe",
-                Arguments = new[] { "-NoLogo", "-NoProfile" }, WorkingDirectory = project.Directory });
+            var testShell = OperatingSystem.IsWindows() ? "pwsh.exe" : "/bin/bash";
+            var exiting = await _client.CreateAsync(new LaunchSpec { Name = "退出自动关闭验证", ProjectId = project.Id, Executable = testShell,
+                Arguments = OperatingSystem.IsWindows() ? ["-NoLogo", "-NoProfile"] : [], WorkingDirectory = project.Directory });
             created.Add(exiting.Id);
             _layout.SelectedSessionId = exiting.Id; _layout.Panes = PaneLayout.Single(exiting.Id); _layout.SecondarySessionId = null; SaveLayout();
             await RefreshAsync();
@@ -1089,10 +1143,11 @@ public sealed partial class MainWindow
             if(SidebarDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && (block.Text ?? "").Contains("退出自动关闭验证", StringComparison.Ordinal)))
                 throw new Exception("Exited session remained in the project sidebar.");
             checks.Add("Typing exit closes its pane and removes the session from sidebar and persisted host history");
-            var failed = await _client.CreateAsync(new LaunchSpec { Name = "失败退出保留验证", ProjectId = project.Id, Executable = "pwsh.exe",
-                Arguments = ["-NoLogo", "-NoProfile"], WorkingDirectory = project.Directory });
+            var failed = await _client.CreateAsync(new LaunchSpec { Name = "失败退出保留验证", ProjectId = project.Id, Executable = testShell,
+                Arguments = OperatingSystem.IsWindows() ? ["-NoLogo", "-NoProfile"] : [], WorkingDirectory = project.Directory });
             created.Add(failed.Id); _sessions = await ListWindowSessionsAsync(); await SelectSessionAsync(failed);
-            await _terminals[failed.Id].SendInputAsync("Write-Output ('WB_' + 'FAILURE_DETAIL'); exit 7\r");
+            await _terminals[failed.Id].SendInputAsync(OperatingSystem.IsWindows()
+                ? "Write-Output ('WB_' + 'FAILURE_DETAIL'); exit 7\r" : "printf '%s%s\\n' WB_ FAILURE_DETAIL; exit 7\r");
             await UntilAsync(async () => { await RefreshAsync(); return _sessions.Any(s => s.Id == failed.Id && s.State == "exited"); });
             if (!PaneLayout.SessionIds(_layout.Panes).Contains(failed.Id) || !_terminals.ContainsKey(failed.Id)
                 || await _terminals[failed.Id].FindInBufferAsync("WB_FAILURE_DETAIL") == 0)
@@ -1451,8 +1506,8 @@ public sealed partial class MainWindow
             var removedSsh = retried with { Id = Guid.NewGuid().ToString("N"), Executable = "ssh", State = SessionStates.Exited, ExitCode = 255 };
             Notice("ssh-cancel-probe");
             ScheduleSshReconnect(removedSsh);
-            if (!_sshReconnectAttempts.Contains(removedSsh.Id)) throw new Exception("Reconnect was never scheduled.");
-            await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.Contains(removedSsh.Id)));
+            if (!_sshReconnectAttempts.ContainsKey(removedSsh.Id)) throw new Exception("Reconnect was never scheduled.");
+            await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.ContainsKey(removedSsh.Id)));
             if (C<AtomUI.Desktop.Controls.Alert>("NoticeAlert").Message?.ToString() != "ssh-cancel-probe")
                 throw new Exception("Removed SSH pane generated a reconnect notice.");
             checks.Add("Removed SSH pane cancels pending reconnect without success notice");
@@ -1473,9 +1528,35 @@ public sealed partial class MainWindow
                 _sftpDismissedSessionId = probe.Id;
                 _sessions = await ListWindowSessionsAsync();
                 await SelectSessionAsync(probe);
+                var holdReply = Path.Combine(Program.DataDirectory, "verification-host-state.json.hold-restart");
+                MainWindow MoveProbe()
+                {
+                    var tab = _layout.WorkspaceTabs.Single(w => PaneLayout.SessionIds(w.Panes).Contains(probe.Id));
+                    var receiver = ((App)Application.Current!).OpenSecondaryWindow(this, workspaceId: tab.Id)
+                        ?? throw new Exception("Could not transfer SSH workspace.");
+                    receiver._sftpDismissedSessionId = probe.Id;
+                    return receiver;
+                }
                 for (int round = 1; round <= 6; round++)
                 {
+                    if (round == 4) File.WriteAllText(holdReply, probe.Id);
                     await UntilAsync(async () => (await _client.ReadAsync(probe.Id)).Contains($"CONNECTED_{round}"));
+                    if (round == 5)
+                    {
+                        var moved = MoveProbe();
+                        try
+                        {
+                            await UntilAsync(() => Task.FromResult(moved._connections.ContainsKey(probe.Id)));
+                            await RefreshAsync(skipGit: true);
+                            if (_sshRetries.ContainsKey(probe.Id) || moved._sshRetries.GetValueOrDefault(probe.Id).Attempts != 2)
+                                throw new Exception("SSH retry budget lost on detach.");
+                        }
+                        finally { moved.Close(); }
+                        await UntilAsync(() => Task.FromResult(_sessions.Any(s => s.Id == probe.Id)));
+                        if (moved._sshRetries.ContainsKey(probe.Id) || _sshRetries.GetValueOrDefault(probe.Id).Attempts != 2)
+                            throw new Exception("SSH retry budget lost on return.");
+                        checks.Add("Running SSH session kept two previous retries across workspace detach and return");
+                    }
                     await _client.WriteInputAsync(probe.Id, System.Text.Encoding.ASCII.GetBytes("drop\r"));
                     await UntilAsync(async () => (await _client.ListAsync()).Any(s => s.Id == probe.Id && s.State == SessionStates.Exited));
                     var dropped = (await _client.ListAsync()).Single(s => s.Id == probe.Id);
@@ -1483,16 +1564,57 @@ public sealed partial class MainWindow
                     await RefreshAsync(skipGit: true);
                     if (round == 6)
                     {
-                        if (_sshReconnectAttempts.Contains(probe.Id) ||
+                        if (_sshReconnectAttempts.ContainsKey(probe.Id) ||
                             C<AtomUI.Desktop.Controls.Alert>("NoticeAlert").Message?.ToString() != Localization.Strings.T("Ssh.RetryLimit"))
                             throw new Exception("SSH rapid failures exceeded the retry limit.");
                         await CloseSessionAsync(probe.Id);
                         break;
                     }
-                    if (!_sshReconnectAttempts.Contains(probe.Id)) throw new Exception("SSH poll missed exit.");
-                    if (round != 2)
+                    if (!_sshReconnectAttempts.ContainsKey(probe.Id)) throw new Exception("SSH poll missed exit.");
+                    if (round is 3 or 4 or 5)
                     {
-                        await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.Contains(probe.Id)));
+                        var pending = _sshReconnectAttempts[probe.Id];
+                        if (round == 4) await UntilAsync(() => Task.FromResult(File.Exists(holdReply + ".waiting")));
+                        var receiver = MoveProbe();
+                        try
+                        {
+                            if (_sshReconnectAttempts.ContainsKey(probe.Id) || receiver._sshReconnectAttempts.GetValueOrDefault(probe.Id) != pending)
+                                throw new Exception("Pending retry did not follow SSH workspace.");
+                            if (round == 4)
+                            {
+                                await UntilAsync(() => Task.FromResult(receiver._sessions.Any(s => s.Id == probe.Id &&
+                                    s.Pid != dropped.Pid && s.State == SessionStates.Running)));
+                                if (!receiver._sshReconnectAttempts.ContainsKey(probe.Id))
+                                    throw new Exception("Restart reply escaped the verification barrier.");
+                                File.Delete(holdReply + ".waiting");
+                            }
+                            if (round != 3)
+                                await UntilAsync(() => Task.FromResult(!receiver._sshReconnectAttempts.ContainsKey(probe.Id)));
+                        }
+                        finally
+                        {
+                            File.Delete(holdReply + ".waiting");
+                            receiver.Close();
+                        }
+                        if (round == 3 && _sshReconnectAttempts.GetValueOrDefault(probe.Id) != pending)
+                            throw new Exception("Closing secondary lost the pending SSH retry.");
+                        await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.ContainsKey(probe.Id)));
+                        await RefreshAsync(skipGit: true);
+                        var live = _sessions.Single(s => s.Id == probe.Id);
+                        var budget = _sshRetries.GetValueOrDefault(probe.Id);
+                        if (live.State != SessionStates.Running || live.Pid == dropped.Pid ||
+                            budget.Process != new RunningProcess(live.Id, live.Pid, live.CreatedAt) || budget.Attempts != round - 2)
+                            throw new Exception($"SSH transfer lost retry identity or budget in round {round}.");
+                        checks.Add(round switch
+                        {
+                            3 => "Closing secondary during SSH backoff returned the same pending retry to primary",
+                            4 => "Workspace transferred before Host restart reply retained the replacement SSH process and second retry",
+                            _ => "Pending SSH backoff completed in the receiving window and preserved the third retry"
+                        });
+                    }
+                    else if (round != 2)
+                    {
+                        await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.ContainsKey(probe.Id)));
                         if (!_sessions.Any(s => s.Id == probe.Id && s.Pid != probe.Pid && s.State == SessionStates.Running))
                             throw new Exception("SSH process was not replaced.");
                     }
@@ -1500,7 +1622,7 @@ public sealed partial class MainWindow
                     {
                         Notice("cancel-loopback");
                         await CloseSessionAsync(probe.Id);
-                        await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.Contains(probe.Id)));
+                        await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.ContainsKey(probe.Id)));
                         if ((await _client.ListAsync()).Any(s => s.Id == probe.Id) ||
                             C<AtomUI.Desktop.Controls.Alert>("NoticeAlert").Message?.ToString() == Localization.Strings.T("Ssh.Reconnected"))
                             throw new Exception("Cancelled SSH session returned.");
@@ -1513,6 +1635,68 @@ public sealed partial class MainWindow
                 }
                 await SelectWorkspaceAsync(previousTab);
                 checks.Add("OpenSSH loopback reconnected after transport loss and closing the pane cancelled the second retry; rapid failures stopped after three retries");
+                var remote = await _client.CreateAsync(probe.Launch with { Id = null });
+                created.Add(remote.Id);
+                _sftpDismissedSessionId = remote.Id;
+                _sessions = await ListWindowSessionsAsync();
+                await SelectSessionAsync(remote);
+                var sshWindow = ((App)Application.Current!).OpenSecondaryWindow(this, workspaceId: _layout.SelectedWorkspaceId)
+                    ?? throw new Exception("Could not transfer SSH workspace.");
+                try
+                {
+                    sshWindow._sftpDismissedSessionId = remote.Id;
+                    sshWindow._pollOnlySession = remote.Id;
+                    var ticks = 0;
+                    sshWindow._timer.Tick += (_, _) => ticks++;
+                    await UntilAsync(() => Task.FromResult(sshWindow._connections.ContainsKey(remote.Id)));
+                    await UntilAsync(async () => (await _client.ReadAsync(remote.Id)).Contains("CONNECTED_7"));
+                    var elapsed = Stopwatch.StartNew();
+                    await _client.WriteInputAsync(remote.Id, "drop\r"u8.ToArray());
+                    await UntilAsync(async () => (await _client.ReadAsync(remote.Id)).Contains("CONNECTED_8"), 45);
+                    var replacement = sshWindow._sessions.Single(s => s.Id == remote.Id);
+                    if (ticks == 0 || replacement.Pid == remote.Pid || !sshWindow._timer.IsEnabled ||
+                        _sshReconnectAttempts.ContainsKey(remote.Id) || (await ListWindowSessionsAsync()).Any(s => s.Id == remote.Id))
+                        throw new Exception("Secondary SSH reconnect lost ownership.");
+                    File.AppendAllText(Path.Combine(output, "ssh.txt"),
+                        $"secondary pid={remote.Pid} -> {replacement.Pid} ticks={ticks} elapsed_ms={elapsed.ElapsedMilliseconds}\n");
+                    await _client.WriteInputAsync(remote.Id, "drop\r"u8.ToArray());
+                    await UntilAsync(async () => (await _client.ListAsync()).Any(s => s.Id == remote.Id && s.ExitCode == 255));
+                    var ended = (await _client.ListAsync()).Single(s => s.Id == remote.Id);
+                    if (ended.ExitedAt is not { } stopped || stopped < ended.CreatedAt || stopped - ended.CreatedAt >= TimeSpan.FromSeconds(30))
+                        throw new Exception("Missing or inconsistent SSH exit timestamp.");
+                    sshWindow._settings.ConfirmCloseRunningSessions = false;
+                    await sshWindow.CloseSessionAsync(remote.Id);
+                    await UntilAsync(() => Task.FromResult(!sshWindow._sshReconnectAttempts.ContainsKey(remote.Id)));
+                    if ((await _client.ListAsync()).Any(s => s.Id == remote.Id))
+                        throw new Exception("Secondary SSH pane remained after close.");
+                    checks.Add("Secondary window recovered SSH without manual refresh and accepted input after reconnect");
+                }
+                finally { sshWindow._quitting = true; sshWindow.Close(); }
+                for (var index = 9; index <= 10; index++)
+                {
+                    var eof = await _client.CreateAsync(probe.Launch with { Id = null });
+                    created.Add(eof.Id);
+                    _sftpDismissedSessionId = eof.Id;
+                    _sessions = await ListWindowSessionsAsync();
+                    await SelectSessionAsync(eof);
+                    await UntilAsync(async () => (await _client.ReadAsync(eof.Id)).Contains($"CONNECTED_{index}"));
+                    using var process = Process.GetProcessById(eof.Pid);
+                    _ = process.Handle; // Retain the native process handle across exit.
+                    await _client.WriteInputAsync(eof.Id, "drop\r"u8.ToArray());
+                    await UntilAsync(async () => (await _client.ListAsync()).Any(s => s.Id == eof.Id && s.State == SessionStates.Exited));
+                    var exit = (await _client.ListAsync()).Single(s => s.Id == eof.Id);
+                    File.AppendAllText(Path.Combine(output, "ssh.txt"),
+                        $"{index} pid={eof.Pid} host={exit.ExitCode} native={(process.HasExited ? process.ExitCode : (int?)null)}\n");
+                    if (!process.HasExited || exit.ExitCode != process.ExitCode || exit.ExitCode is not (-1 or 255))
+                        throw new Exception("Host missed the native OpenSSH exit code.");
+                    await RefreshAsync(skipGit: true);
+                    if (_sshReconnectAttempts.ContainsKey(eof.Id) != (exit.ExitCode == 255))
+                        throw new Exception("Incorrect retry decision for EOF without SSH exit-status.");
+                    await CloseSessionAsync(eof.Id);
+                    await UntilAsync(() => Task.FromResult(!_sshReconnectAttempts.ContainsKey(eof.Id)));
+                    checks.Add($"SSH EOF case {index} matched native exit {exit.ExitCode} and applied the retry policy");
+                }
+                await SelectWorkspaceAsync(previousTab);
             }
             var transferredWorkspace = _layout.SelectedWorkspaceId ?? throw new Exception("Missing workspace before transfer.");
             if (HasTray)
@@ -1564,10 +1748,11 @@ public sealed partial class MainWindow
             checks.Add("Secondary claims hide the transferred session, prevent local shutdown and release on close");
 
             var cycles = int.TryParse(Environment.GetEnvironmentVariable("TERMFOLD_VERIFY_WINDOW_CYCLES"), out var requestedCycles)
-                ? Math.Clamp(requestedCycles, 1, 100) : 3;
+                ? Math.Clamp(requestedCycles, 1, 5000) : 3;
             var originalProcesses = RunningProcess.Capture(await _client.ListAsync());
             using var memory = new StreamWriter(Path.Combine(output, "window-cycles.csv"));
-            memory.WriteLine("cycle,managed_bytes,private_bytes,handles");
+            var cycleTime = System.Diagnostics.Stopwatch.StartNew();
+            memory.WriteLine("cycle,managed_bytes,private_bytes,handles,elapsed_ms,gen2_collections");
             using var currentProcess = Process.GetCurrentProcess();
             for (var cycle = 1; cycle <= cycles; cycle++)
             {
@@ -1581,9 +1766,9 @@ public sealed partial class MainWindow
                     SessionWindowClaimTable.ClaimsOf(detached).Count != 0 || ((App)Application.Current!).Windows.Contains(detached))
                     throw new Exception($"Cycle {cycle} retained a secondary window resource.");
                 await Task.Delay(150);
-                var managed = GC.GetTotalMemory(forceFullCollection: true);
+                var managed = GC.GetTotalMemory(forceFullCollection: false);
                 currentProcess.Refresh();
-                memory.WriteLine($"{cycle},{managed},{currentProcess.PrivateMemorySize64},{currentProcess.HandleCount}");
+                memory.WriteLine($"{cycle},{managed},{currentProcess.PrivateMemorySize64},{currentProcess.HandleCount},{cycleTime.ElapsedMilliseconds},{GC.CollectionCount(2)}");
                 memory.Flush();
             }
             if (!originalProcesses.SetEquals(RunningProcess.Capture(await _client.ListAsync())))
@@ -1835,10 +2020,10 @@ public sealed partial class MainWindow
     private Control? ProjectRowControl(string projectId) =>
         NavRows().FirstOrDefault(row => row.DataContext is ViewModels.ProjectRow project && project.ProjectId == projectId);
 
-    private static async Task UntilAsync(Func<Task<bool>> condition)
+    private static async Task UntilAsync(Func<Task<bool>> condition, int timeoutSeconds = 20)
     {
         var timer = Stopwatch.StartNew();
-        while(timer.Elapsed < TimeSpan.FromSeconds(20))
+        while(timer.Elapsed < TimeSpan.FromSeconds(timeoutSeconds))
         { if(await condition()) { return; } await Task.Delay(100); }
         throw new TimeoutException("Timed out waiting for terminal render/output.");
     }

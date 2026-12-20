@@ -8,7 +8,13 @@ namespace TermFold.Desktop;
 
 public sealed partial class MainWindow
 {
-    private readonly HashSet<string> _sshReconnectAttempts = new(StringComparer.Ordinal);
+    // One dispatcher task follows the session, including its original backoff deadline.
+    private sealed class PendingReconnect(MainWindow owner)
+    {
+        public MainWindow Owner = owner;
+    }
+
+    private readonly Dictionary<string, PendingReconnect> _sshReconnectAttempts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (RunningProcess Process, int Attempts)> _sshRetries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _manualSftpSpecs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _detectedChildSshSpecs = new(StringComparer.Ordinal);
@@ -362,51 +368,88 @@ public sealed partial class MainWindow
         });
     }
 
+    private void TransferSshRetries(string id, MainWindow target)
+    {
+        if (_sshReconnectAttempts.Remove(id, out var pending))
+        {
+            pending.Owner = target;
+            target._sshReconnectAttempts[id] = pending;
+        }
+        if (_sshRetries.Remove(id, out var retry))
+            target._sshRetries[id] = retry;
+    }
+
     private void ScheduleSshReconnect(SessionInfo session)
     {
         if (!SshReconnectPolicy.ShouldAutoReconnect(session.Executable, session.ExitCode)) return;
-        if (!_sshReconnectAttempts.Add(session.Id)) return;
+        if (SessionWindowClaimTable.IsClaimedByOther(session.Id, this)) return;
+        var pending = new PendingReconnect(this);
+        if (!_sshReconnectAttempts.TryAdd(session.Id, pending)) return;
         var attempt = 0;
         if (_sshRetries.Remove(session.Id, out var prior) &&
             prior.Process == new RunningProcess(session.Id, session.Pid, session.CreatedAt))
-            attempt = SshReconnectPolicy.AttemptsAfterExit(prior.Attempts, DateTimeOffset.UtcNow - session.CreatedAt);
-        _ = ReconnectSshAsync(session, attempt);
+            attempt = SshReconnectPolicy.AttemptsAfterExit(prior.Attempts, (session.ExitedAt ?? DateTimeOffset.UtcNow) - session.CreatedAt);
+        _ = ReconnectSshAsync(session, attempt, pending);
     }
 
     // Stay on the UI dispatcher so a rapid exit cannot land between lock release and cleanup.
-    private async Task ReconnectSshAsync(SessionInfo session, int attempt)
+    private static async Task ReconnectSshAsync(SessionInfo session, int attempt, PendingReconnect pending)
     {
-        bool StillOwned() => !_quitting && !SessionWindowClaimTable.IsClaimedByOther(session.Id, this);
+        bool Active(MainWindow window) =>
+            !window._quitting && !window._windowClosedCts.IsCancellationRequested &&
+            !window._closingSessions.Contains(session.Id) &&
+            window._sshReconnectAttempts.GetValueOrDefault(session.Id) == pending &&
+            !SessionWindowClaimTable.IsClaimedByOther(session.Id, window);
         try
         {
             for (; attempt < SshReconnectPolicy.MaxAttempts; attempt++)
             {
-                await Task.Delay(SshReconnectPolicy.DelayForAttempt(attempt), _windowClosedCts.Token);
-                await _createLock.WaitAsync();
-                await _refreshGate.WaitAsync();
+                // Closing a secondary window can return the pending retry to the primary.
+                await Task.Delay(SshReconnectPolicy.DelayForAttempt(attempt));
+                MainWindow window;
+                while (true)
+                {
+                    window = pending.Owner;
+                    if (!Active(window)) return;
+                    await window._createLock.WaitAsync();
+                    await window._refreshGate.WaitAsync();
+                    if (window == pending.Owner) break;
+                    window._refreshGate.Release();
+                    window._createLock.Release();
+                }
                 try
                 {
-                    var current = _sessions.FirstOrDefault(s => s.Id == session.Id);
-                    if (!StillOwned() || current is not { State: SessionStates.Exited } ||
+                    if (!Active(window)) return;
+                    // The receiving window may still be loading. Host compares PID and creation
+                    // time atomically before restarting, even if a pane was closed in transit.
+                    var current = (await window._client.ListAsync()).FirstOrDefault(s => s.Id == session.Id);
+                    if (!Active(pending.Owner) || current is not { State: SessionStates.Exited } ||
                         current.CreatedAt != session.CreatedAt || current.Pid != session.Pid) return;
-                    Notice(Localization.Strings.F("Ssh.Reconnecting", attempt + 1, SshReconnectPolicy.MaxAttempts));
-                    var restarted = await _client.RestartExitedAsync(current, _windowClosedCts.Token);
-                    if (!StillOwned()) return;
-                    _sshRetries[session.Id] = (new RunningProcess(session.Id, restarted.Pid, restarted.CreatedAt), attempt + 1);
-                    _attention.Acknowledge(session.Id);
-                    ApplyRestart(session.Id, restarted);
-                    RenderNavigation();
-                    await RenderWorkspaceAsync();
-                    if (!StillOwned()) return;
+                    pending.Owner.Notice(Localization.Strings.F("Ssh.Reconnecting", attempt + 1, SshReconnectPolicy.MaxAttempts));
+                    var restarted = await window._client.RestartExitedAsync(session);
+                    var owner = pending.Owner;
+                    if (!Active(owner)) return;
+                    owner._sshRetries[session.Id] = (new RunningProcess(session.Id, restarted.Pid, restarted.CreatedAt), attempt + 1);
+                    owner._attention.Acknowledge(session.Id);
+                    if (owner == window)
+                    {
+                        owner.ApplyRestart(session.Id, restarted);
+                        owner.RenderNavigation();
+                        await owner.RenderWorkspaceAsync();
+                    }
+                    else
+                        _ = owner.RefreshAsync(skipGit: true);
+                    owner = pending.Owner;
+                    if (!Active(owner)) return;
                     if (restarted.State == SessionStates.Exited &&
                         SshReconnectPolicy.ShouldAutoReconnect(restarted.Executable, restarted.ExitCode))
                     {
-                        _sshRetries.Remove(session.Id);
+                        owner._sshRetries.Remove(session.Id);
                         session = restarted;
                         continue;
                     }
                     if (restarted.State == SessionStates.Running)
-                        Notice(Localization.Strings.T("Ssh.Reconnected"));
+                        owner.Notice(Localization.Strings.T("Ssh.Reconnected"));
                     return;
                 }
                 catch (TermFold.Sessions.SessionException ex) when (ex.Code is ErrorCodes.SessionChanged or ErrorCodes.NotFound)
@@ -418,11 +461,14 @@ public sealed partial class MainWindow
                 {
                     Log.Debug(ex, "SSH reconnect attempt {Attempt} failed", attempt + 1);
                 }
-                finally { _refreshGate.Release(); _createLock.Release(); }
+                finally { window._refreshGate.Release(); window._createLock.Release(); }
             }
-            if (StillOwned()) Notice(Localization.Strings.T("Ssh.RetryLimit"), true);
+            if (Active(pending.Owner)) pending.Owner.Notice(Localization.Strings.T("Ssh.RetryLimit"), true);
         }
-        catch (OperationCanceledException) { }
-        finally { _sshReconnectAttempts.Remove(session.Id); }
+        finally
+        {
+            var attempts = pending.Owner._sshReconnectAttempts;
+            if (attempts.GetValueOrDefault(session.Id) == pending) attempts.Remove(session.Id);
+        }
     }
 }

@@ -236,6 +236,9 @@ static async Task<int> SmokeAsync(string[] args)
             }
         }
         await ReconnectVerification.RunAsync(Check);
+        // Exercise native OSC paths even on Linux CI outside WSL.
+        if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("WSL_DISTRO_NAME") is null)
+            Environment.SetEnvironmentVariable("WSL_DISTRO_NAME", "TermFoldSmoke");
         await OscVerification.RunAsync(Check, client, cwd);
         CheckDataSmoke(Path.Combine(temp, "data"));
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.EnsureHostAsync()));

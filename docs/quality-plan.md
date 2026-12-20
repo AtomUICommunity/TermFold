@@ -5,16 +5,16 @@
 |编号|工作与验收条件|状态|
 |---|---|---|
 |A1|统一 Host、窗口、工作区会话范围。新建、克隆、重开、恢复、拆分和刷新后，另一窗口认领的会话不进入本窗口列表。|已验证副窗口转移与释放|
-|A2|退出全部按 Host 统计任务，主窗口为空而副窗口有任务时仍提示。取消、查询失败、关闭超时均允许留在界面重试。更新也要处理关闭失败。分别复验关闭到托盘、只退界面和全部退出。|已验证托盘、空主窗口取消全退、跨进程重开，待跨版本安装|
+|A2|退出全部按 Host 统计任务，主窗口为空而副窗口有任务时仍提示。取消、查询失败、关闭超时均允许留在界面重试。更新也要处理关闭失败。分别复验关闭到托盘、只退界面和全部退出。|已验证托盘、空主窗口取消全退、跨进程重开，正式包静默升级通过，本地候选安装器交互验证通过|
 |A3|限定广播工作区及目标，显示数量、选择接收窗格和报告失败。切换项目或工作区后键入文字，其他窗格收到零字节。|已验证三窗格、切换后零写入及连接丢失|
 |A4|停止和删除成功才写入最近关闭，启动成功才消费记录。重开失败可重试，区分恢复对话与重新启动。|已验证目录丢失后重试|
-|B1|通知区分消息、等待、完成、失败、未知、断开与重连。收件箱显示原因，点击定位并确认已读。通知和退出同时到达也能处理 SSH 重连，取消后无成功提示。|已验证本机 OpenSSH 重置、取消及连续重试上限，待核对其他断线类型|
+|B1|通知区分消息、等待、完成、失败、未知、断开与重连。收件箱显示原因，点击定位并确认已读。通知和退出同时到达也能处理 SSH 重连，取消后无成功提示。|已验证本机 OpenSSH 重置、取消及连续重试上限，已核对本机 TCP 和 SSH 通道关闭，待外网验证|
 |B2|保留删除预设的选择。用可控工具路径测试无额外工具、发现新增工具、删除后重启及手动恢复。跑完数据验证。|已验证|
 |B3|历史按 ID 原子更新，索引支持最近记录查询，有容量控制和清理入口。验证旧库升级、重复写入、万条查询和快照兼容性。|已验证|
 |C1|调整项目与工作区层级、活动窗格、任务状态和等待时间。状态栏摘要可查看完整路径。验证浅深色、三种语言、长中文路径、720×480 和 1440×900。|待多屏验收|
 |C2|CLI 增加紧凑输出，保留默认与 JSON 兼容。验证长路径、同前缀 ID 和中文。|格式测试通过|
-|D1|随 A/B 抽离退出、会话同步、广播和通知策略，复查工作区和设置职责。用行为测试覆盖状态转换，检查重复订阅及资源释放。|策略已抽离，待长时观察|
-|D2|Release 构建、单测、数据验证、独立 Host 冒烟、桌面验证。记录平台和环境。中文输入、候选框、多屏切换、125% 和 150% 缩放及 Linux/macOS 分开记录实测结果。|Windows 自动验证通过，待真机验收|
+|D1|随 A/B 抽离退出、会话同步、广播和通知策略，复查工作区和设置职责。用行为测试覆盖状态转换，检查重复订阅及资源释放。|策略已抽离，2000 轮窗口转移通过|
+|D2|Release 构建、单测、数据验证、独立 Host 冒烟、桌面验证。记录平台和环境。中文输入、候选框、多屏切换、125% 和 150% 缩放及 Linux/macOS 分开记录实测结果。|Windows 自动验证及 WSL2 Linux Host、CLI 和数据验证通过，待真机验收|
 
 ## 验证记录
 
@@ -87,9 +87,108 @@
 - A2 从 73bc1bd 导出并编译 0.3.1 Host，TermFold.Smoke 在新版 Host 路径后接受 --upgrade-from 和旧版 Host 路径。artifacts/upgrade-91421f868d1b4f8dac0455017ed3d039/upgrade.log 记录旧后台拒绝条件退出后 PTY 保持可用，切换后恢复名称、历史和输出，可重启、关闭及退出。该用例验证后台迁移，未操作系统安装目录。
 - A4 条件关闭遇到连接中断时使用完全相同的确认信息重试一次。Host 对已移除的 ID 返回成功，对同 ID 新进程拒绝。请求取消不重试。
 
-## 剩余实机验收步骤
+## 0.3.2 发布结果
 
-1. 实测跨版本安装，并复验旧后台升级提示。
-2. 进一步模拟 Host 完成关闭后响应丢失，核对工作区与重开记录。
-3. 验证外网 SSH、副窗口自动轮询、长时间连续拆分和关闭窗口后的资源回收。
-4. Windows 中文输入法在 125% 与 150% 两屏移动候选框，分别以中简、中繁和英文检查窄窗口、长路径、主题切换。Linux、macOS 分平台复验终端、退出、更新与通知。记录系统、截图和失败步骤。
+- 2026-12-20，提交 36c20af。独立候选树 artifacts/rc-f8e4761a/source 下 Release 单测 354 通过、0 跳过。其 artifacts 目录中 smoke032.log 完整通过，含关闭响应丢失后的原进程确认信息核对。data032.log 通过 100 项，ui-20261220-113247/verification/ui-result.json 通过 100 项，含六轮回环 SSH。超时清理改为回收测试进程树。
+- win-x64 Native AOT 编译成功，aot.log 有 Serilog 与 AtomUI.Controls.Shared 的 IL2104 警告，未见 IL2026 或 IL3050。aot-upgrade.log 记录 0.3.1 到候选原生 Host 的迁移通过。
+- [Validate](https://github.com/AtomUICommunity/TermFold/actions/runs/50576586084) 七项成功，[Release installers](https://github.com/AtomUICommunity/TermFold/actions/runs/50577696028) 六项成功。[v0.3.2](https://github.com/AtomUICommunity/TermFold/releases/tag/v0.3.2) 为最新稳定版，八个包及其校验文件已上传。channel-stable 的 stable.json 版本为 0.3.2，全部六个 Windows、Linux 包的大小与 SHA-256 匹配 GitHub 附件元数据。macOS 两个包按现有流程独立上传。
+
+## 发布后补充验证
+
+- Windows 验证构建在实际删除后断开管道，重试后已删除的窗格从持久布局消失，最近关闭仅保留一项。另一窗格的过期确认被拒绝，原进程存活，重新关闭成功。artifacts/ui-20261220-120159/verification/ui-result.json 共 100 项通过。同目录 window-cycles.csv 记录 100 轮窗口转移，首末轮托管内存 141622176 → 141781568 字节，私有内存 445190144 → 453357568 字节，句柄 841 → 813。采样前主动 GC，仍需长时观察。
+
+## 副窗口 SSH 回归
+
+- Windows 运行 python scripts/verify-ssh.py。artifacts/ui-20261220-120805/verification/ssh.txt 记录副窗口正常触发重连耗时 4006 毫秒。第二轮仅在验证构建屏蔽该会话的终端退出刷新，副窗口没有事件订阅，artifacts/ui-20261220-121027/verification/ssh.txt 记录定时器触发 1 次，耗时 30014 毫秒。进程替换后测试端收到第八次输入，主窗口未接管，关闭后会话消失。artifacts/ui-20261220-121027/verification/ui-result.json 通过。
+- Host 记录退出时间，避免把刷新等待时间计入 SSH 运行时长。旧后台缺少该字段时按观察时间计算。此修改在 0.3.2 发布后进行，仅验证了本机回环连接。
+
+- 本轮桌面检查共 102 项通过，Release 单测 354 项通过。
+
+## 正式包升级与发布后 CLI 修复
+
+- 运行 scripts/verify-installer.ps1 -InputDirectory artifacts/install-032-9efc/input -CandidateDirectory artifacts/cold-proof。证据位于 artifacts/install-032-9efc/sandbox-8fea075eb9d744dbbdedb646a46050cc，verified.txt 记录 GitHub 两个正式包的 SHA-256。断网 Windows Sandbox 中两次静默安装退出码均为 0，实装版本依次为 0.3.1 和 0.3.2。自研安装器不支持 Inno 的 /LOG 参数，以 result/checks.txt、sessions.json、compact.txt 和 status.txt 为准。
+- 旧版先启动后台并创建终端，执行 --shutdown-host 后覆盖安装，再启动新版后台。旧记录为 exited 且 restoredFromState 为 true，新进程为 running。此项只证明历史恢复，不保留运行进程，未覆盖交互更新。
+- sandbox-1001a53443834aae844e118717bd7c93 中 0.3.1 CLI 冷启动误找 cli/host，0.3.2 源码也有相同路径问题。已发布版本可先启动桌面后台。发布后本地修正相邻 host 目录查找。两轮候选构建在 PowerShell 捕获输出时超过 60 秒后中止，单独重定向子进程流无效。改为 Windows CLI 启动前清除三个标准句柄的继承标志，最终沙盒使用独立管道执行 Native AOT CLI new 并捕获 ID，list --json 确认唯一新会话正在运行。此修复未发布。
+- artifacts/cold-proof/smoke.log 记录 0.3.1 后台到本地 Native AOT 后台迁移通过，full.log 记录独立冒烟通过。tests.log 记录 354 项 Release 单测通过。最后 CLI 变更另经 Release 编译、Native AOT 发布和上述沙盒复验。
+
+## 安装器进程占用保护
+
+- 发布版安装器会直接结束安装目录内的进程树。发布后本地改用占用检查，交互提示重试或取消，静默模式等待 5 秒后仍有占用则失败退出。仍有检查后进程重新启动的时间窗口。
+- 运行 scripts/verify-installer.ps1 -InputDirectory artifacts/install-032-9efc/input -CandidateSetup artifacts/setup-proof/candidate.exe -CandidateDirectory artifacts/cold-proof。候选安装器由本地 Native AOT 引导程序与正式 0.3.2 负载组成，未发布。artifacts/install-032-9efc/sandbox-45016c73a4574fe4b387429f8df20ff1/result/status.txt 为 PASS。0.3.1 活跃时静默安装返回 1，交互取消后会话 ID、PID、运行状态和旧版本保持，主动关闭后台后重试，主程序和注册表版本均更新，旧历史、新会话和独立 CLI 冷启动通过。沙盒通过窗口消息操作，未检查提示文案的实际渲染。
+
+- 同一命令追加卸载回归，artifacts/install-032-9efc/sandbox-e81993f346fd4fba8d7319eaa10c2fca/result/checks.txt 记录候选卸载器有活跃会话时静默返回 1，取消后同 ID、同 PID 的终端仍在运行，注册表保留 0.3.2。退出后台并重试后，主程序、CLI、Host、卸载注册项均消失，关闭卸载窗口后确认卸载器已自删除。仅在断网 Windows Sandbox 默认路径验证，未发布。
+
+- artifacts/install-032-9efc/sandbox-d692adb68a7b4e05aa4c58e7da977bd2/result 在 100% 缩放下通过。检查 busy-1.png、busy-2.png、busy-3.png，简体中文、英文、繁体中文正文均完整，无截断或重叠。系统消息框的重试与取消按钮随 Windows 语言，三张图均为简体中文，取消有默认焦点。已确认三次取消后原会话仍在运行。
+
+- 本地安装器启用逐显示器 DPI 感知，收到 WM_DPICHANGED 后复用目录编辑框并重设位置、字体和窗口圆角，保留输入。Native AOT 候选程序 artifacts/setup-proof/dpi/candidate.exe 和正式 0.3.2 负载在 artifacts/install-032-9efc/sandbox-d9c79d0863b64243b9596bdead97fa54/result 完成 100% 缩放回归。安装及卸载占用保护、取消、重试、历史恢复和 CLI 冷启动通过。尚无物理跨屏 DPI 切换证据。
+
+## 安装器模拟缩放
+
+- 本机两屏均为 1920×1080，GetDpiForMonitor 对两个不同句柄均返回 96 DPI。使用带 VERIFY_SETUP_DPI 编译常量的本地安装器和 scripts/verify-installer.ps1 -SimulateDpi，在断网 Windows Sandbox 调用同一布局方法。普通 Native AOT 构建也编译通过。第一次脚本查找 EDIT 控件失败，改由 C# 传入 null 标题后通过。
+- artifacts/install-032-9efc/sandbox-c04cb50ddaa8415984f8eabcc94053cc/result 中 checks.txt 和 layout-120.png、layout-144.png、layout-96.png 记录 125% → 150% → 100% 的窗口尺寸依次为 675×475、810×570、540×380，编辑框为 478×25、573×30、382×20。每次均读回原安装路径，150% 下末尾两个字符超出可见范围。安装与卸载占用、取消、重试通过。此模拟未改变系统缩放，未覆盖系统提示框缩放、物理跨屏或输入法候选框。
+
+- 初次截图中 150% 下的安装路径被截断，单独滚动到末尾又遮住了盘符。调整字体像素取整和编辑框内边距，仅在用户浏览选择目录后定位到末尾。最终复验 artifacts/install-032-9efc/sandbox-1121508fe8a1472ba4c1952a2c42af0f/result 的 layout-120.png、layout-144.png、layout-96.png 均能看到默认路径的盘符和完整目录名，三次读回值相同，安装、卸载和 CLI 回归通过。普通 Native AOT 构建成功。模拟截图为简体中文，不代表系统对话框与多屏输入法已验收。
+
+## 窗口长时回归
+
+- 设置 TERMFOLD_VERIFY_WINDOW_CYCLES=2000 后执行 scripts/verify-ui.ps1 -Configuration Release，artifacts/ui-20261220-130035/verification/ui-result.json 通过 100 项。window-cycles.csv 有 2000 个连续样本，用时 24.8 分钟。每轮核对连接、终端、定时器、归属与窗口列表，结束时运行进程集合与初始相同。
+- 未强制垃圾回收。按每 100 轮分组，托管内存中位数范围为 157411488.0 至 158678440.0 字节，私有内存为 454311936.0 至 469018624.0 字节，句柄为 820.0 至 841.0。首末组私有内存中位数增加 8736768 字节。测试覆盖同一工作区反复转移和关窗，未覆盖多日使用。
+
+## SSH 重试次数与窗口归属
+
+- 已连接的 SSH 会话拆到另一窗口或回到主窗口时，同步交接 PID、创建时间和重试次数。仅在会话认领成功时交接，进程身份变化后仍按新进程处理。此前在每个窗口独立保存，原窗口刷新可能丢弃重试记录。
+- python scripts/verify-ssh.py 的 8 轮回环验证中，第 5 轮将已重连两次的会话移至副窗口，刷新主窗口后再移回，断言双方只在持有会话时保留两次重试记录。第 6 轮仍触发三次上限。artifacts/ui-20261220-133704/verification/ui-result.json 共 103 项通过，ssh.txt 记录副窗口定时刷新 1 次后 31481 毫秒完成重连。此次覆盖运行中转移，未验证等待重试期间跨窗口转移。
+- 并发单测构建时桌面验证进程占用 TermFold.exe，第一次构建失败。桌面验证退出后单独运行 dotnet test tests/TermFold.Tests -c Release --no-restore，artifacts/setup-proof/transfer-tests-rerun.log 记录 354 项通过、零跳过。
+
+- 等待重试期间交接同一个异步任务，保留原倒计时与重试次数。到期核对归属、关闭状态、Host 中的退出状态、PID 和创建时间，Host 再串行检查进程身份。首次脚本写入导致源码文件头编码错误，已修复并重新构建。artifacts/ui-20261220-134647/verification/ui-result.json 第 5 轮交接断言失败，测试改为按会话 ID 查找工作区，避免返回后选中其他标签。
+- artifacts/ui-20261220-134915/verification/ui-result.json 共 104 项通过。第 5 轮在等待第 3 次重试时移到副窗口并在那里重连，返回主窗口后第 6 轮触发上限。ssh.txt 记录另一副窗口 1 次定时刷新后 31573 毫秒重连。artifacts/setup-proof/pending-tests.log 记录 Release 单测 354 项通过、零跳过。仍未定点测试 Host 已收到重启请求但尚未响应时跨窗口交接，以及等待期间关闭副窗口返回主窗口。
+
+- artifacts/ui-20261220-135609/verification/ui-result.json 共 106 项通过。第 3 轮等待期间关闭副窗口，主窗口收到同一个重试任务。第 4 轮验证版 Host 启动替换进程后暂缓回复，副窗口先观察新进程，再放行回复，返回主窗口后核对 PID、创建时间和重试次数。延迟仅在 TERMFOLD_VERIFY 构建及专用管道启用。
+- 双向 TCP shutdown 和关闭 SSH 通道未发送 exit-status，分别在 artifacts/ui-20261220-135905 和 artifacts/ui-20261220-140312 返回 -1，原测试期待重连而失败。扩展 python scripts/verify-ssh.py 为十轮，前八轮保留 TCP reset，第九、十轮在断开前保留 Windows 原生进程句柄，对照退出结果及重试策略。artifacts/ui-20261220-140757/verification/ui-result.json 共 108 项通过，ssh.txt 记录 PID 46628 和 9172 的 Host 及原生退出码均为 -1，均未重试。仅对 255 自动重连，未将其他非零结果视作可重试断线。该证据限于本机 OpenSSH 和回环服务。artifacts/setup-proof/extended-tests.log 的 Release 单测 354 项通过、零跳过。
+
+## Linux Host 与 CLI 补测
+
+- WSL2 注册名 Ubuntu-24.04，实际 /etc/os-release 为 Ubuntu 26.04.1 LTS x86_64。Windows 端 dotnet publish -c Release -r linux-x64 --self-contained true -p:PublishAot=false 后在 WSL 中运行，证据在 artifacts/wsl-qa-1。没有验证 Linux Native AOT 或完整桌面环境。
+- 首次 Linux 冒烟中不存在的 OSC 7 目录被重写为 Windows UNC 路径，导致会话重启失败。HostedSession 仅在 Windows Host 上启用 WSL 映射。Linux 冒烟在未设置 WSL_DISTRO_NAME 时也注入该变量以复现。最终 Smoke/TermFold.Smoke 以 SessionHost/TermFold.SessionHost 为参数运行，smoke-final.log 有 143 条 PASS，覆盖无效目录、重启、PTY、重连、事件推送和关闭后的历史恢复。Windows Release 同步复验，windows-smoke.log 有 139 条 PASS。
+- cli-run.log 中冷启动时 Python 捕获 termfold new 标准输出，10 秒超时，独立管道仍能正常关闭 Host。Unix 客户端启动 Host 时隔离标准流并异步读取输出。cli-fixed.sh 在临时目录按 cli/、host/ 同级布局复验，cli-fixed.log 记录同时捕获 stdout、stderr 成功，中文带空格路径、终端输出、退出码 0、紧凑列表、JSON 和关闭响应均通过。
+- data.log 初次因 WSL 没有 dotnet 命令而失败。WSL 软件源域名解析失败，Windows 侧从 Ubuntu 镜像获取 SDK、运行时和 libunwind，逐个核对 WSL 本地 APT 索引 SHA-512 后解包到独立临时目录，没有更改系统安装。data5.log 记录诊断使用 10.0.116，Linux 数据验证 94 项通过，包含更新回滚和清理。仓库编译仍使用 Windows SDK，未用 10.0.116 构建仓库。
+
+## 回归稳定性
+
+- artifacts/setup-proof/linux-qa-tests.log 初次回归中 Bash 语言与 SFTP 防抖各失败一项，单独复验均通过。两组测试共享临时 Bash 脚本，现用同一 xUnit 集合排除并发写入，其他集合仍并行。stability-1.log 再次捕获 SFTP 期望两次、实际三次上传。原测试两次保存间异步等待 15 毫秒，负载下未保证短于 80 毫秒，未记录当时的实际间隔。改用连续同步保存，严格断言完整上传序列为 v2、v4。未改产品防抖时间。
+- Linux 补测改动后，artifacts/ui-20261220-150428/verification/ui-result.json 的桌面及 SSH 检查通过。与 UI 重叠执行的单测构建因 TermFold.exe 文件锁自动重试，后续独立 Release 构建零警告、零错误。artifacts/setup-proof/batch-1.log 至 batch-4.log 连续四轮各 354 项通过。
+
+## WSLg 桌面验证
+
+- Windows 基础复验 scripts/verify-ui.ps1 -Configuration Release 在 artifacts/ui-20261220-152803/verification/ui-result.json 中通过 100 项，未启用 SSH。此轮在修改 Linux 验证入口前启动。
+- Windows 发布 linux-x64 自包含桌面验证构建，启用 VerifyUi，关闭 PublishAot 与 PublishReadyToRun。WSLg 通过 X11 打开窗口，以独立数据目录运行 Desktop/TermFold --verify-ui。证据均在 artifacts/wsl-qa-1 下。ui-YmynLT 筛选框宽度为 0，等待布局后 ui-yIakAi 宽度为 226。ui-MnQe8r 完成 28 项后在 Bash 等待 PowerShell 输出超时。ui-TY5x1Q 记录窗口非活动、焦点仍在 TerminalView，ui-QuBuY3 调用 Activate 后等待超时。临时 fontconfig 加载 /mnt/c/Windows/Fonts 后，ui-TY5x1Q 的 settings-search.png 中文正常显示。
+- Xvfb 和依赖按 APT 索引校验后在临时目录解包。ui-r9W9JF 缺少 /usr/bin/xkbcomp，使用 bwrap 临时挂载后 ui-fOKame 启动显示器但 Host 未就绪，ui-owKitf 出现 free() 错误。没有安装系统包。
+- ui-bouIcq 用 printf 输出中文成功（旧检查名误标 PowerShell），--norc 使 PrepareBash 跳过集成，Kitty 模式未复位。改用 bash -i，ui-emTp3I/verification/ui-result.json 中 35 项通过，包括中文输出、键盘模式复位、三语和窄宽命令面板。filter-focus-error.txt 记录焦点失败，未计入通过项，后续全屏切换失败。Linux 桌面未通过。artifacts/setup-proof/final-tests.log 记录 dotnet test TermFold.slnx -c Release --no-restore 通过 354 项，未覆盖后续验证代码改动。
+- WSLg 下全屏切换改为最多等 3 秒，ui-5OwpVa 通过全屏后停在中文回放。ui-Sk8gXe/verification/replay-markers.txt 显示“你好”在窄分屏折成两行，同一 PID 仍在运行。ui-E6O2Dn 仅分段匹配，未证明完整回放，ui-H6cp3R 把路径与文件名比较导致默认 Shell 断言失败。
+- ui-taOMgC 使用 sh 验证默认 Shell，仅合并 IsWrapped 标记的续行并匹配完整中文输出。WSLg 下 78 项通过，包含正常退出、非零退出保留、Host 崩溃恢复。filter-focus-error.txt 记录非活动窗口筛选框未获焦点，最小化后等待 Git 定时器停止超时。尚未确定是否收到最小化事件。未验证产品搜索跨行匹配。artifacts/setup-proof/final-tests2.log 记录最新 Release 单测 354 项通过、零跳过。
+- 新验证代码复验 Windows scripts/verify-ui.ps1 -Configuration Release，在 artifacts/ui-20261220-162536/verification/ui-result.json 中全部通过 100 项。此轮 SSH 未启用。artifacts/setup-proof/ui-cross-platform.log 保留控制台结果。
+
+## Linux 隔离桌面与焦点修复
+
+- artifacts/wsl-qa-1 下使用 WSL2、Xvfb 1920×1080×24、Fluxbox 和 xcompmgr -a。仅 Xvfb 通过 bwrap 挂载临时 xkbcomp。使用独立 Xauthority、数据目录及临时字体配置。运行 Desktop/TermFold --verify-ui。ui-Pb8qg4 和 ui-gDhizG 在活动窗口复现焦点失败。ui-aG79HL/verification/filter-focus-trace.txt 记录筛选框先获得焦点，随后终端重新获得焦点，该诊断曾手动请求焦点，不作为通过证据。
+- MainWindow.Chrome.cs 将筛选框聚焦排在待处理输入之后，并在回调时检查实际可见性。移除诊断中的主动聚焦。ui-5qKrr5 通过焦点，未启用合成器时透明度检查失败。启用 xcompmgr 后 ui-SF3o1s/verification/ui-result.json 中 99 项全部通过，包括焦点、全屏、透明度、Git 轮询暂停和恢复。未覆盖实体显示器、系统输入法和外网 SSH。
+- Windows scripts/verify-ui.ps1 -Configuration Release 证据在 artifacts/ui-20261220-165042/verification/ui-result.json。dotnet test TermFold.slnx -c Release --no-restore 在 artifacts/setup-proof/focus-tests.log 中通过 354 项、零跳过。
+
+## 发布后最终复查
+
+- 重新编译 VerifyUi 时发现末尾残留 missingFilterFocus 引用。移除后仍在打开筛选框时断言焦点、可见性和宽度。dotnet test TermFold.slnx -c Release --no-restore 通过 354 项，python scripts/verify-ssh.py 在 artifacts/ui-20261220-173528/verification/ui-result.json 通过 108 项，含十轮回环 SSH。artifacts/setup-proof/smoke-final.log 记录 Windows Host 139 条 PASS。
+- Windows Sandbox 首轮 sandbox-ca38d0e7304146929482d70f11e24e93 出现卸载器残留和 125% 路径绘制不全。父窗口绘制排除子控件，成功卸载后在窗口退出时启动 Windows PowerShell 等待原进程结束并重试删除。系统限制 PowerShell 或文件持续被占用时可能残留。取消与失败不会触发清理。
+- scripts/verify-installer.ps1 -SimulateDpi 使用本地 Native AOT 安装器和 0.3.2 负载。artifacts/install-032-9efc/sandbox-f46a762dffc246d6a32b99a5d3cf41cd/result 通过升级、拒绝占用、取消、重试、历史、CLI 冷启动与卸载完成页停留四秒后自删除。artifacts/setup-proof/layout-final.png 中三语在 96、120、144 DPI 的九种布局均可读，路径逐次读回一致。production-final.log 记录无模拟开关的安装器编译成功。以上改动未包含在 v0.3.2 中。
+- Linux 重建后，初次 Xvfb 缺少临时依赖，ui-kdU301 在进入验证前报 free(): invalid pointer。隔离临时库并启用软件渲染后，artifacts/wsl-qa-1/ui-6CnvK8 本轮未确认通过，保留现场以便排查。此前 ui-SF3o1s 的 99 项结果仅对应当时构建。
+
+- artifacts/setup-proof/data-final.log 为 Windows 数据验证 100 项通过。WSL 单独使用 Linux 临时目录中的桌面程序和 X11 配置，artifacts/wsl-qa-1/ui-wmXTRt 未通过，仍需检查启动日志。外网 SSH、macOS 和混合 DPI 实机验收仍未完成。
+
+## 0.3.3 遗留项与实机验收
+
+- 优先验证 Linux 桌面启动。WSL2 Ubuntu 26.04.1 x64、Xvfb 1920×1080、Fluxbox 和 xcompmgr 下，自包含非 AOT 构建执行 TermFold --verify-ui，ui-wmXTRt 已创建 ui.lock 和 workbench.db，随后报 free(): invalid pointer，未生成 ui-result.json。原因未定位，发布包使用 Native AOT，影响范围未知。
+- 在真实 Linux 桌面解压 0.3.3 的 linux-x64.tar.gz，从终端执行 TERMFOLD_DATA="$(mktemp -d)" ./TermFold。确认主窗口可见、新建终端能输入中文、Ctrl+Shift+F 后焦点留在筛选框、拆窗后退出全部可再次启动。若失败，保留终端输出、退出码、发行版、X11 或 Wayland、显卡驱动版本及脱敏日志，用独立目录对照 0.3.2。未复现时仍保留 WSL 条目。
+- 最后一轮 Windows 安装器模拟验证 sandbox-f611ac6d02434721b15dd9164a7e9618 通过。测试用 0.3.2 负载搭配新引导程序，未验证正式 0.3.3 安装包。
+
+1. 复验 125% 和 150% 缩放下安装器三语提示。
+2. 验证外网 SSH。
+3. Windows 中文输入法在 125% 与 150% 两屏移动候选框，分别以中简、中繁和英文检查窄窗口、长路径、主题切换。Linux、macOS 分平台复验终端、退出、更新与通知。记录系统、截图和失败步骤。

@@ -13,6 +13,7 @@ internal sealed class SetupWindow
 
     private const uint WsPopup = 0x80000000;
     private const uint WsVisible = 0x10000000;
+    private const uint WsClipChildren = 0x02000000;
     private const uint WsChild = 0x40000000;
     private const uint WsTabStop = 0x00010000;
     private const uint EsAutoHScroll = 0x0080;
@@ -120,8 +121,12 @@ internal sealed class SetupWindow
         _wndProc = WindowProc;
     }
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
     public int Run()
     {
+        SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor v2
         var startupInput = new GdiplusStartupInput { GdiplusVersion = 1 };
         GdiplusStartup(out _gdipToken, ref startupInput, IntPtr.Zero);
         LoadEmbeddedLogo();
@@ -146,7 +151,7 @@ internal sealed class SetupWindow
             WsExAppWindow,
             className,
             _options.IsUninstall ? SetupStrings.T("App.UninstallTitle") : SetupStrings.T("App.Title"),
-            WsPopup | WsVisible,
+            WsPopup | WsVisible | WsClipChildren,
             (screenW - LogicalWidth) / 2,
             (screenH - LogicalHeight) / 2,
             LogicalWidth,
@@ -166,12 +171,7 @@ internal sealed class SetupWindow
         DwmSetWindowAttribute(_hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
         int corner = DwmwcpRound;
         DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
-        if (!DwmRoundsCorners)
-        {
-            var d = (int)Math.Round(CornerRadius * 2 * _dpiScale);
-            // The system owns the region after SetWindowRgn, so it is not deleted here.
-            SetWindowRgn(_hwnd, CreateRoundRectRgn(0, 0, scaledW + 1, scaledH + 1, d, d), true);
-        }
+        UpdateCorners(scaledW, scaledH);
 
         CreateEditControl(hInstance);
         UpdateEditVisibility();
@@ -193,24 +193,50 @@ internal sealed class SetupWindow
     private void CreateEditControl(IntPtr hInstance)
     {
         _editBgBrush = CreateSolidBrush(Theme.EditBgColorRef);
-        _editFont = CreateFontW(
-            -(int)Math.Round(13 * _dpiScale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
 
         _editHwnd = CreateWindowExW(
             0,
             "EDIT",
             _pendingDir,
             WsChild | WsTabStop | EsAutoHScroll,
-            (int)Math.Round(36 * _dpiScale),
-            (int)Math.Round(173 * _dpiScale),
-            (int)Math.Round(382 * _dpiScale),
-            (int)Math.Round(20 * _dpiScale),
+            0, 0, 0, 0,
             _hwnd,
             IntPtr.Zero,
             hInstance,
             IntPtr.Zero);
 
-        SendMessageW(_editHwnd, WmSetFont, _editFont, new IntPtr(1));
+        LayoutDirectoryEdit();
+    }
+
+    private void RevealDirectoryEnd()
+    {
+        var end = new IntPtr(GetWindowTextLengthW(_editHwnd));
+        SendMessageW(_editHwnd, 0x00B1, end, end); // EM_SETSEL
+        SendMessageW(_editHwnd, 0x00B7, IntPtr.Zero, IntPtr.Zero); // EM_SCROLLCARET
+    }
+
+    private void LayoutDirectoryEdit()
+    {
+        if (_editHwnd == IntPtr.Zero) return;
+        SetWindowPos(_editHwnd, IntPtr.Zero, (int)Math.Round(36 * _dpiScale), (int)Math.Round(173 * _dpiScale),
+            (int)Math.Round(382 * _dpiScale), (int)Math.Round(20 * _dpiScale), 0x0014);
+        var font = CreateFontW(-(int)Math.Floor(13 * _dpiScale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+        if (font == IntPtr.Zero) return;
+        SendMessageW(_editHwnd, WmSetFont, font, new IntPtr(1));
+        // The surrounding rounded field already provides horizontal padding.
+        SendMessageW(_editHwnd, 0x00D3, new IntPtr(3), IntPtr.Zero); // EM_SETMARGINS
+        if (_editFont != IntPtr.Zero) DeleteObject(_editFont);
+        _editFont = font;
+        // Keep the existing selection when the window moves between monitors.
+        SendMessageW(_editHwnd, 0x00B7, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private void UpdateCorners(int width, int height)
+    {
+        if (DwmRoundsCorners) return;
+        var diameter = (int)Math.Round(CornerRadius * 2 * _dpiScale);
+        var region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+        if (region != IntPtr.Zero && SetWindowRgn(_hwnd, region, true) == 0) DeleteObject(region);
     }
 
     private void UpdateEditVisibility()
@@ -219,10 +245,31 @@ internal sealed class SetupWindow
         ShowWindow(_editHwnd, _page == PageKind.Welcome ? SwShow : SwHide);
     }
 
+    private void ApplyDpi(int dpi, int left, int top)
+    {
+        if (dpi == 0) return;
+        _dpiScale = dpi / 96f;
+        var width = (int)Math.Round(LogicalWidth * _dpiScale);
+        var height = (int)Math.Round(LogicalHeight * _dpiScale);
+        SetWindowPos(_hwnd, IntPtr.Zero, left, top, width, height, 0x0014);
+        UpdateCorners(width, height);
+        LayoutDirectoryEdit();
+        InvalidateRect(_hwnd, IntPtr.Zero, true);
+    }
+
     private IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         switch (msg)
         {
+#if VERIFY_SETUP_DPI
+            // Only available in the dedicated single-monitor Sandbox build.
+            case 0x8004 when wParam.ToInt64() is 96 or 120 or 144:
+                ApplyDpi(wParam.ToInt32(), 40, 40);
+                return IntPtr.Zero;
+#endif
+            case 0x02E0 when lParam != IntPtr.Zero && hwnd == _hwnd: // WM_DPICHANGED
+                ApplyDpi((int)(wParam.ToInt64() & 0xffff), Marshal.ReadInt32(lParam), Marshal.ReadInt32(lParam, 4));
+                return IntPtr.Zero;
             case WmEraseBkgnd:
                 return new IntPtr(1);
 
@@ -395,6 +442,7 @@ internal sealed class SetupWindow
                     {
                         _pendingDir = selected;
                         SetWindowTextW(_editHwnd, selected);
+                        RevealDirectoryEnd();
                     }
                 }
             }
@@ -415,10 +463,34 @@ internal sealed class SetupWindow
         return string.IsNullOrWhiteSpace(text) ? _pendingDir : text;
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint flags);
+
+    private bool CheckRunningProcesses(string directory)
+    {
+        const uint retryCancelWarning = 0x05 | 0x30 | 0x100;
+        const int retry = 4;
+        try
+        {
+            while (WindowsIntegration.IsInUse(directory))
+            {
+                if (MessageBoxW(_hwnd, SetupStrings.T("Error.InUse"), "TermFold", retryCancelWarning) != retry)
+                    return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBoxW(_hwnd, ex.Message, "TermFold", 0x10);
+            return false;
+        }
+    }
+
     private void StartInstall()
     {
         if (_payload is null) return;
         _pendingDir = ReadEditDirectory();
+        if (!CheckRunningProcesses(_pendingDir)) return;
         _page = PageKind.Progress;
         _progress = 0.04;
         _statusText = SetupStrings.T("Step.Preparing");
@@ -454,14 +526,17 @@ internal sealed class SetupWindow
         });
     }
 
+    public bool UninstallCompleted { get; private set; }
+
     private void StartUninstall()
     {
+        var installDir = Path.GetDirectoryName(Environment.ProcessPath!) ?? _options.InstallDirectory;
+        if (!CheckRunningProcesses(installDir)) return;
         _page = PageKind.Progress;
         _progress = 0.05;
         _statusText = SetupStrings.T("Step.Stopping");
         UpdateEditVisibility();
 
-        var installDir = Path.GetDirectoryName(Environment.ProcessPath!) ?? _options.InstallDirectory;
         var progress = new Progress<(string Message, double Progress)>(p =>
         {
             _statusText = p.Message;
@@ -474,6 +549,7 @@ internal sealed class SetupWindow
             try
             {
                 await SetupEngine.RunUninstallAsync(installDir, progress);
+                UninstallCompleted = true;
                 PostMessageW(_hwnd, WmAppDone, IntPtr.Zero, IntPtr.Zero);
             }
             catch (Exception ex)

@@ -60,6 +60,10 @@ public sealed class SessionClient : IDisposable
                 FileName = executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? "dotnet" : executable,
                 WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = false, CreateNoWindow = true
             };
+            // The background host must not inherit a caller's redirected stdout or stderr. Otherwise
+            // shell automation waiting for EOF blocks until the session host has shut down.
+            if (!OperatingSystem.IsWindows())
+                start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             if (executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(executable);
             start.ArgumentList.Add("--pipe"); start.ArgumentList.Add(_pipeName);
             start.ArgumentList.Add("--log"); start.ArgumentList.Add(_options.LogPath);
@@ -70,6 +74,12 @@ public sealed class SessionClient : IDisposable
             // Keep the handle: when a later request finds the pipe closed, the exit code is the only
             // evidence of what the host did, and it costs nothing to have it at hand.
             var process = Process.Start(start) ?? throw new SessionException("Host process did not start", ErrorCodes.HostStartFailed);
+            if (start.RedirectStandardOutput)
+            {
+                process.StandardInput.Close();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+            }
             _hostProcess?.Dispose(); _hostProcess = process;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_options.StartupTimeout);

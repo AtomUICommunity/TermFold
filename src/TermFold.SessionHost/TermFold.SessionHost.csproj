@@ -5,6 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(VerifyUi)' == 'true'">
+    <DefineConstants>$(DefineConstants);TERMFOLD_VERIFY</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../TermFold.Protocol/TermFold.Protocol.csproj" />
     <PackageReference Include="Porta.Pty" Version="2.2.4" />

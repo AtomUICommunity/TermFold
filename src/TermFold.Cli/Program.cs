@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Runtime.InteropServices;
 using TermFold.Protocol;
 using TermFold.Sessions;
 
@@ -131,6 +132,16 @@ internal static class Program
         {
             Console.Error.WriteLine("--dir must be right or down.");
             return 2;
+        }
+        // Windows can inherit the CLI's original pipe handles even when a child
+        // redirects its streams. PowerShell then waits for host exit to see EOF.
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var stream in new[] { -10, -11, -12 })
+            {
+                var handle = GetStdHandle(stream);
+                if (handle != 0 && handle != -1) SetHandleInformation(handle, 1, 0);
+            }
         }
         await client.EnsureHostAsync();
         SessionInfo? anchor = null;
@@ -531,12 +542,23 @@ internal static class Program
         }
     }
 
+    [DllImport("kernel32.dll")]
+    private static extern nint GetStdHandle(int stream);
+
+    [DllImport("kernel32.dll")]
+    private static extern int SetHandleInformation(nint handle, uint mask, uint flags);
+
     private static string? FindHostExecutable()
     {
         var name = OperatingSystem.IsWindows() ? "TermFold.SessionHost.exe" : "TermFold.SessionHost";
         var sibling = Path.Combine(AppContext.BaseDirectory, "host", name);
         if (File.Exists(sibling)) return sibling;
         var sameDir = Path.Combine(AppContext.BaseDirectory, name);
-        return File.Exists(sameDir) ? sameDir : null;
+        if (File.Exists(sameDir)) return sameDir;
+        // Published packages place cli/ and host/ side by side.
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        if (directory.Name != "cli" || directory.Parent is null) return null;
+        var packaged = Path.Combine(directory.Parent.FullName, "host", name);
+        return File.Exists(packaged) ? packaged : null;
     }
 }

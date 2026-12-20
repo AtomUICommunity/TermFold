@@ -51,6 +51,7 @@ internal static class Program
                 {
                     var dir = Path.GetDirectoryName(exePath) ?? installDir;
                     SetupEngine.RunUninstallAsync(dir).GetAwaiter().GetResult();
+                    ScheduleUninstallerCleanup(exePath, dir);
                     return 0;
                 }
 
@@ -76,6 +77,16 @@ internal static class Program
             return 1;
         }
 
-        return new SetupWindow(options, payload).Run();
+        var window = new SetupWindow(options, payload);
+        var exitCode = window.Run();
+        if (window.UninstallCompleted)
+            ScheduleUninstallerCleanup(exePath, Path.GetDirectoryName(exePath) ?? installDir);
+        return exitCode;
+    }
+
+    private static void ScheduleUninstallerCleanup(string executable, string directory)
+    {
+        if (OperatingSystem.IsWindows() && File.Exists(executable))
+            WindowsIntegration.ScheduleSelfDelete(executable, directory);
     }
 }

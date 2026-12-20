@@ -486,3 +486,20 @@ remediation-plan.md            历史问题清单（P0–P3，部分已并入本
   2. 对未变动的静态终端行缓存 `GlyphRun`，仅重排脏行；
   3. 清理渲染热路径上的临时字符串与数组分配（`Span` / 缓存复用）。
 - **暂缓原因**：当前正常开发与多 Agent 并行场景帧率与流畅度已达标，等实际遇到百万行构建日志明显掉帧时再启动。
+
+---
+
+## 12. 后续可参考项目 / 技术观察清单
+
+| 项目 | 仓库 | 定位 | 评估日期 | 状态 | 复审条件 |
+|---|---|---|---|---|---|
+| **AwAUI + AwA.Arc.Terminal** | [AwAUI/AwAUI](https://github.com/AwAUI/AwAUI) / [AwAUI/AwA.Arc](https://github.com/AwAUI/AwA.Arc) | 纯 C# 自绘跨平台 UI 引擎（MIT，`.awaui` + CSS + 自研 RHI/文本引擎，NativeAOT 友好）及其配套终端组件 | 2026-12-20 | 长期观察（暂不迁移） | AwAUI 达到 1.0 稳定版，且 `AwA.Arc.Terminal` 补齐现代键盘/鼠标/同步输出协议与 Windows 中文 IME 实战验证 |
+
+### 12.1 AwAUI / AwA.Arc.Terminal 评估备忘（2026-12-20）
+- **可借鉴/潜在优势**：
+  - 原生面向 NativeAOT 设计，无 Avalonia + AtomUI 主题树与 SkiaSharp 原生大库，空壳内存与冷启动有优势；
+  - `DrawingSurface` 的 `GlyphRun` 批处理与 `TerminalRowCache` 行缓存思路，可供 [TF-P4-2](#112-tf-p4-2终端极端高吞吐刷屏定向优化低优先级方案-1-b) 做静态行缓存参考。
+- **当前不迁移的核心原因**：
+  1. **框架尚处早期**：`AwAUI` 为 `0.3` 预览版（主仓依赖 .NET 11 SDK），`AwA.Arc.Terminal` 仅 `0.1.9`（源码约 2,800 行）。
+  2. **终端协议缺口大**：`AwAUI` 主仓无终端控件；`AwA.Arc.Terminal` 缺少 Kitty Keyboard Protocol、`modifyOtherKeys`、ConPTY `win32-input-mode`、DECSET 鼠标报告（`1000/1002/1003/1006`）与滚轮/Alternate Scroll、DECSET `2026` 同步输出、Sixel/Kitty 图形、OSC 133 与完整 DA 应答，且无内置 PTY 与剪贴板集成，IME 仅绘制预览文本。
+  3. **性能收益不对等**：替换 UI 引擎无法消除 SessionHost ↔ Desktop 协议序列化开销，且纯 C# 自研文本引擎在 CJK/Nerd Font/Emoji 混排下的稳定性尚待验证；现有 `third_party/Iciclecreek.Avalonia.Terminal` 已积累 20+ 项针对 AI Agent 与 Windows 生态的定制补丁（见 [PATCHES.md](../third_party/Iciclecreek.Avalonia.Terminal/PATCHES.md)），重写成本过高。

@@ -23,7 +23,7 @@ internal static class SetupEngine
         Directory.CreateDirectory(installDir);
 
         Report(SetupStrings.T("Step.Stopping"), 0.08);
-        await WindowsIntegration.StopProcessesInDirectoryAsync(installDir, cancellationToken);
+        await WindowsIntegration.WaitForExitAsync(installDir, cancellationToken);
 
         Report(SetupStrings.T("Step.Preparing"), 0.14);
         WindowsIntegration.CleanupLegacyInnoSetup(installDir);
@@ -63,7 +63,7 @@ internal static class SetupEngine
         var selfExe = Path.GetFullPath(Environment.ProcessPath ?? "");
 
         Report(SetupStrings.T("Step.Stopping"), 0.15);
-        await WindowsIntegration.StopProcessesInDirectoryAsync(fullDir, cancellationToken);
+        await WindowsIntegration.WaitForExitAsync(fullDir, cancellationToken);
 
         Report(SetupStrings.T("Step.CleaningSystem"), 0.35);
         WindowsIntegration.RemoveShortcuts();
@@ -86,9 +86,6 @@ internal static class SetupEngine
                 catch { }
             }
         }
-
-        if (OperatingSystem.IsWindows() && !string.IsNullOrEmpty(selfExe) && File.Exists(selfExe))
-            WindowsIntegration.ScheduleSelfDelete(selfExe, fullDir);
 
         Report(SetupStrings.T("Step.Uninstalled"), 1.0);
     }

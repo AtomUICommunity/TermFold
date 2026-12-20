@@ -228,15 +228,15 @@ public sealed class SshTests
             Assert.Equal(1, sync.UploadCount);
 
             // Rapid writes inside the debounce window collapse into one upload of the final content.
-            await File.WriteAllTextAsync(local, "v3");
-            await Task.Delay(15);
-            await File.WriteAllTextAsync(local, "v4");
-            await WaitUntilAsync(() => { lock (gate) return uploads.Count == 2; });
+            // Don't yield to the test scheduler between writes. Under load a 15 ms delay
+            // can resume after the 80 ms debounce and legitimately trigger two uploads.
+            File.WriteAllText(local, "v3");
+            File.WriteAllText(local, "v4");
+            await WaitUntilAsync(() => { lock (gate) return uploads.Count >= 2; });
             await Task.Delay(200);
             lock (gate)
             {
-                Assert.Equal(2, uploads.Count);
-                Assert.Equal("v4", uploads[^1]);
+                Assert.Equal(new[] { "v2", "v4" }, uploads);
             }
         }
         finally

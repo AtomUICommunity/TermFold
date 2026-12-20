@@ -18,7 +18,7 @@ try {
     $resultPath = Join-Path $evidence 'verification/ui-result.json'
     $cycles = 0
     if ([int]::TryParse($env:TERMFOLD_VERIFY_WINDOW_CYCLES, [ref]$cycles)) {
-        $cycles = [Math]::Clamp($cycles, 1, 100)
+        $cycles = [Math]::Clamp($cycles, 1, 5000)
     }
     $sshTimeout = if ($env:TERMFOLD_VERIFY_SSH_PORT) { 90000 } else { 0 }
     if (-not $process.WaitForExit(90000 + $sshTimeout + 5000 * $cycles)) {

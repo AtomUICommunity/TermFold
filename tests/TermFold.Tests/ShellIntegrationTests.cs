@@ -3,6 +3,7 @@ using TermFold.SessionHost;
 
 namespace TermFold.Tests;
 
+[Collection("Shell integration files")]
 public sealed class ShellIntegrationTests
 {
     private static string BashScriptPath => Path.Combine(Path.GetTempPath(), "termfold-shell-integration", "termfold-bash.sh");

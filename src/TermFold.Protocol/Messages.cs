@@ -78,6 +78,7 @@ public sealed record SessionInfo
     public int Columns { get; init; }
     public int Rows { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset? ExitedAt { get; init; }
     public required LaunchSpec Launch { get; init; }
 }
 

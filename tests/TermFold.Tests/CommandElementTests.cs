@@ -6,6 +6,7 @@ using TermFold.SessionHost;
 
 namespace TermFold.Tests;
 
+[Collection("Shell integration files")]
 public sealed class OscAndCommandBlockTests
 {
     private static OscObservation Feed(string text) => new OscDirectoryTracker().FeedAll(Encoding.UTF8.GetBytes(text));

@@ -4,6 +4,11 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.3 - 2026-12-20
+- Windows setup and uninstall now wait for active sessions. Finish your tasks and quit TermFold before upgrading. Setup preserves the directory when display scaling changes.
+- Fixed CLI cold start with captured output and Linux working directory recovery. SSH retries follow sessions between windows, and the sidebar filter retains focus.
+- Known issue — a self-contained Linux desktop verification build aborted at startup under WSL2/Xvfb. Native Linux desktop behavior remains unverified.
+
 ## 0.3.2 - 2026-12-20
 - Quit and update check running tasks across windows. Finish tasks and quit the old background host before upgrading from 0.3.1.
 - Choose broadcast recipients within one workspace. Failed reopen attempts keep their history entry. SSH retries stop after three rapid failures.

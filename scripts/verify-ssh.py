@@ -28,7 +28,7 @@ class Probe(paramiko.ServerInterface):
 
 
 def serve(listener, key, drops):
-    for index in range(1, 7):
+    for index in range(1, 11):
         sock, _ = listener.accept()
         with paramiko.Transport(sock) as transport:
             transport.add_server_key(key)
@@ -37,7 +37,7 @@ def serve(listener, key, drops):
             channel = transport.accept(10)
             if channel is None or not probe.ready.wait(10):
                 raise RuntimeError("No SSH probe")
-            channel.settimeout(15)
+            channel.settimeout(45)
             channel.sendall(f"CONNECTED_{index}\r\n".encode())
             data = b""
             while b"drop" not in data:
@@ -47,9 +47,14 @@ def serve(listener, key, drops):
                 data += part
             drops.append(index)
             print(f"Disconnecting SSH transport {index}", flush=True)
-            # Abort the TCP connection without an SSH exit-status frame or graceful EOF.
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH", 1, 0))
-            sock.close()
+            # Omit exit-status in both EOF cases and compare with the TCP resets.
+            if index == 9:
+                sock.shutdown(socket.SHUT_RDWR)
+            elif index == 10:
+                channel.close()
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH", 1, 0))
+                sock.close()
 
 
 if __name__ == "__main__":
@@ -66,5 +71,5 @@ if __name__ == "__main__":
         env = dict(os.environ, TERMFOLD_VERIFY_SSH_PORT=str(port), TERMFOLD_VERIFY_SSH_KNOWN=str(known))
         subprocess.run(["pwsh", "-NoProfile", "-File", str(Path(__file__).with_name("verify-ui.ps1")),
                         "-Configuration", "Release"], env=env, check=True)
-        if drops != [1, 2, 3, 4, 5, 6]:
+        if drops != list(range(1, 11)):
             raise RuntimeError(f"Unexpected drops: {drops}")

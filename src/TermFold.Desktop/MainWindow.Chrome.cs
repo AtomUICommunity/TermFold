@@ -96,8 +96,12 @@ public sealed partial class MainWindow
         filter.IsVisible = show;
         if (show)
         {
-            // The field was hidden until now; focus it once layout has run, or the request can be dropped.
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => { filter.Focus(); filter.SelectAll(); }, Avalonia.Threading.DispatcherPriority.Loaded);
+            // Let layout finish and the terminal's queued input focus settle first.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!filter.IsEffectivelyVisible) return;
+                filter.Focus(); filter.SelectAll();
+            }, Avalonia.Threading.DispatcherPriority.Background);
         }
         else
         {

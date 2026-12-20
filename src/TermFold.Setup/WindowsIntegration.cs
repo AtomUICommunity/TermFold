@@ -77,31 +77,21 @@ internal static partial class WindowsIntegration
     public static string DefaultInstallDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "TermFold");
 
-    public static async Task StopProcessesInDirectoryAsync(string installDir, CancellationToken cancellationToken = default)
+    public static bool IsInUse(string installDir)
     {
         var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir)) + Path.DirectorySeparatorChar;
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var matches = FindProcessesInDirectory(prefix, StringComparison.OrdinalIgnoreCase);
+        foreach (var process in matches) process.Dispose();
+        return matches.Count != 0;
+    }
 
-        foreach (var proc in FindProcessesInDirectory(prefix, comparison))
-        {
-            using (proc)
-            {
-                try
-                {
-                    if (!proc.HasExited)
-                        proc.Kill(entireProcessTree: true);
-                }
-                catch { }
-            }
-        }
-
+    public static async Task WaitForExitAsync(string installDir, CancellationToken cancellationToken)
+    {
         var watch = Stopwatch.StartNew();
-        while (watch.Elapsed < TimeSpan.FromSeconds(5))
+        while (IsInUse(installDir))
         {
-            var remaining = FindProcessesInDirectory(prefix, comparison);
-            foreach (var p in remaining) p.Dispose();
-            if (remaining.Count == 0)
-                return;
+            if (watch.Elapsed >= TimeSpan.FromSeconds(5))
+                throw new IOException(SetupStrings.T("Error.InUse"));
             await Task.Delay(200, cancellationToken);
         }
     }
@@ -308,12 +298,28 @@ internal static partial class WindowsIntegration
         if (!OperatingSystem.IsWindows())
             return;
 
-        var cmd = $"timeout /t 1 /nobreak >nul & del /f /q \"{uninstallerExe}\" & rmdir \"{installDir}\"";
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c {cmd}")
+        // A hidden process has no console for timeout.exe. Wait for the actual image lock instead.
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
         {
+            WorkingDirectory = Environment.SystemDirectory,
             CreateNoWindow = true,
             UseShellExecute = false,
             WindowStyle = ProcessWindowStyle.Hidden
-        });
+        };
+        start.Environment["TF_REMOVE_EXE"] = uninstallerExe;
+        start.Environment["TF_REMOVE_DIR"] = installDir;
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-NonInteractive");
+        start.ArgumentList.Add("-Command");
+        start.ArgumentList.Add($$"""
+            Wait-Process -Id {{Environment.ProcessId}} -Timeout 30 -ErrorAction SilentlyContinue
+            for ($i = 0; $i -lt 20; $i++) {
+                try { [IO.File]::Delete($env:TF_REMOVE_EXE); break }
+                catch [IO.IOException] { Start-Sleep -Milliseconds 100 }
+                catch [UnauthorizedAccessException] { Start-Sleep -Milliseconds 100 }
+            }
+            try { [IO.Directory]::Delete($env:TF_REMOVE_DIR, $false) } catch [IO.IOException] {}
+            """);
+        using var cleanup = Process.Start(start);
     }
 }

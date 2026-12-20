@@ -59,7 +59,8 @@ public sealed partial class MainWindow
             foreach (var id in PaneLayout.SessionIds(source.Panes))
             {
                 ReleaseTerminal(id);
-                SessionWindowClaimTable.Transfer(id, this, target);
+                if (SessionWindowClaimTable.Transfer(id, this, target))
+                    TransferSshRetries(id, target);
             }
             _layout.WorkspaceTabs.Remove(source);
             if (_layout.ActiveWorkspaceIds.GetValueOrDefault(source.ProjectId) == source.Id)
@@ -85,7 +86,8 @@ public sealed partial class MainWindow
             if (_layout.WorkspaceTabs.Any(w => w.Id == workspace.Id)) continue;
             if (!_projects.Any(p => p.Id == workspace.ProjectId)) continue;
             foreach (var id in PaneLayout.SessionIds(workspace.Panes))
-                SessionWindowClaimTable.TryClaim(id, this);
+                if (SessionWindowClaimTable.TryClaim(id, this))
+                    secondary.TransferSshRetries(id, this);
             _layout.WorkspaceTabs.Add(workspace);
             adopted = true;
         }
