@@ -13,6 +13,7 @@ public sealed partial class MainWindow
 {
     private readonly UpdateCoordinator _updates = new();
     private UpdateDownloadWindow? _downloadWindow;
+    private bool _installing;
     private bool _checkingUpdates;
 
     private static string UpdatesRoot => Path.Combine(Program.DataDirectory, "Updates");
@@ -162,8 +163,17 @@ public sealed partial class MainWindow
     {
         var ready = await _updates.DownloadAsync();
         if (!ready) return;
-        HideDownloadWindow();
+        DownloadCompleted();
+    }
+
+    private void DownloadCompleted()
+    {
         UpdateUpdateChip();
+        if (_downloadWindow is { IsVisible: true } window)
+        {
+            window.Refresh();
+            return;
+        }
         if (_updates.State.Version is not { } version) return;
         Notice(Localization.Strings.F("Updates.VerifiedNotice", version), Localization.Strings.T("Updates.InstallBtn"), OfferInstallAsync);
     }
@@ -172,12 +182,49 @@ public sealed partial class MainWindow
     {
         if (_downloadWindow is not null)
         {
-            _downloadWindow.Refresh();
             if (!_downloadWindow.IsVisible) _downloadWindow.Show(this);
+            _downloadWindow.Refresh();
             _downloadWindow.Activate();
             return;
         }
-        _downloadWindow = new UpdateDownloadWindow(_updates, _updates.State.Version ?? AppVersion.Current);
+        var window = _downloadWindow = new UpdateDownloadWindow(_updates);
+        IReadOnlySet<RunningProcess>? reviewed = null;
+        var revision = 0;
+        async Task ReviewAsync(string? error = null)
+        {
+            var request = ++revision;
+            reviewed = null;
+            window.SetReview(error, false);
+            try
+            {
+                var snapshot = RunningProcess.Capture(await _client.ListAsync());
+                if (request != revision || !window.IsVisible || _updates.Stage != UpdateStage.Ready) return;
+                reviewed = snapshot;
+                var warning = snapshot.Count == 0 ? null : Localization.Strings.F("Updates.InstallRunningNote", snapshot.Count);
+                window.SetReview(string.Join("\n", new[] { error, warning }.Where(s => !string.IsNullOrEmpty(s))), true);
+            }
+            catch (Exception ex)
+            {
+                if (request == revision && window.IsVisible && _updates.Stage == UpdateStage.Ready)
+                    window.SetReview(Localization.Strings.FormatError(ex), true, retry: true);
+            }
+        }
+        window.ReviewRequested += () => _ = ReviewAsync();
+        window.InstallRequested += async () =>
+        {
+            if (_installing || _updates.Stage != UpdateStage.Ready || !window.IsVisible) return;
+            if (reviewed is not { } confirmed) { await ReviewAsync(); return; }
+            if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
+            _installing = true;
+            window.SetReview(Localization.Strings.T("Updates.PreparingInstall"), false);
+            try { await InstallAsync(confirmed); }
+            catch (Exception ex)
+            {
+                if (window.IsVisible) await ReviewAsync(Localization.Strings.FormatError(ex));
+                else ShowError(ex);
+            }
+            finally { _installing = false; }
+        };
         _downloadWindow.Closed += (_, _) => _downloadWindow = null;
         _downloadWindow.Refresh();
         _downloadWindow.Show(this);
@@ -193,6 +240,12 @@ public sealed partial class MainWindow
 
     private async Task OfferInstallAsync()
     {
+        if (_installing) return;
+        if (_downloadWindow is { IsVisible: true } window && _updates.Stage == UpdateStage.Ready)
+        {
+            window.Activate();
+            return;
+        }
         if (_updates.State.Version is null) { Notice(Localization.Strings.T("Updates.NoUpdateAvailable")); return; }
         if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
         var confirmed = RunningProcess.Capture(await _client.ListAsync());

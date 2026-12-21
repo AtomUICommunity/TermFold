@@ -420,9 +420,41 @@ public sealed partial class MainWindow
                 throw new Exception("Clicking the update entry did not open a non-modal download window.");
             using (var shot = new RenderTargetBitmap(new Avalonia.PixelSize((int)downloadWindow.Bounds.Width, (int)downloadWindow.Bounds.Height)))
             { shot.Render(downloadWindow); shot.Save(Path.Combine(output, "update-download.png"), PngBitmapEncoderOptions.Default); }
-            downloadWindow.Hide();
-            checks.Add("Download window is non-modal so it can be hidden while the transfer continues");
             SimulateUpdate("9.9.9", payloadSize, payloadPath);
+            DownloadCompleted();
+            var installNow = downloadWindow.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Content?.ToString() == Localization.Strings.T("Updates.InstallBtn"));
+            for (var i = 0; i < 100 && !installNow.IsEnabled; i++) await Task.Delay(50);
+            await Task.Delay(200);
+            if (DownloadWindowForTest != downloadWindow || !downloadWindow.IsVisible ||
+                !installNow.IsEffectivelyVisible || !installNow.IsEnabled ||
+                downloadWindow.Title != Localization.Strings.T("Updates.InstallConfirmTitle"))
+                throw new Exception("Verified download did not become installable in the original progress window.");
+            using (var shot = new RenderTargetBitmap(new Avalonia.PixelSize((int)downloadWindow.Bounds.Width, (int)downloadWindow.Bounds.Height)))
+            { shot.Render(downloadWindow); shot.Save(Path.Combine(output, "update-ready.png"), PngBitmapEncoderOptions.Default); }
+            checks.Add("Verified download offers Install Now in the same progress window");
+            downloadWindow.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Content?.ToString() == Localization.Strings.T("Updates.Later"))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if (downloadWindow.IsVisible || !updateChip.IsVisible || _updates.Stage != UpdateStage.Ready)
+                throw new Exception("Deferring the verified download lost the status bar action.");
+            SimulateUpdate("9.9.9", payloadSize, payloadPath, UpdateStage.Downloading);
+            ShowDownloadWindow();
+            downloadWindow.Hide();
+            SimulateUpdate("9.9.9", payloadSize, payloadPath);
+            DownloadCompleted();
+            await Task.Delay(100);
+            if (downloadWindow.IsVisible || !updateChip.IsVisible || !C<Button>("NoticeActionButton").IsVisible)
+                throw new Exception("A hidden download must stay hidden and offer installation in the main window.");
+            checks.Add("Install Later and background downloads retain the status bar action without reopening the window");
+            var reviews = 0;
+            downloadWindow.ReviewRequested += () => reviews++;
+            ShowDownloadWindow();
+            for (var i = 0; i < 100 && !installNow.IsEnabled; i++) await Task.Delay(50);
+            if (reviews != 1 || !installNow.IsEnabled || !downloadWindow.IsVisible)
+                throw new Exception("Reopening the window did not refresh running tasks before installation.");
+            downloadWindow.Hide();
+            checks.Add("Reopening a verified download checks running tasks again");
             var prepared = await PrepareInstallAsync(dryRun: true);
             if (prepared.Plan.Kind != "zip" || prepared.Plan.Version != "9.9.9"
                 || !string.Equals(prepared.Plan.InstallDirectory, Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory)),

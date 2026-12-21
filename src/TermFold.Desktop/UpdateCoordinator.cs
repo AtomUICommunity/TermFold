@@ -112,7 +112,8 @@ internal sealed class UpdateCoordinator
     {
         if (_download is { IsCompleted: false }) return _download;
         if (Available is null) return Task.FromResult(false);
-        if (Stage == UpdateStage.Ready) return Task.FromResult(true);
+        if (Stage == UpdateStage.Ready && State.HasVerifiedPayload(CurrentVersion)) return Task.FromResult(true);
+        Progress = null;
         _downloadCancellation = new CancellationTokenSource();
         Stage = UpdateStage.Downloading; Error = null;
         // Persist the target folder so an interrupted transfer resumes and stale-folder cleanup keeps it.

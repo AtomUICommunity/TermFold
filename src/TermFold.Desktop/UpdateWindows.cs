@@ -60,24 +60,39 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
         TextWrapping = TextWrapping.Wrap, FontSize = 11, Classes = { "secondary" }
     };
     private readonly Button _background;
+    private readonly Button _cancel = DefaultButton(Localization.Strings.T("Updates.Cancel"));
+    private readonly Button _install = PrimaryButton(Localization.Strings.T("Updates.InstallBtn"));
+    private readonly Button _skip = DefaultButton(Localization.Strings.T("Updates.Skip"));
+    private readonly TextBlock _version = new() { FontSize = 13, Classes = { "secondary" } };
+    private readonly TextBlock _warning = new() { TextWrapping = TextWrapping.Wrap };
+    private string? _readyVersion;
+    internal event Action? ReviewRequested;
+    internal event Action? InstallRequested;
 
     internal bool IsModal => false;
 
-    internal UpdateDownloadWindow(UpdateCoordinator coordinator, string version)
+    internal UpdateDownloadWindow(UpdateCoordinator coordinator)
         : base(Localization.Strings.T("Updates.DownloadTitle"), 460)
     {
         _coordinator = coordinator;
-        Body.Children.Add(new TextBlock { Text = $"TermFold {version}", FontSize = 13, Classes = { "secondary" } });
+        Body.Children.Add(_version);
         Body.Children.Add(_bar);
         var stats = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
         stats.Children.Add(_percent); Grid.SetColumn(_detail, 1); stats.Children.Add(_detail);
         Body.Children.Add(stats);
         Body.Children.Add(_note);
+        Body.Children.Add(_warning);
         _background = DefaultButton(Localization.Strings.T("Updates.Background"));
         _background.Click += (_, _) => Hide();
-        var cancel = DefaultButton(Localization.Strings.T("Updates.Cancel"));
-        cancel.Click += (_, _) => { _coordinator.CancelDownload(); Hide(); };
-        AddActions(_background, cancel);
+        _cancel.Click += (_, _) => { _coordinator.CancelDownload(); Hide(); };
+        _skip.Click += (_, _) => { _coordinator.Skip(); Hide(); };
+        _install.Click += (_, _) => { if (_install.IsEnabled && _readyVersion != null) InstallRequested?.Invoke(); };
+        AddActions(_skip, _background, _cancel, _install);
+        Opened += (_, _) => Refresh();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && !IsVisible) _readyVersion = null;
+        };
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.Escape) return;
@@ -107,6 +122,31 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
 
     internal void Refresh()
     {
+        var version = _coordinator.State.Version ?? AppVersion.Current;
+        var ready = _coordinator.Stage == UpdateStage.Ready;
+        _version.Text = $"TermFold {version}";
+        Title = Localization.Strings.T(ready ? "Updates.InstallConfirmTitle" : "Updates.DownloadTitle");
+        _background.Content = Localization.Strings.T(ready ? "Updates.Later" : "Updates.Background");
+        _background.IsEnabled = ready || _coordinator.Stage == UpdateStage.Downloading;
+        _cancel.IsVisible = !ready;
+        _skip.IsVisible = _install.IsVisible = ready;
+        _note.Text = ready ? Localization.Strings.F("Updates.InstallConfirmNote", version)
+                           : Localization.Strings.T("Updates.DownloadNote");
+        if (ready)
+        {
+            _bar.Value = 1;
+            _percent.Text = "100%";
+            _detail.Text = $"  ·  {Size(_coordinator.State.Size)}";
+            if (IsVisible && _readyVersion != version)
+            {
+                _readyVersion = version;
+                SetReview(null, false);
+                ReviewRequested?.Invoke();
+            }
+            return;
+        }
+        _readyVersion = null;
+        _warning.IsVisible = false;
         var progress = _coordinator.Progress;
         var fraction = progress?.Fraction ?? 0;
         _bar.Value = fraction;
@@ -116,8 +156,16 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
             : $"{Size(progress.Received)} / {Size(progress.Total)}"
               + (progress.BytesPerSecond > 1 ? $"  ·  {Size((long)progress.BytesPerSecond)}/s" : "")
               + (progress.Remaining is { } remaining && remaining.TotalSeconds < 3600 ? Localization.Strings.F("Updates.Remaining", remaining.ToString("mm\\:ss")) : "");
-        _background.IsEnabled = _coordinator.Stage is UpdateStage.Downloading;
-        if (_coordinator.Stage is UpdateStage.Ready or UpdateStage.Failed) Hide();
+        if (_coordinator.Stage == UpdateStage.Failed) Hide();
+    }
+
+    internal void SetReview(string? warning, bool enabled, bool retry = false)
+    {
+        _install.Content = Localization.Strings.T(retry ? "Updates.RetryReview" : "Updates.InstallBtn");
+        _warning.Text = warning;
+        _warning.IsVisible = !string.IsNullOrEmpty(warning);
+        _install.IsEnabled = enabled;
+        _skip.IsEnabled = enabled;
     }
 
     internal static string Size(long bytes) => bytes switch
