@@ -40,16 +40,20 @@ fetch_ver() {
     | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1
 }
 
-gh_ver="$(fetch_ver "https://github.com/$gh_repo/releases/download/channel-stable/stable.json" || true)"
-gt_ver="$(fetch_ver "https://gitee.com/$gitee_repo/releases/download/channel-stable/stable.json" || true)"
-if [ -n "$gh_ver" ] && [ "$gh_ver" = "$gt_ver" ]; then
-  sync_label="in sync"
-elif [ -n "$gh_ver" ] && [ -n "$gt_ver" ]; then
-  sync_label="behind"
-else
-  sync_label="unknown"
-fi
-echo "Stable:  $sync_label (GitHub: ${gh_ver:-?}, Gitee: ${gt_ver:-?}, repo: $gitee_repo)"
+for channel in stable preview; do
+  gh_ver="$(fetch_ver "https://github.com/$gh_repo/releases/download/channel-$channel/$channel.json" || true)"
+  gt_ver="$(fetch_ver "https://gitee.com/$gitee_repo/releases/download/channel-$channel/$channel.json" || true)"
+  if [ -n "$gh_ver" ] && [ "$gh_ver" = "$gt_ver" ]; then
+    sync_label="in sync"
+  elif [ -n "$gh_ver" ] && [ -n "$gt_ver" ]; then
+    sync_label="behind"
+  elif [ -n "$gh_ver" ]; then
+    sync_label="not mirrored"
+  else
+    sync_label="unknown"
+  fi
+  printf '%-8s %s (GitHub: %s, Gitee: %s, repo: %s)\n' "${channel^}:" "$sync_label" "${gh_ver:-?}" "${gt_ver:-?}" "$gitee_repo"
+done
 echo ""
 echo "=== Recent logs ==="
 if [ "$follow" -eq 1 ]; then

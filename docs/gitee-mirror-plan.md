@@ -17,7 +17,7 @@ GitHub 上的发布不受影响。下面两个方案的共同点是：**上传�
 
 已在国内的阿里云服务器（Ubuntu）上部署，取代下面两个方案。GitHub 不向服务器推送任何东西，服务器只主动拉取，所以不涉及公开仓库自托管 runner 的风险。
 
-- systemd 定时器 `termfold-gitee-mirror.timer` 每 10 分钟运行一次 `scripts/mirror-gitee-poll.ps1`：比较 GitHub 与 Gitee 上 `channel-stable/stable.json` 的版本，不一致时运行 `scripts/mirror-gitee.ps1` 同步该版本。版本一致时再用 `mirror-gitee.ps1 -ListMissing` 检查 Gitee 上该版本是否缺文件（macOS 包在渠道更新之后才加入 GitHub 发布），缺了就补传。失败了下一轮会重试，已传的文件会跳过。
+- systemd 定时器 `termfold-gitee-mirror.timer` 每 10 分钟运行一次 `scripts/mirror-gitee-poll.ps1`：依次比较 GitHub 与 Gitee 上 stable、preview 两个渠道清单（`channel-<渠道>/<渠道>.json`）的版本，GitHub 上没有的渠道跳过，不一致时运行 `scripts/mirror-gitee.ps1` 同步该版本。版本一致时再用 `mirror-gitee.ps1 -ListMissing` 检查 Gitee 上该版本是否缺文件（macOS 包在渠道更新之后才加入 GitHub 发布），缺了就补传。失败了下一轮会重试，已传的文件会跳过。
 - 同步的文件：Windows 自更新用的 `win-x64.zip`、macOS 的 `.dmg` 与 `.tar.gz`、各自的 `.sha256` 和清单。Windows 安装程序与 Linux 包只在 GitHub。macOS 包在 Gitee 上只保留最新两个版本（`-KeepMacReleases`），以控制 Gitee 存储；从服务器上传一个 39 MB 的 dmg 约 100 秒。
 - 读 GitHub 走公开 API 和下载地址，不需要 GitHub 令牌。服务器到 GitHub 的单连接下载只有约 10 KB/s，脚本有 `aria2c` 时用 16 个并发连接，实测约 135 KB/s。
 - Gitee 令牌只存在服务器的 `/etc/termfold-mirror/gitee.env`（root 600），由 systemd 读入后交给专用的 `termfold-mirror` 用户运行；服务在令牌写入前不会启动。

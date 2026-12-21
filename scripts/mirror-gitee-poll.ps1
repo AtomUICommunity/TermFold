@@ -17,8 +17,8 @@ token comes from GITEE_TOKEN as in mirror-gitee.ps1.
 param(
     [string]$GitHubRepository = 'AtomUICommunity/TermFold',
     [string]$GiteeRepository = $(if ($env:GITEE_REPO) { $env:GITEE_REPO } else { 'yuexiaobai/term-fold' }),
-    # Preview is left out while its GitHub channel sits on an old 0.1.0 preview; add it back when previews resume.
-    [string[]]$Channels = @('stable')
+    # A channel with no GitHub manifest is skipped, so listing preview costs nothing between preview releases.
+    [string[]]$Channels = @('stable', 'preview')
 )
 $ErrorActionPreference = 'Stop'
 

@@ -105,6 +105,13 @@ public sealed partial class MainWindow : Window
         TransparencyBackgroundFallback = Brushes.Black;
         Background = Brushes.Transparent;
         AvaloniaXamlLoader.Load(this);
+        Title = AppVersion.BrandName;
+        if (this.FindControl<Button>("PreviewBadge") is { } previewBadge)
+        {
+            previewBadge.IsVisible = AppVersion.IsPreview;
+            if (AppVersion.IsPreview)
+                ToolTip.SetTip(previewBadge, Localization.Strings.F("Title.PreviewBadgeTip", AppVersion.Current));
+        }
         var sidebar = C<Controls.SidebarPanel>("SidebarPanelControl");
         sidebar.FilterToggleRequested += FilterToggleClick;
         sidebar.AddProjectRequested += AddProjectClick;
@@ -1173,8 +1180,9 @@ public sealed partial class MainWindow : Window
         }
         if (this.FindControl<TextBox>("WorkspaceTitleEdit") is { } workspaceEditor && !workspaceEditor.IsFocused)
             workspaceEditor.Text = workspaceName ?? Localization.Strings.T("Workspace.RenameLabel");
-        Title = projectName is not null && workspaceName is not null ? $"{projectName} / {workspaceName} — TermFold"
-            : projectName is not null ? $"{projectName} — TermFold" : "TermFold";
+        var brand = AppVersion.BrandName;
+        Title = projectName is not null && workspaceName is not null ? $"{projectName} / {workspaceName} — {brand}"
+            : projectName is not null ? $"{projectName} — {brand}" : brand;
     }
     private void ShowError(Exception ex) { Log.Error(ex, "Operation failed"); Notice(Localization.Strings.FormatError(ex), true); }
     private async Task Guard(Func<Task> action) { try { await action(); } catch(Exception ex) { ShowError(ex); } }
@@ -1866,7 +1874,7 @@ public sealed partial class MainWindow : Window
                 new(Localization.Strings.T(key), action, separatorBefore);
             try
             {
-                _windowsTray = new WindowsTrayIcon(Localization.Strings.T("Tray.Tooltip"), hasIcon ? iconPath : null, ShowFromTray,
+                _windowsTray = new WindowsTrayIcon(TrayTooltipText(), hasIcon ? iconPath : null, ShowFromTray,
                 [
                     Entry("Tray.Open", ShowFromTray),
                     Entry("Tray.NewWorkspace", () => { ShowFromTray(); _ = Guard(NewWorkspaceAsync); }),
@@ -1910,10 +1918,13 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(checkUpdates); menu.Items.Add(installUpdate); menu.Items.Add(about);
         menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit); menu.Items.Add(quitAll);
-        _tray = new TrayIcon { ToolTipText = Localization.Strings.T("Tray.Tooltip"), Menu = menu };
+        _tray = new TrayIcon { ToolTipText = TrayTooltipText(), Menu = menu };
         if (hasIcon) { _tray.Icon = new WindowIcon(iconPath); }
         _tray.Clicked += (_,_) => ShowFromTray(); TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
     }
+    private static string TrayTooltipText() => AppVersion.IsPreview
+        ? $"{Localization.Strings.T("Tray.Tooltip")} (Preview {AppVersion.Current})"
+        : Localization.Strings.T("Tray.Tooltip");
     private void OnClosing(object? s,WindowClosingEventArgs e)
     {
         if (IsPrimaryWindow && !_quitting && _settings.CloseToTray && HasTray)

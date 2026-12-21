@@ -10,22 +10,27 @@
         <atom:TextBlock Text="{l10n:Tr Sftp.Title}" FontWeight="SemiBold" VerticalAlignment="Center"/>
         <atom:Button Grid.Column="1" Name="CloseButton" ButtonType="Text" SizeType="Small"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloseOutlined}" Click="CloseClick"
-                     atom:ToolTip.Tip="{l10n:Tr Sftp.CloseTip}"/>
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.CloseTip}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"/>
       </Grid>
       <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
         <atom:LineEdit Name="PathInput" SizeType="Small" PlaceholderText="{l10n:Tr Sftp.PathPlaceholder}"/>
         <atom:Button Grid.Column="1" Name="GoButton" SizeType="Small" ButtonType="Text"
                      Icon="{antdicons:AntDesignIconProvider Kind=ArrowRightOutlined}" Click="GoClick"
-                     atom:ToolTip.Tip="{l10n:Tr Sftp.GoTip}"/>
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.GoTip}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"/>
         <atom:Button Grid.Column="2" Name="SyncDirButton" SizeType="Small" ButtonType="Text"
                      Icon="{antdicons:AntDesignIconProvider Kind=AimOutlined}" Click="SyncDirClick"
-                     atom:ToolTip.Tip="{l10n:Tr Sftp.SyncDirTip}"/>
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.SyncDirTip}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"/>
         <atom:Button Grid.Column="3" Name="DownloadButton" SizeType="Small" ButtonType="Text" IsEnabled="False"
                      Icon="{antdicons:AntDesignIconProvider Kind=DownloadOutlined}" Click="DownloadClick"
-                     atom:ToolTip.Tip="{l10n:Tr Sftp.Download}"/>
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.Download}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"/>
         <atom:Button Grid.Column="4" Name="UploadButton" SizeType="Small" ButtonType="Text"
                      Icon="{antdicons:AntDesignIconProvider Kind=UploadOutlined}" Click="UploadClick"
-                     atom:ToolTip.Tip="{l10n:Tr Sftp.UploadTip}"/>
+                     atom:ToolTip.Tip="{l10n:Tr Sftp.UploadTip}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"/>
       </Grid>
       <StackPanel Grid.Row="2" Spacing="4">
         <atom:CheckBox Name="MetricsCheck" Content="{l10n:Tr Sftp.Metrics}" IsChecked="False"/>
