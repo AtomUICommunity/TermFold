@@ -9,7 +9,9 @@ source: every tag points at one README-only commit whose hash is the same on eve
 
 Mirrored: the Windows zip that self-update downloads, the macOS dmg and tar.gz (people in mainland
 China download them by hand), their checksums and the manifests. macOS packages are kept on Gitee
-for the newest $KeepMacReleases versions only; older versions lose theirs, to bound Gitee storage.
+for the newest $KeepMacReleases versions only; older versions lose theirs. Every package (Windows zip
+included) stays only on the newest $KeepReleases versions, the version being mirrored and the versions the
+Gitee channels serve. The repository's attachment quota is 1 GB, so pruning also runs before uploading.
 
 Re-running is safe. Packages already on the Gitee release are skipped, so a re-run only uploads
 what is missing. -ListMissing only prints the mirrored GitHub assets the Gitee release lacks (the
@@ -27,6 +29,7 @@ $env:GITEE_TOKEN = '<token>'
 ./scripts/mirror-gitee.ps1                 # the version in version.json
 ./scripts/mirror-gitee.ps1 -Version 0.2.51
 ./scripts/mirror-gitee.ps1 -Version 0.2.60 -ListMissing
+./scripts/mirror-gitee.ps1 -Version 0.3.3 -PruneOnly -DryRun   # what the cleanup would delete
 #>
 param(
     [string]$Version,
@@ -35,7 +38,11 @@ param(
     [int]$UploadTimeoutSeconds = 1800,
     [int]$Attempts = 4,
     [int]$KeepMacReleases = 2,
-    [switch]$ListMissing
+    [int]$KeepReleases = 3,
+    [switch]$ListMissing,
+    # Only remove old versions' packages from Gitee, with -DryRun only print what would go.
+    [switch]$PruneOnly,
+    [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -91,6 +98,45 @@ try {
     $patterns = '*win-x64.zip', '*win-x64.zip.sha256', '*.json'
     $macPatterns = '*-osx-*.dmg', '*-osx-*.dmg.sha256', '*-osx-*.tar.gz', '*-osx-*.tar.gz.sha256'
     $patterns += $macPatterns
+    # Old versions' packages go before anything is uploaded: Gitee refuses an upload once the repository's
+    # 1 GB attachment quota is full, and a cleanup after a successful mirror would then never run.
+    function Remove-OldPackages {
+        $sink = if ($IsWindows) { 'NUL' } else { '/dev/null' }
+        $curl = if ($IsWindows) { 'curl.exe' } else { 'curl' }
+        # Never strip what clients are sent to right now, nor the version being mirrored.
+        $protected = @("v$Version")
+        foreach ($c in 'stable', 'preview') {
+            try { $served = (Invoke-RestMethod "https://gitee.com/$GiteeRepository/releases/download/channel-$c/$c.json" -TimeoutSec 60).version }
+            catch { $served = $null }
+            if ($served) { $protected += "v$served" }
+        }
+        # Newest first by version number (a preview before its release), so mirroring an old version never
+        # strips a newer one.
+        $versionTags = @(@(Invoke-Gitee -Uri "$api/releases?per_page=100") | ForEach-Object { $_ } |
+            Where-Object { $_.tag_name -match '^v\d+\.\d+\.\d+' } |
+            Sort-Object @{ Expression = { [version]([regex]::Match($_.tag_name, '\d+\.\d+\.\d+').Value) }; Descending = $true },
+                @{ Expression = { $_.tag_name -notmatch '-' }; Descending = $true })
+        $cfg = Join-Path $work 'curl-token-prune.cfg'
+        $rank = 0
+        foreach ($old in $versionTags) {
+            $rank++
+            $keepAll = $rank -le $KeepReleases -or $old.tag_name -in $protected
+            $keepMac = $rank -le $KeepMacReleases -or $old.tag_name -in $protected
+            if ($keepAll -and $keepMac) { continue }
+            foreach ($file in @(@(Invoke-Gitee -Uri "$api/releases/$($old.id)/attach_files?per_page=100") | ForEach-Object { $_ } |
+                    Where-Object { $_.name -notlike '*.json' })) {
+                $isMac = [bool]$macPatterns.Where({ $file.name -like $_ }).Count
+                if ($keepAll -and -not $isMac) { continue }
+                Set-Content -Path $cfg -Value "url = `"$api/releases/$($old.id)/attach_files/$($file.id)?access_token=$token`"" -NoNewline
+                $code = if ($DryRun) { 'not sent (-DryRun)' } else { & $curl -sS -o $sink -w '%{http_code}' -X DELETE -K $cfg 2>&1 }
+                $why = if ($keepAll) { "macOS kept for the newest $KeepMacReleases" } else { "packages kept for the newest $KeepReleases" }
+                Write-Host "Removed $($file.name) from Gitee $($old.tag_name) ($why): HTTP $(Hide-Token "$code")"
+            }
+        }
+        Remove-Item $cfg -ErrorAction SilentlyContinue
+    }
+
+    if ($PruneOnly) { Remove-OldPackages; return }
     $packageDir = Join-Path $work 'packages'
     $aria2 = (Get-Command aria2c -ErrorAction SilentlyContinue)?.Source
     New-Item -ItemType Directory $packageDir | Out-Null
@@ -314,6 +360,7 @@ try {
 
     # 4. Packages first, manifests last.
     $releaseId = Get-GiteeRelease $tag "TermFold $Version" "Mirrored from GitHub release $tag ($channel)." ($channel -eq 'preview')
+    Remove-OldPackages
     foreach ($file in $packages) { Send-GiteeFile $releaseId $file }
     foreach ($file in $manifests) { Send-GiteeFile $releaseId $file }
     # Gitee keeps only what the patterns allow: drop installers an earlier mirror uploaded.
@@ -328,21 +375,7 @@ try {
     }
     Remove-Item $cfg -ErrorAction SilentlyContinue
 
-    # macOS packages stay only on the newest $KeepMacReleases versions (by version number, so mirroring
-    # an old version never strips a newer one). Nobody installs an old macOS build from the mirror.
-    $versionTags = @(@(Invoke-Gitee -Uri "$api/releases?per_page=100") | ForEach-Object { $_ } |
-        Where-Object { $_.tag_name -match '^v(\d+\.\d+\.\d+)' } |
-        Sort-Object { [version]([regex]::Match($_.tag_name, '\d+\.\d+\.\d+').Value) } -Descending)
-    $cfg = Join-Path $work 'curl-token-prune-mac.cfg'
-    foreach ($old in @($versionTags | Select-Object -Skip $KeepMacReleases)) {
-        foreach ($mac in @(@(Invoke-Gitee -Uri "$api/releases/$($old.id)/attach_files?per_page=100") | ForEach-Object { $_ } |
-                Where-Object { $n = $_.name; $macPatterns.Where({ $n -like $_ }).Count })) {
-            Set-Content -Path $cfg -Value "url = `"$api/releases/$($old.id)/attach_files/$($mac.id)?access_token=$token`"" -NoNewline
-            $code = & $curl -sS -o $sink -w '%{http_code}' -X DELETE -K $cfg 2>&1
-            Write-Host "Removed $($mac.name) from Gitee $($old.tag_name) (macOS kept for the newest $KeepMacReleases): HTTP $(Hide-Token "$code")"
-        }
-    }
-    Remove-Item $cfg -ErrorAction SilentlyContinue
+    Remove-OldPackages
 
     if ($channelAdvanced) {
         $channelId = Get-GiteeRelease "channel-$channel" "$channel update channel" 'Machine-readable update channel mirrored from GitHub.' $true
