@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.4-preview.2 - 2026-12-21
+- Preview builds now show a `PREVIEW` badge next to the title bar brand name, along with `TermFold Preview` in the window title and tray tooltip.
+- Aligned edge button tooltips (pane header, title bar, status bar, find bar, SFTP and Git drawers) with `EdgeAligned` placement and `IsPointAtCenter` so tooltip arrows point directly at their buttons.
+
 ## 0.3.4-preview.1 - 2026-12-21
 - Test build on AtomUI 6.4.0-preview.1 and Avalonia 12.2.2. Report any visual or interaction differences from 0.3.3.
 - Once an update is downloaded and verified, install it straight from the download window, or choose Later and install from the status bar.
