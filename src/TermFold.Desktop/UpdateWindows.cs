@@ -159,13 +159,13 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
         if (_coordinator.Stage == UpdateStage.Failed) Hide();
     }
 
-    internal void SetReview(string? warning, bool enabled, bool retry = false)
+    internal void SetReview(string? warning, bool enabled, bool retry = false, bool? skippable = null)
     {
         _install.Content = Localization.Strings.T(retry ? "Updates.RetryReview" : "Updates.InstallBtn");
         _warning.Text = warning;
         _warning.IsVisible = !string.IsNullOrEmpty(warning);
         _install.IsEnabled = enabled;
-        _skip.IsEnabled = enabled;
+        _skip.IsEnabled = skippable ?? enabled;
     }
 
     internal static string Size(long bytes) => bytes switch

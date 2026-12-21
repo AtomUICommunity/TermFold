@@ -194,7 +194,7 @@ public sealed partial class MainWindow
         {
             var request = ++revision;
             reviewed = null;
-            window.SetReview(error, false);
+            window.SetReview(error, false, skippable: !_installing);
             try
             {
                 var snapshot = RunningProcess.Capture(await _client.ListAsync());
