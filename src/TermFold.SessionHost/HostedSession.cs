@@ -21,6 +21,7 @@ internal sealed class HostedSession
     private int _replayBytes;
     /// <summary>The replay lost its start: an attach then gets only the tail of what drew the screen.</summary>
     private bool _replayTrimmed;
+    private readonly TerminalModeTracker _evictedModes = new();
     private long _offset;
     private int? _exitCode;
     private DateTimeOffset? _exitedAt;
@@ -256,9 +257,15 @@ internal sealed class HostedSession
             // Coalesce the snapshot so many tiny PTY reads cannot exhaust the subscriber queue during attach,
             // into frames of ReplayFrameBytes: one 1 MiB frame became ~10 MB of large objects in the desktop
             // (its base64 text, JSON copy and decoded bytes), and every reopened pane left more of them behind.
+            var replayStart = _offset - _replayBytes;
+            var preamble = _replayTrimmed ? _evictedModes.BuildPreamble() : [];
+            if (preamble.Length > replayStart) preamble = [];
+            var attachStart = replayStart - preamble.Length;
+            if (preamble.Length > 0)
+                sub.Enqueue(Message.Create(null, "output", new OutputFrame(attachStart, preamble)));
             if (_replayBytes > 0)
             {
-                var start = _offset - _replayBytes;
+                var start = replayStart;
                 var chunk = new byte[Math.Min(ReplayFrameBytes, _replayBytes)];
                 var filled = 0;
                 foreach (var frame in _replay)
@@ -282,7 +289,7 @@ internal sealed class HostedSession
             if (_exitCode.HasValue) sub.Enqueue(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
             _subscriber = sub;
             if (_replayTrimmed && !_exitCode.HasValue) _ = RepaintAfterAttachAsync(sub);
-            return (new AttachResult(InfoLocked(), _offset - _replayBytes, _offset), sub);
+            return (new AttachResult(InfoLocked(), attachStart, _offset), sub);
         }
     }
 
@@ -456,6 +463,7 @@ internal sealed class HostedSession
                         var excess = _replayBytes - _replayLimit;
                         if (first.Data.Length <= excess)
                         {
+                            _evictedModes.Feed(first.Data);
                             _replay.RemoveFirst();
                             _replayBytes -= first.Data.Length;
                         }
@@ -463,6 +471,7 @@ internal sealed class HostedSession
                         {
                             // Preserve the exact bounded suffix, even when the boundary splits UTF-8/escape bytes.
                             // LinkedList keeps this O(1) instead of rebuilding the whole queue per frame.
+                            _evictedModes.Feed(first.Data.AsSpan(0, excess));
                             _replay.RemoveFirst();
                             _replay.AddFirst(new OutputFrame(first.Offset + excess, first.Data[excess..]));
                             _replayBytes -= excess;

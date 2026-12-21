@@ -20,6 +20,7 @@
   <ItemGroup>
     <!-- The host is an executable with a PTY; compile in the pure helpers and session core for focused tests. -->
     <Compile Include="../../src/TermFold.SessionHost/ReplaySeed.cs" Link="Linked/ReplaySeed.cs" />
+    <Compile Include="../../src/TermFold.SessionHost/TerminalModeTracker.cs" Link="Linked/TerminalModeTracker.cs" />
     <Compile Include="../../src/TermFold.SessionHost/TerminalText.cs" Link="Linked/TerminalText.cs" />
     <Compile Include="../../src/TermFold.SessionHost/OscDirectoryTracker.cs" Link="Linked/OscDirectoryTracker.cs" />
     <Compile Include="../../src/TermFold.SessionHost/HostedSession.cs" Link="Linked/HostedSession.cs" />
