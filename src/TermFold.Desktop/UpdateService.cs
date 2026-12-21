@@ -32,6 +32,9 @@ internal sealed class UpdateException(string code, string message) : IOException
 internal static class AppVersion
 {
     public static string Current => typeof(AppVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+    public static bool IsPreview => IsPreviewVersion(Current);
+    public static string BrandName => IsPreview ? "TermFold Preview" : "TermFold";
+    public static bool IsPreviewVersion(string? version) => !string.IsNullOrWhiteSpace(version) && version.Split('+')[0].Contains('-');
     public static int Compare(string left, string right)
     {
         var a = Parse(left); var b = Parse(right);

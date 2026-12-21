@@ -27,10 +27,14 @@
         </StackPanel>
         <atom:Button Grid.Column="1" Name="PinButton" ButtonType="Text" SizeType="Small"
                      Icon="{antdicons:AntDesignIconProvider Kind=PushpinOutlined}" Click="PinClick"
-                     atom:ToolTip.Tip="{l10n:Tr GitDiff.PinTip}" AutomationProperties.Name="{l10n:Tr GitDiff.PinTip}"/>
+                     atom:ToolTip.Tip="{l10n:Tr GitDiff.PinTip}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"
+                     AutomationProperties.Name="{l10n:Tr GitDiff.PinTip}"/>
         <atom:Button Grid.Column="2" Name="CloseButton" ButtonType="Text" SizeType="Small"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloseOutlined}" Click="CloseClick"
-                     atom:ToolTip.Tip="{l10n:Tr GitDiff.CloseTip}" AutomationProperties.Name="{l10n:Tr GitDiff.CloseTip}"/>
+                     atom:ToolTip.Tip="{l10n:Tr GitDiff.CloseTip}"
+                     atom:ToolTip.Placement="BottomEdgeAlignedRight" atom:ToolTip.IsPointAtCenter="True"
+                     AutomationProperties.Name="{l10n:Tr GitDiff.CloseTip}"/>
       </Grid>
       <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="14,0,14,6">
         <atom:Button Name="CopyPathButton" SizeType="Small" Content="{l10n:Tr GitDiff.CopyPath}"

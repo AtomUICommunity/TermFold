@@ -80,13 +80,20 @@ internal sealed class TerminalFindBar : Border
             Margin = new Thickness(4, 0)
         };
 
+        static void SetEdgeTip(Control button, string tip)
+        {
+            ToolTip.SetTip(button, tip);
+            ToolTip.SetPlacement(button, PlacementMode.BottomEdgeAlignedRight);
+            ToolTip.SetIsPointAtCenter(button, true);
+        }
+
         _caseButton = new Button
         {
             Content = "Aa",
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small
         };
-        ToolTip.SetTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
+        SetEdgeTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
         _caseButton.Click += (_, _) =>
         {
             _caseSensitive = !_caseSensitive;
@@ -101,7 +108,7 @@ internal sealed class TerminalFindBar : Border
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small
         };
-        ToolTip.SetTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
+        SetEdgeTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
         _regexButton.Click += (_, _) =>
         {
             _useRegex = !_useRegex;
@@ -117,7 +124,7 @@ internal sealed class TerminalFindBar : Border
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small
         };
-        ToolTip.SetTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
+        SetEdgeTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
         _wholeWordButton.Click += (_, _) =>
         {
             _wholeWord = !_wholeWord;
@@ -132,7 +139,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.UpOutlined)
         };
-        ToolTip.SetTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
+        SetEdgeTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
         _prevButton.Click += (_, _) => FindPrevious();
 
         _nextButton = new Button
@@ -141,7 +148,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.DownOutlined)
         };
-        ToolTip.SetTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
+        SetEdgeTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
         _nextButton.Click += (_, _) => FindNext();
 
         _closeButton = new Button
@@ -150,7 +157,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined)
         };
-        ToolTip.SetTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
+        SetEdgeTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
         _closeButton.Click += (_, _) => Close();
 
         Child = new StackPanel
