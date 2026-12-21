@@ -53,7 +53,7 @@
           <atom:Button Grid.Column="2" ButtonType="Text" Icon="{antdicons:AntDesignIconProvider Kind=FolderAddOutlined, Width=15, Height=15}"
                        Click="OnAddProjectClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.AddProjectTip}" AutomationProperties.Name="{l10n:Tr A11y.AddProject}"/>
         </Grid>
-        <atom:LineEdit Name="ProjectFilter" IsVisible="False" SizeType="Small" IsAllowClear="True"
+        <atom:LineEdit Name="ProjectFilter" IsVisible="False" SizeType="Small" IsClearButtonEnabled="True"
                        AutomationProperties.Name="{l10n:Tr A11y.FilterProjects}" PlaceholderText="{l10n:Tr Sidebar.FilterPlaceholder}"
                        InnerLeftContent="{antdicons:AntDesignIconProvider Kind=FilterOutlined}"
                        TextChanged="OnFilterTextChanged" KeyDown="OnFilterKeyDown"/>

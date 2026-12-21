@@ -1049,7 +1049,7 @@ public sealed partial class MainWindow
     {
         var d = new FormDialog(Localization.Strings.T("Palette.Title"),620);
         // The search box leads the dialog, with no form label in front of it: typing is the whole interaction.
-        var search = d.Add(new AtomUI.Desktop.Controls.LineEdit { PlaceholderText = Localization.Strings.T("Palette.SearchHint"), IsAllowClear = true, Classes = { "palette-search" } });
+        var search = d.Add(new AtomUI.Desktop.Controls.LineEdit { PlaceholderText = Localization.Strings.T("Palette.SearchHint"), IsClearButtonEnabled = true, Classes = { "palette-search" } });
         var list = new StackPanel { Spacing = 4 };
         d.Add(new ScrollViewer { Content = list, MaxHeight = 440, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         var usage = _paletteUsage ??= new PaletteUsage(Path.Combine(Program.DataDirectory, "palette-usage.tsv"));

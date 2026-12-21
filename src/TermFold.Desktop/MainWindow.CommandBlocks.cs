@@ -94,7 +94,7 @@ public sealed partial class MainWindow
         var search = dialog.Add(new AtomUI.Desktop.Controls.LineEdit
         {
             PlaceholderText = Localization.Strings.T("CommandBlock.ViewerSearch"),
-            IsAllowClear = true
+            IsClearButtonEnabled = true
         });
         var text = block.OutputText.Length > 0 ? block.OutputText : block.CommandText;
         var editor = dialog.Add(new TextBox

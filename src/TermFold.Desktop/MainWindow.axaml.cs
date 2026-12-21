@@ -678,8 +678,8 @@ public sealed partial class MainWindow : Window
             }
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
-    private Color Token(SharedTokenKind kind, Color fallback) => ThemeTokens.Color(this, kind, fallback);
-    private IBrush TextBrush => new SolidColorBrush(Token(SharedTokenKind.ColorText, Colors.White));
+    private Color Token(SharedTokenKey kind, Color fallback) => ThemeTokens.Color(this, kind, fallback);
+    private IBrush TextBrush => new SolidColorBrush(Token(SharedTokenKey.ColorText, Colors.White));
     /// <summary>
     /// The single opacity that drives every surface: title bar, sidebar, status bar, splitters, panes and
     /// the terminals. It used to reach the terminal only, which left one translucent rectangle in the
@@ -1008,7 +1008,7 @@ public sealed partial class MainWindow : Window
             if (Color.TryParse(palette.Background, out var schemeBg))
                 return schemeBg;
         }
-        return Token(SharedTokenKind.ColorBgLayout, Colors.Black);
+        return Token(SharedTokenKey.ColorBgLayout, Colors.Black);
     }
 
     private XTerm.Options.ThemeOptions BuildTerminalTheme()
@@ -1591,7 +1591,7 @@ public sealed partial class MainWindow : Window
             new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
             options: new MessageBoxOptions
             {
-                Title = title, Style = MessageBoxStyle.Confirm, OkButtonText = Localization.Strings.T("Dialog.Confirm"), CancelButtonText = Localization.Strings.T("Dialog.Cancel"), Width = 430
+                Title = title, Type = MessageBoxKind.Confirm, OkButtonText = Localization.Strings.T("Dialog.Confirm"), CancelButtonText = Localization.Strings.T("Dialog.Cancel"), Width = 430
             },
             topLevel: owner ?? this);
         return result is DialogCode.Accepted;
@@ -1730,8 +1730,8 @@ public sealed partial class MainWindow : Window
         // as one flat haze with no hierarchy between title bar, sidebar and the terminal it surrounds. The
         // curve is zero at 0% and 100%, so the ends stay uniform.
         var chrome = alpha >= 0.995 ? 1d : Math.Clamp(alpha + (1 - alpha) * alpha * 0.35, 0, 1);
-        var layout = Token(SharedTokenKind.ColorBgLayout, Colors.Black);
-        var container = Token(SharedTokenKind.ColorBgContainer, Colors.Black);
+        var layout = Token(SharedTokenKey.ColorBgLayout, Colors.Black);
+        var container = Token(SharedTokenKey.ColorBgContainer, Colors.Black);
         var terminalBase = ResolveTerminalBackgroundColor();
         static Color BlendColor(Color a, Color b, double t) => Color.FromRgb(
             (byte)Math.Clamp(Math.Round(a.R + (b.R - a.R) * t), 0, 255),
@@ -1741,9 +1741,9 @@ public sealed partial class MainWindow : Window
         SetSurfaceBrush("SurfaceLayout", Tinted(layout, chrome));
         SetSurfaceBrush("SurfaceContainer", Tinted(container, chrome));
         SetSurfaceBrush("SurfacePaneHeader", Tinted(paneHeader, chrome));
-        SetSurfaceBrush("SurfaceElevated", Tinted(Token(SharedTokenKind.ColorBgElevated, Colors.Black), chrome));
+        SetSurfaceBrush("SurfaceElevated", Tinted(Token(SharedTokenKey.ColorBgElevated, Colors.Black), chrome));
         // Hairlines carry pane borders and splitters, so they keep most of their weight on any wallpaper.
-        SetSurfaceBrush("SurfaceLine", Tinted(Token(SharedTokenKind.ColorBorderSecondary, Colors.Gray), Math.Max(chrome, 0.55)));
+        SetSurfaceBrush("SurfaceLine", Tinted(Token(SharedTokenKey.ColorBorderSecondary, Colors.Gray), Math.Max(chrome, 0.55)));
         // The pane frame carries the terminal tint, so the header strip and the gap around the terminal share it;
         // the terminal control itself then paints a clear background and the pane keeps exactly one tint layer.
         SetSurfaceBrush("SurfaceTerminal", translucent ? TerminalBackgroundBrush() : Tinted(container, 1));
@@ -2082,7 +2082,7 @@ public sealed partial class MainWindow : Window
         var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (handle == IntPtr.Zero) return;
         var material = translucent ? _settings.BackdropMaterial : "off";
-        var canvas = Token(SharedTokenKind.ColorBgLayout, Colors.Black);
+        var canvas = Token(SharedTokenKey.ColorBgLayout, Colors.Black);
         // The tint lives in the surface brushes (they carry the palette colour at the requested opacity), so
         // the window material only supplies the blur. A heavy tint here would darken the window twice.
         // Quantized to eight steps: one wheel notch must not cost two DwmSetWindowAttribute calls.

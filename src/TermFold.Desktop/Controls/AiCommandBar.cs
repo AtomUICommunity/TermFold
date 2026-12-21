@@ -393,7 +393,7 @@ internal sealed class AiCommandBar : Border
         if (_dangerText is null) return;
         _dangerText.IsVisible = dangerous;
         if (dangerous)
-            _commandFrame.BorderBrush = ThemeTokens.Brush(this, SharedTokenKind.ColorError, Color.Parse("#FF4D4F"));
+            _commandFrame.BorderBrush = ThemeTokens.Brush(this, SharedTokenKey.ColorError, Color.Parse("#FF4D4F"));
         else
             _commandFrame[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SurfaceLine");
     }

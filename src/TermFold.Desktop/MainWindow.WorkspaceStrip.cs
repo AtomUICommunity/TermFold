@@ -124,7 +124,7 @@ public sealed partial class MainWindow
         };
         if (current)
         {
-            name.Foreground = ThemeTokens.Brush(this, SharedTokenKind.ColorPrimary, Colors.DodgerBlue);
+            name.Foreground = ThemeTokens.Brush(this, SharedTokenKey.ColorPrimary, Colors.DodgerBlue);
         }
         var chip = new AButton
         {

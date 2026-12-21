@@ -765,10 +765,10 @@ public sealed partial class MainWindow
                     || selection.Appearance != (appearance == "dark" ? ThemeAppearance.Dark : ThemeAppearance.Light)
                     || selection.Density != AtomUI.Theme.Languages.DesignDensity.Compact)
                     throw new Exception($"AtomUI did not commit preset {preset} ({appearance}, compact).");
-                var layoutToken = Token(SharedTokenKind.ColorBgLayout, Colors.Transparent);
+                var layoutToken = Token(SharedTokenKey.ColorBgLayout, Colors.Transparent);
                 if (Application.Current.Resources["SurfaceLayout"] is not SolidColorBrush surface || surface.Color != layoutToken)
                     throw new Exception($"Window surfaces do not follow the ColorBgLayout token for {preset} ({appearance}).");
-                presetLooks.Add((layoutToken, Token(SharedTokenKind.ColorBgContainer, Colors.Transparent), Token(SharedTokenKind.ColorPrimary, Colors.Transparent)));
+                presetLooks.Add((layoutToken, Token(SharedTokenKey.ColorBgContainer, Colors.Transparent), Token(SharedTokenKey.ColorPrimary, Colors.Transparent)));
             }
             if (presetLooks.Count != ColorThemes.Ids.Count * 2)
                 throw new Exception($"Colour presets do not produce distinct looks ({presetLooks.Count} of {ColorThemes.Ids.Count * 2}).");
@@ -1089,7 +1089,7 @@ public sealed partial class MainWindow
             { bitmap.Render(this); bitmap.Save(Path.Combine(output,"desktop-dark.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "light"; await ApplyThemeAsync(); await Task.Delay(500);
             if (Application.Current!.Resources["SurfaceContainer"] is not SolidColorBrush lightSurface
-                || lightSurface.Color != Token(SharedTokenKind.ColorBgContainer, Colors.Transparent))
+                || lightSurface.Color != Token(SharedTokenKey.ColorBgContainer, Colors.Transparent))
                 throw new Exception("Window surfaces kept the dark-theme colour after switching to light.");
             using(var lightBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { lightBitmap.Render(this); lightBitmap.Save(Path.Combine(output,"desktop-light.png"), PngBitmapEncoderOptions.Default); }

@@ -19,13 +19,13 @@
     <DefineConstants>$(DefineConstants);TERMFOLD_VERIFY</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <ProjectReference Include="../../third_party/Iciclecreek.Avalonia.Terminal/Iciclecreek.Avalonia.Terminal.csproj" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <!-- Observable view models and commands from source generators: no reflection, so they stay AOT-safe. -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="AtomUI.Desktop.Controls" Version="6.3.5" />
-    <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.3.5" />
+    <PackageReference Include="AtomUI.Desktop.Controls" Version="6.4.0-preview.1" />
+    <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.4.0-preview.1" />
     <ProjectReference Include="../TermFold.Data/TermFold.Data.csproj" />
     <ProjectReference Include="../TermFold.Sessions/TermFold.Sessions.csproj" />
     <!-- The app resolves the host at AppContext.BaseDirectory/host (SessionClient), so the reference only has

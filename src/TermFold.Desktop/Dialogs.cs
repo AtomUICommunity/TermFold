@@ -45,7 +45,7 @@ internal sealed class FormSection
 
     private static Form NewForm() => new()
     {
-        FormLayout = FormLayout.Vertical, IsShowColon = false, RequiredMark = FormRequiredMark.Hidden, IsVisible = false
+        FormLayout = FormLayout.Vertical, IsColonVisible = false, RequiredMark = FormRequiredMark.Hidden, IsVisible = false
     };
 
     private Form CurrentForm()
@@ -580,7 +580,7 @@ internal sealed class ChoiceField
         {
             OptionsSource = _options,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            IsFilterEnabled = searchable
+            IsSearchEnabled = searchable
         };
         SelectedIndex = index;
         Control.SelectionChanged += (_, _) => SelectionChanged?.Invoke(this, EventArgs.Empty);
