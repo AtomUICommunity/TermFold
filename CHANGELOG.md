@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.4-preview.1 - 2026-12-21
+- Test build on AtomUI 6.4.0-preview.1 and Avalonia 12.2.2. Report any visual or interaction differences from 0.3.3.
+- Once an update is downloaded and verified, install it straight from the download window, or choose Later and install from the status bar.
+
 ## 0.3.3 - 2026-12-20
 - Windows setup and uninstall now wait for active sessions. Finish your tasks and quit TermFold before upgrading. Setup preserves the directory when display scaling changes.
 - Fixed CLI cold start with captured output and Linux working directory recovery. SSH retries follow sessions between windows, and the sidebar filter retains focus.
