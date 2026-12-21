@@ -455,23 +455,40 @@ namespace Iciclecreek.Terminal
                     await SendToPtyAsync(repeated).ConfigureAwait(false);
                     return;
                 }
+            }
+            else if (AlternateScrolls)
+            {
+                // Backported from upstream #246. The arrows are keystrokes, so a keyboard the
+                // application locked (KAM) drops them; checked before accumulating, so notches spun
+                // while locked are not replayed after the unlock.
+                e.Handled = true;
+                if (IsKeyboardLocked)
+                    return;
 
-                // Alternate Scroll (matches Windows Terminal default): when on the alternate screen
-                // without mouse tracking, translate wheel notches into Up/Down arrow key sequences
-                // so TUI apps and pagers (opencode, less, git log, man) scroll naturally.
-                if (_isAlternateBuffer || _terminal.IsAlternateBufferActive)
+                // Alternate-scroll fractions belong to the screen they were spun on: a remainder left
+                // by one full-screen program must not become an arrow key in the next.
+                var screen = Volatile.Read(ref _screenSwitches);
+                if (screen != _wheelKeysScreen)
                 {
-                    var arrowKey = notches > 0 ? XT.Input.Key.UpArrow : XT.Input.Key.DownArrow;
-                    var arrowSeq = _terminal.GenerateKeyInput(arrowKey, XT.Input.KeyModifiers.None);
-                    if (!string.IsNullOrEmpty(arrowSeq))
-                    {
-                        e.Handled = true;
-                        var count = Math.Min(Math.Abs(notches) * scrollLines, 36);
-                        var repeated = string.Concat(Enumerable.Repeat(arrowSeq, count));
-                        await SendToPtyAsync(repeated).ConfigureAwait(false);
-                        return;
-                    }
+                    _wheelResidualKeys = 0;
+                    _wheelKeysScreen = screen;
                 }
+
+                // Its own fraction, counted in keys rather than the local scrollback's lines.
+                var keysPerNotch = AlternateScrollKeysPerNotch;
+                var keys = TakeWheelSteps(ref _wheelResidualKeys, delta * keysPerNotch);
+                if (keys == 0)
+                    return;
+
+                // Through the synthetic-key encoder, so the arrows arrive as INPUT_RECORDs under
+                // win32-input-mode and as CSI-u under a negotiated Kitty protocol, like a real key.
+                var arrow = keys > 0
+                    ? EncodeSyntheticKey(Key.Up, XT.Input.Key.UpArrow, "ArrowUp")
+                    : EncodeSyntheticKey(Key.Down, XT.Input.Key.DownArrow, "ArrowDown");
+                if (arrow.Length > 0)
+                    await SendToPtyAsync(string.Concat(Enumerable.Repeat(arrow, Math.Min(Math.Abs(keys), 12 * keysPerNotch))))
+                        .ConfigureAwait(false);
+                return;
             }
 
             // Scroll up (negative delta to ViewportY) when wheel scrolls up (positive delta)
@@ -494,6 +511,25 @@ namespace Iciclecreek.Terminal
 
             e.Handled = true;
         }
+
+        /// <summary>
+        /// Alternate scroll (DECSET 1007, backported from upstream #246). The alternate screen has no
+        /// scrollback, so scrolling locally does nothing there; a pager or full-screen program that never
+        /// asked for the mouse (less, man, git log) scrolls by cursor keys instead. Not under any mouse
+        /// tracking: an application tracking the mouse reads arrows as cursor movement, not scrolling.
+        /// An application can opt out with <c>CSI ? 1007 l</c>.
+        /// </summary>
+        private bool AlternateScrolls
+            => _terminal.IsAlternateBufferActive
+               && _terminal.AlternateScroll
+               && _terminal.MouseTrackingMode == XT.Input.MouseTrackingMode.None
+               && IsLive;
+
+        /// <summary>
+        /// Cursor keys one wheel notch sends under alternate scroll: one on Windows, as Windows Terminal
+        /// sends, and three elsewhere, as Ghostty sends. Internal and settable so tests can pin either.
+        /// </summary>
+        internal int AlternateScrollKeysPerNotch { get; set; } = OperatingSystem.IsWindows() ? 1 : 3;
 
         /// <summary>
         /// Add <paramref name="step"/> to a running remainder and hand back the whole steps that have

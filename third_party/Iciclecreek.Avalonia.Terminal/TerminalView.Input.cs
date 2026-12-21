@@ -702,24 +702,13 @@ namespace Iciclecreek.Terminal
 
             try
             {
-                // Windows ConPTY limitation: Always send ESCAPE key in Win32 format
-                bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-                bool isEscapeKey = e.Key == Key.Escape;
-                // The Escape exception does NOT apply while Kitty is negotiated. It exists because
-                // ConPTY has no VT sequence for a plain Escape, so Win32 records are the only way to
-                // deliver one -- but an application that asked for CSI-u is not reading VT sequences
-                // for Escape either, it is reading CSI 27 u, and the terminal can send that. Without
-                // this, every Escape on Windows took the Win32 path and a negotiated application
-                // never received the encoding it had asked for.
-                //
-                // Win32 input MODE keeps its precedence unconditionally: that is a different
-                // transport rather than a competing encoding, and a process reading INPUT_RECORDs is
-                // reading them for every key.
-                // Only while ConPTY has asked for win32-input-mode. Without it the record is not read as a key:
-                // the program gets the characters "ESC[27;0;27;1;32;1_" and Escape does nothing (Gemini CLI,
-                // Claude Code /usage). A plain ESC is what every VT terminal sends there.
+                // A Win32 INPUT_RECORD only when the host asked for it with CSI ? 9001 h. A ConPTY that
+                // never asks (the Windows 10 inbox conhost) does not parse the record and hands the
+                // program the literal bytes "ESC[27;0;27;1;32;1_", so Escape did nothing (Gemini CLI,
+                // Claude Code /usage); a plain ESC is what every VT terminal sends there. Win32 input
+                // MODE keeps its precedence over Kitty: it is a different transport rather than a
+                // competing encoding, and a process reading INPUT_RECORDs reads them for every key.
                 bool useWin32Format = _terminal.Win32InputMode;
-                _ = isWindows && isEscapeKey;
 
                 if (useWin32Format)
                 {

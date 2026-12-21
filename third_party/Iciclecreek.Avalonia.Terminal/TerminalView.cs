@@ -328,6 +328,12 @@ namespace Iciclecreek.Terminal
         // lines, so carry the remainder across events instead.
         private double _wheelResidual;      // local scrollback path
         private double _wheelResidualApp;   // mouse-reporting path (alt-buffer apps: less, vim, htop)
+        private double _wheelResidualKeys;  // alternate-scroll arrows, counted in keys not lines
+
+        // Screen switches, counted on the thread that parses them, and the count the alternate-scroll
+        // fraction above was taken under (upstream #246).
+        private int _screenSwitches;
+        private int _wheelKeysScreen;
 
         // True while the view sits at the tail, which is the only state in which new output should drag
         // the viewport along. Sampled from the buffer before each write — see AutoScrollToBottomProperty.
@@ -3474,26 +3480,13 @@ namespace Iciclecreek.Terminal
                 var modifiers = ConvertAvaloniaModifiers(e.KeyModifiers);
                 var hasAlt = (modifiers & XT.Input.KeyModifiers.Alt) != 0;
 
-                // Windows ConPTY limitation: There is no VT sequence for plain ESCAPE key.
-                // When ENABLE_VIRTUAL_TERMINAL_INPUT is enabled (by cmd.exe), the only way
-                // to send ESCAPE is via Win32 INPUT_RECORD format. Always use Win32 for ESC on Windows.
-                bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-                bool isEscapeKey = e.Key == Key.Escape;
-                // The Escape exception does NOT apply while Kitty is negotiated. It exists because
-                // ConPTY has no VT sequence for a plain Escape, so Win32 records are the only way to
-                // deliver one -- but an application that asked for CSI-u is not reading VT sequences
-                // for Escape either, it is reading CSI 27 u, and the terminal can send that. Without
-                // this, every Escape on Windows took the Win32 path and a negotiated application
-                // never received the encoding it had asked for.
-                //
-                // Win32 input MODE keeps its precedence unconditionally: that is a different
-                // transport rather than a competing encoding, and a process reading INPUT_RECORDs is
-                // reading them for every key.
-                // Only while ConPTY has asked for win32-input-mode. Without it the record is not read as a key:
-                // the program gets the characters "ESC[27;0;27;1;32;1_" and Escape does nothing (Gemini CLI,
-                // Claude Code /usage). A plain ESC is what every VT terminal sends there.
+                // A Win32 INPUT_RECORD only when the host asked for it with CSI ? 9001 h. A ConPTY that
+                // never asks (the Windows 10 inbox conhost) does not parse the record and hands the
+                // program the literal bytes "ESC[27;0;27;1;32;1_", so Escape did nothing (Gemini CLI,
+                // Claude Code /usage); a plain ESC is what every VT terminal sends there. Win32 input
+                // MODE keeps its precedence over Kitty: it is a different transport rather than a
+                // competing encoding, and a process reading INPUT_RECORDs reads them for every key.
                 bool useWin32Format = _terminal.Win32InputMode;
-                _ = isWindows && isEscapeKey;
 
                 if (useWin32Format)
                 {
@@ -3895,6 +3888,11 @@ namespace Iciclecreek.Terminal
 
         private void OnTerminalBufferChanged(object? sender, XT.Events.TerminalEvents.BufferChangedEventArgs e)
         {
+            // Counted here, as the switch is parsed, rather than in the UI post below: a wheel event
+            // handled before that post runs would otherwise still add to the previous screen's
+            // alternate-scroll fraction.
+            Interlocked.Increment(ref _screenSwitches);
+
             Dispatcher.UIThread.Post(() =>
             {
                 var oldValue = _isAlternateBuffer;
