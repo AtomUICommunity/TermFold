@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.4-preview.4 - 2026-12-22
+- Fixed `Ctrl+Enter` and `Shift+Enter` in Windows terminals running Kitty-aware agents (Claude Code, Codex, Gemini CLI): modified `Enter` now sends Kitty CSI-u sequences instead of Win32 input records that ConPTY turned into newline/plain Enter.
+- Upgraded AtomUI to `6.4.0-preview.2` (compact input/form layout fixes, editable ComboBox caret and dropdown toggle fixes, macOS multi-monitor resize smoothness).
+
 ## 0.3.4-preview.3 - 2026-12-22
 - Recently used workspaces stay loaded, so switching back shows their terminals at once. Set how many to keep in Settings > Terminal (default 2, 0 releases them as before); each one uses more memory.
 - Fixed a terminal that could stop updating for good after a program printed a lot of output at once. Restart the background host after upgrading.
