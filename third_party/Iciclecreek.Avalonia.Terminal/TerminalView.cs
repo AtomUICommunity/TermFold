@@ -3504,9 +3504,10 @@ namespace Iciclecreek.Terminal
                 // never asks (the Windows 10 inbox conhost) does not parse the record and hands the
                 // program the literal bytes "ESC[27;0;27;1;32;1_", so Escape did nothing (Gemini CLI,
                 // Claude Code /usage); a plain ESC is what every VT terminal sends there. Win32 input
-                // MODE keeps its precedence over Kitty: it is a different transport rather than a
-                // competing encoding, and a process reading INPUT_RECORDs reads them for every key.
-                bool useWin32Format = _terminal.Win32InputMode;
+                // MODE generally keeps its precedence over Kitty, except for modified Enter when the
+                // child explicitly negotiated Kitty keyboard protocol (see ShouldPreferKittyOverWin32):
+                // ConPTY turns Win32 Ctrl+Enter into LF (0x0A, newline) and Shift+Enter into CR (0x0D).
+                bool useWin32Format = _terminal.Win32InputMode && !ShouldPreferKittyOverWin32(e);
 
                 if (useWin32Format)
                 {

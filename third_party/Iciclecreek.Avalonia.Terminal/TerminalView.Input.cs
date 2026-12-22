@@ -726,13 +726,9 @@ namespace Iciclecreek.Terminal
 
             try
             {
-                // A Win32 INPUT_RECORD only when the host asked for it with CSI ? 9001 h. A ConPTY that
-                // never asks (the Windows 10 inbox conhost) does not parse the record and hands the
-                // program the literal bytes "ESC[27;0;27;1;32;1_", so Escape did nothing (Gemini CLI,
-                // Claude Code /usage); a plain ESC is what every VT terminal sends there. Win32 input
-                // MODE keeps its precedence over Kitty: it is a different transport rather than a
-                // competing encoding, and a process reading INPUT_RECORDs reads them for every key.
-                bool useWin32Format = _terminal.Win32InputMode;
+                // Route key-up to Kitty when the matching key-down was sent via Kitty (tracked in
+                // _keysHeld), even if Win32InputMode is also active or the modifier was released first.
+                bool useWin32Format = _terminal.Win32InputMode && !_keysHeld.Contains(key);
 
                 if (useWin32Format)
                 {
@@ -955,6 +951,9 @@ namespace Iciclecreek.Terminal
             return name;
         }
 
+        private bool ShouldPreferKittyOverWin32(KeyEventArgs e)
+            => TerminalInputRouting.ShouldPreferKittyOverWin32(_terminal.KittyKeyboardActive, e.Key, e.KeyModifiers);
+
         /// <summary>Builds the event the Kitty generator reads, or false when the key has no name it knows.</summary>
         private static bool TryBuildKittyKeyEvent(KeyEventArgs e, out XT.Options.KeyEvent ev)
         {
@@ -1053,6 +1052,15 @@ namespace Iciclecreek.Terminal
                 : _terminal.GenerateKittyKeyInput(ev, eventType);
 
             e.Handled = true;
+
+            // When Win32InputMode is also active (ConPTY), mark this stroke as already sent before
+            // awaiting so any trailing TextInput (e.g. Windows WM_CHAR 0x0A for Ctrl+Enter) is
+            // dropped instead of being emitted as a duplicate Win32TextRecords('\n').
+            if (eventType != XT.Input.KittyKeyboardEventType.Release && _terminal.Win32InputMode
+                && !IsModifierKey(e.Key))
+            {
+                _win32RecordSentForThisStroke = true;
+            }
 
             // Backspace and Delete over a selection remove the SELECTION, not one character beyond
             // it, so for those two the deletion replaces the key's own sequence instead of preceding
@@ -1805,5 +1813,30 @@ namespace Iciclecreek.Terminal
             };
         }
 
+    }
+
+    internal static class TerminalInputRouting
+    {
+        /// <summary>
+        /// Whether a keystroke should use Kitty CSI-u instead of a Win32 INPUT_RECORD when both
+        /// <see cref="XT.Terminal.Win32InputMode"/> (enabled by ConPTY for the whole session) and
+        /// <see cref="XT.Terminal.KittyKeyboardActive"/> (negotiated by a child TUI such as Claude
+        /// Code, Codex, or Gemini CLI) are active at the same time.
+        /// </summary>
+        /// <remarks>
+        /// ConPTY translates Win32 <c>VK_RETURN</c> records back to legacy VT bytes for VT-input
+        /// children: <c>Ctrl+Enter</c> becomes <c>0x0A</c> (LF / Ctrl+J, which agents treat as
+        /// newline) and <c>Shift+Enter</c> becomes <c>0x0D</c> (CR, indistinguishable from plain
+        /// Enter). Sending Kitty CSI-u (<c>ESC[13;5u</c>, <c>ESC[13;2u</c>, etc.) lets ConPTY pass
+        /// the sequence verbatim to the child.
+        /// </remarks>
+        internal static bool ShouldPreferKittyOverWin32(bool kittyKeyboardActive, Key key, KeyModifiers modifiers)
+        {
+            if (!kittyKeyboardActive)
+                return false;
+
+            const KeyModifiers anyModifier = KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta;
+            return (modifiers & anyModifier) != 0 && key is Key.Return or Key.Enter;
+        }
     }
 }
