@@ -4,6 +4,13 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.4-preview.3 - 2026-12-22
+- Recently used workspaces stay loaded, so switching back shows their terminals at once. Set how many to keep in Settings > Terminal (default 2, 0 releases them as before); each one uses more memory.
+- Fixed a terminal that could stop updating for good after a program printed a lot of output at once. Restart the background host after upgrading.
+- File paths and file links in terminal output can be clicked, including those printed by Antigravity CLI. Programs and scripts are shown in their folder instead of being run.
+- Pasting reads the clipboard once instead of twice. Copy and paste steps slower than 100 ms are written to the log, without their content.
+- Reopening a terminal with long output restores its input modes.
+
 ## 0.3.4-preview.2 - 2026-12-21
 - Preview builds now show a `PREVIEW` badge next to the title bar brand name, along with `TermFold Preview` in the window title and tray tooltip.
 - Aligned edge button tooltips (pane header, title bar, status bar, find bar, SFTP and Git drawers) with `EdgeAligned` placement and `IsPointAtCenter` so tooltip arrows point directly at their buttons.
