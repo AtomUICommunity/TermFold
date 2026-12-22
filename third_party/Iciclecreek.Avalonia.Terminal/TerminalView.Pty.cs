@@ -61,7 +61,11 @@ namespace Iciclecreek.Terminal
                 return;
             }
 
-            UnsubscribeTerminalEvents();
+            // Kept alive off the tree (BeginReparent), the reader goes on writing: a program that asks for the
+            // cursor position or the terminal's abilities still needs its answer, which DataReceived sends.
+            // Re-attaching drops the handlers before adding them, so they never double.
+            if (!_suppressCleanupOnDetach)
+                UnsubscribeTerminalEvents();
 
             // A view detached mid-update must not keep the gate closed: a view re-attached inside
             // that window would start out refusing to paint for no reason.

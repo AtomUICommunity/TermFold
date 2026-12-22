@@ -67,7 +67,7 @@ public sealed class TerminalModeTrackerTests
     public async Task Trimmed_replay_restores_alternate_screen_so_agent_exit_leaves_clean_screen()
     {
         using var pty = new ScriptedPty();
-        var session = new HostedSession(Launch(), pty, replayLimit: 256, new HostLog("test"), _ => { });
+        var session = new HostedSession(Launch(), pty, replayLimit: 256, new HostLog("test", enabled: false), _ => { });
         try
         {
             // Agent enters alternate screen, then emits enough TUI redraws to evict ?1049h from the 256-byte replay.
@@ -110,7 +110,7 @@ public sealed class TerminalModeTrackerTests
     public async Task Trimmed_replay_with_exit_still_in_buffer_also_ends_on_clean_normal_screen()
     {
         using var pty = new ScriptedPty();
-        var session = new HostedSession(Launch(), pty, replayLimit: 256, new HostLog("test"), _ => { });
+        var session = new HostedSession(Launch(), pty, replayLimit: 256, new HostLog("test", enabled: false), _ => { });
         try
         {
             pty.Emit("\u001b[?1049h");
@@ -143,7 +143,7 @@ public sealed class TerminalModeTrackerTests
     public async Task Untrimmed_replay_does_not_inject_preamble()
     {
         using var pty = new ScriptedPty();
-        var session = new HostedSession(Launch(), pty, replayLimit: 4096, new HostLog("test"), _ => { });
+        var session = new HostedSession(Launch(), pty, replayLimit: 4096, new HostLog("test", enabled: false), _ => { });
         try
         {
             pty.Emit("\u001b[?1049hhello");

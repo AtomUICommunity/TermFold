@@ -355,6 +355,10 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                                 await Send(Message.Create(request.Id, "ok", result));
                                 await ServeAttachedAsync(reader, Send, session, subscription);
                             }
+                            // A subscriber too slow for its queue is dropped by cancelling it. The pipe must close with
+                            // it: answered as a failed request below, it stayed open, and the pane waited forever for
+                            // output instead of reconnecting where it had stopped.
+                            catch (OperationCanceledException) { }
                             finally { session.Detach(subscription); }
                             return;
                         }
@@ -640,6 +644,14 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         if (!env.ContainsKey("TERMFOLD_PIPE"))
         {
             env["TERMFOLD_PIPE"] = pipeName;
+        }
+        // Antigravity CLI recognises terminals by name and takes this one for the legacy console, so it prints
+        // its file links as plain text. This is its own switch: the generic FORCE_HYPERLINK would also put
+        // escape sequences into output that other tools write to files and pipes.
+        const string agyLinks = "AGY_CLI_FORCE_OSC8";
+        if (!env.ContainsKey(agyLinks) && System.Environment.GetEnvironmentVariable(agyLinks) is null)
+        {
+            env[agyLinks] = "1";
         }
         // Agent hooks call "termfold": make the CLI next to this host reachable even where the installer's
         // PATH entry is missing (portable copies, a PATH change the parent process has not seen yet).

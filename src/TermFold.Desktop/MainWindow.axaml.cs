@@ -248,7 +248,7 @@ public sealed partial class MainWindow : Window
             // Git status spawns processes; it decorates the status bar and must not delay the first frame.
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshGitStatusAsync(force: true), Avalonia.Threading.DispatcherPriority.Background);
 #if TERMFOLD_VERIFY
-            if (Program.VerifyMode && Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") == "1") { await RunMeasurementAsync(); }
+            if (Program.VerifyMode && Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") is "1" or "switch") { await RunMeasurementAsync(); }
             else if (Program.VerifyReattach && IsPrimaryWindow) { await VerifyReattachAsync(); return; }
             else if (Program.VerifyMode && IsPrimaryWindow) { await RunVerificationAsync(); }
             else { await CheckHostVersionAsync(); }
@@ -353,6 +353,7 @@ public sealed partial class MainWindow : Window
         {
             Notice(Localization.Strings.F("Notice.Attention", DisplayPaneTitle(attentionSession)), true);
         }
+        ReleaseStaleHiddenTerminals(previous);
         if (changed || _workspaceKey.Length == 0)
         {
             RestoreRunningWorkspaces();
@@ -546,7 +547,9 @@ public sealed partial class MainWindow : Window
             Dispatcher.UIThread.Post(async () => await RefreshAsync());
         };
         term.UrlClicked += (_, e) => OpenExternalUrl(e.Url);
+        term.PathLinkResolver = text => ResolveTerminalPath(session.Id, text);
         AttachPasteGuard(term);
+        term.ClipboardTimed += (_, e) => LogClipboardTime(e.Operation.ToString(), e.Elapsed, e.Failed);
         AttachHoverPreview(term, session.Id);
         // Notification sequences (OSC 9, 99, 777) are read by the host, which reports them as the session's
         // Notice: that also covers terminals no pane shows, and a pane cannot announce one twice.
@@ -592,7 +595,17 @@ public sealed partial class MainWindow : Window
             // _attachedTerminals ensures we only register one handler per session.
             if (_attachedTerminals.Add(session.Id))
             {
-                term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
+                // Once per connection. The control keeps reading while it is out of the tree (a hidden workspace, a
+                // layout redraw); attaching again would reset the keyboard modes and command blocks of the
+                // program that is still running. ReleaseTerminal is what ends it.
+                var attached = false;
+                term.AttachedToVisualTree += (_, _) =>
+                {
+                    if (attached) return;
+                    attached = true;
+                    term.AttachConnection(connection);
+                    term.BeginReparent();
+                };
                 if (session.RestoredFromState && session.State == SessionStates.Running && OperatingSystem.IsWindows())
                 {
                     var exeName = Path.GetFileNameWithoutExtension(session.Executable);
@@ -713,34 +726,55 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    internal static bool TryResolveSafeLocalDirectory(string? url, out string? directoryPath)
+    /// <summary>Relative paths are tried against the session's live directory, then its project folder.</summary>
+    private string? ResolveTerminalPath(string sessionId, string text)
     {
-        directoryPath = null;
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
-            return false;
-        if (!parsed.IsFile || parsed.IsUnc)
-            return false;
-        var localPath = parsed.LocalPath;
-        if (string.IsNullOrWhiteSpace(localPath) || !Directory.Exists(localPath))
-            return false;
-        directoryPath = localPath;
-        return true;
+        if (_sessions.FirstOrDefault(s => s.Id == sessionId) is not { } session) return null;
+        // Paths printed by a remote shell are not on this machine, even when one of the same name is.
+        if (SshReconnectPolicy.IsSshExecutable(session.Executable) || _detectedChildSshSpecs.ContainsKey(sessionId)) return null;
+        return TerminalLinks.ResolveText(text, [session.WorkingDirectory, _catalog.Find(session.ProjectId)?.Directory]);
     }
 
     private void OpenExternalUrl(string? url)
     {
-        if (IsSafeExternalUrl(url, out var uri) && uri is not null)
+        var action = TerminalLinks.Classify(url, out var target);
+        try
         {
-            try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
-            catch (Exception ex) { Log.Warning(ex, "Failed to open external URL {Url}", uri.AbsoluteUri); }
-            return;
+            switch (action)
+            {
+                case LinkAction.Browse:
+                    Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                    break;
+                case LinkAction.OpenFolder:
+                    StartFileManager(target);
+                    break;
+                case LinkAction.OpenFile when OperatingSystem.IsWindows():
+                    // No app registered for the type: showing the file still gets the user to it.
+                    try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
+                    catch (System.ComponentModel.Win32Exception) { RevealExportedFile(target); }
+                    break;
+                case LinkAction.OpenFile:
+                    StartFileManager(target);
+                    break;
+                case LinkAction.Reveal:
+                    RevealExportedFile(target);
+                    break;
+                default:
+                    Notice(Localization.Strings.F(action == LinkAction.Missing ? "Link.Missing" : "Link.Blocked", target), true);
+                    break;
+            }
         }
-        if (TryResolveSafeLocalDirectory(url, out var dirPath) && dirPath is not null)
+        catch (Exception ex)
         {
-            var launcher = OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open";
-            try { Process.Start(new ProcessStartInfo(launcher) { UseShellExecute = false, ArgumentList = { dirPath } }); }
-            catch (Exception ex) { Log.Warning(ex, "Failed to open directory URL {Path}", dirPath); }
+            Log.Warning(ex, "Failed to open terminal link {Target}", target);
+            Notice(Localization.Strings.F("Link.Failed", target), true);
         }
+    }
+
+    private static void StartFileManager(string path)
+    {
+        var launcher = OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open";
+        Process.Start(new ProcessStartInfo(launcher) { UseShellExecute = false, ArgumentList = { path } });
     }
 
     internal static string FormatDroppedPaths(IEnumerable<string> paths) =>
@@ -789,20 +823,27 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // Each read opens the clipboard, which waits while another program (a clipboard manager) has it open:
+        // the text is read once here and handed over.
         string? text = null;
-        try { text = await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(clipboard); }
-        catch { /* fall through to files/image probes */ }
+        var readFailed = false;
+        try { text = await TimeClipboardAsync("Paste text", () => Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(clipboard)); }
+        catch { readFailed = true; /* fall through to files/image probes */ }
 
         if (!string.IsNullOrEmpty(text))
         {
-            await target.PasteAsync();
+            var sending = System.Diagnostics.Stopwatch.StartNew();
+            var asks = _settings.ConfirmMultiLinePaste && !_suppressPasteConfirmation && TerminalPasteGuard.NeedsConfirmation(text);
+            await target.PasteTextAsync(text);
+            // Not the time the confirmation waited for an answer.
+            if (!asks) LogClipboardTime("Paste send", sending.Elapsed);
             return;
         }
 
         // 1. Copied files -> paste formatted local paths (same format as drag-and-drop).
         try
         {
-            var files = await Avalonia.Input.Platform.ClipboardExtensions.TryGetFilesAsync(clipboard);
+            var files = await TimeClipboardAsync("Paste files", () => Avalonia.Input.Platform.ClipboardExtensions.TryGetFilesAsync(clipboard));
             if (files is { Length: > 0 })
             {
                 var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
@@ -816,15 +857,39 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Log.Debug(ex, "Clipboard file paste probe failed"); }
 
         // 2. Copied image/screenshot -> save as temporary PNG and paste its path.
-        var savedImagePath = await TrySaveClipboardImageAsync(clipboard);
+        var savedImagePath = await TimeClipboardAsync("Paste image", () => TrySaveClipboardImageAsync(clipboard));
         if (!string.IsNullOrWhiteSpace(savedImagePath))
         {
             await WriteTextToSessionAsync(sessionId, FormatDroppedPaths([savedImagePath]));
             return;
         }
 
-        // 3. Fallback to default terminal paste (e.g. custom MIME formats).
-        await target.PasteAsync();
+        // 3. Default terminal paste, where it can still find something: other formats for a program that asked
+        // for paste announcements, or the text the clipboard refused above.
+        if (readFailed || (target.IsLive && target.Terminal.PasteNotificationMode)) await target.PasteAsync();
+    }
+
+    /// <summary>Clipboard steps at least this slow are logged: from here a copy or paste feels late.</summary>
+    private static readonly TimeSpan SlowClipboard = TimeSpan.FromMilliseconds(100);
+
+    private static async Task<T> TimeClipboardAsync<T>(string step, Func<Task<T>> access)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var failed = true;
+        try
+        {
+            var result = await access();
+            failed = false;
+            return result;
+        }
+        finally { LogClipboardTime(step, watch.Elapsed, failed); }
+    }
+
+    /// <summary>Logs a slow or failed clipboard step: its name and time, never what was copied or pasted.</summary>
+    private static void LogClipboardTime(string step, TimeSpan elapsed, bool failed = false)
+    {
+        if (failed || elapsed >= SlowClipboard)
+            Log.Information("Clipboard: {Step} took {Ms:F0}ms{Outcome:l}", step, elapsed.TotalMilliseconds, failed ? " and failed" : "");
     }
 
     private async Task WriteTextToSessionAsync(string sessionId, string text)
@@ -1585,10 +1650,8 @@ public sealed partial class MainWindow : Window
         _shownPanes.Remove(id); _shownExits.Remove(id);
         if(_terminals.Remove(id,out var terminal))
         {
-            this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.CloseIfTarget(terminal);
-            this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.CloseIfTarget(terminal);
+            CloseBarsOf(terminal);
             terminal.DetachConnection();
-            ClearHoveredLink();
         }
         _reportedConnectionErrors.Remove(id);
         if(_connections.Remove(id,out var connection)) connection.Dispose();

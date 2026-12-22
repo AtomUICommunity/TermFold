@@ -374,7 +374,8 @@ static async Task<int> SmokeAsync(string[] args)
         var pipeConnection = (PipePtyConnection)current;
         recording = new Recorder(current.ReaderStream);
         await recording.WaitContains("OVERFLOW_DONE", 30000);
-        Check(pipeConnection.ReplayStart > 0 && pipeConnection.ReplayEnd - pipeConnection.ReplayStart <= 1048576, "detached raw replay retains bounded 1 MiB suffix");
+        // The kept suffix, after the few bytes that restore the terminal modes the trimmed part had set.
+        Check(pipeConnection.ReplayStart > 0 && pipeConnection.ReplayEnd - pipeConnection.ReplayStart <= 1048576 + 1024, "detached raw replay retains bounded 1 MiB suffix");
         var records = Regex.Matches(recording.Text, "LONG_(\\d{6})_abcdefghijklmnopqrstuvwxyz0123456789_END").Select(m => int.Parse(m.Groups[1].Value)).ToArray();
         Check(records.Length > 0 && records.Zip(records.Skip(1)).All(p => p.Second == p.First + 1) && records[^1] == 89999, "bounded replay suffix remains ordered and reaches final record");
         {

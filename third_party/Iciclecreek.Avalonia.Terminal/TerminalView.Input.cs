@@ -97,7 +97,32 @@ namespace Iciclecreek.Terminal
         /// </remarks>
         public Task PasteAsync() => PasteAsync(PasteSource.Api);
 
-        private async Task PasteAsync(PasteSource source)
+        /// <summary>
+        /// Pastes text the host has already read from the clipboard, with everything <see cref="PasteAsync()"/>
+        /// does except reading it again. While the application asks for paste announcements (mode 5522) the
+        /// clipboard is still read, because every format is offered then.
+        /// </summary>
+        public Task PasteTextAsync(string text) => PasteAsync(PasteSource.Api, text);
+
+        /// <summary>Runs one clipboard access and reports through <see cref="ClipboardTimed"/> how long it took.</summary>
+        private async Task<T> TimeClipboardAsync<T>(ClipboardOperation operation, Func<Task<T>> access)
+        {
+            var started = Stopwatch.GetTimestamp();
+            var failed = true;
+            try
+            {
+                var result = await access();
+                failed = false;
+                return result;
+            }
+            finally
+            {
+                try { ClipboardTimed?.Invoke(this, new ClipboardTimedEventArgs(operation, Stopwatch.GetElapsedTime(started), failed)); }
+                catch (Exception ex) { Debug.WriteLine($"[{_instanceId}] A ClipboardTimed handler threw: {ex.GetType().Name}"); }
+            }
+        }
+
+        private async Task PasteAsync(PasteSource source, string? known = null)
         {
             // The session this paste is FOR, taken before the first await. The clipboard read and a host's
             // deferral can both outlast it: a relaunch or AttachConnection while a confirmation is open
@@ -125,14 +150,14 @@ namespace Iciclecreek.Terminal
             string? text;
             if (_terminal.PasteNotificationMode)
             {
-                formats = await ReadPasteFormatsAsync(clipboard);
+                formats = await TimeClipboardAsync(ClipboardOperation.Paste, () => ReadPasteFormatsAsync(clipboard));
                 if (formats is null)
                     return;
                 text = formats.Text;
             }
             else
             {
-                text = await clipboard.TryGetTextAsync();
+                text = known ?? await TimeClipboardAsync(ClipboardOperation.Paste, () => clipboard.TryGetTextAsync());
                 if (string.IsNullOrEmpty(text))
                     return;
             }
@@ -335,8 +360,7 @@ namespace Iciclecreek.Terminal
                     text = text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
                 }
 
-                await clipboard.SetTextAsync(text);
-                return true;
+                return await TimeClipboardAsync(ClipboardOperation.Copy, async () => { await clipboard.SetTextAsync(text); return true; });
             }
 
             return false;

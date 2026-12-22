@@ -65,7 +65,7 @@ public sealed class HostedSessionWriteTests
     public async Task Write_after_attach_reaches_pty_without_already_attached()
     {
         var pty = new FakePty();
-        var session = new HostedSession(Launch(), pty, 1024, new HostLog("test"), _ => { });
+        var session = new HostedSession(Launch(), pty, 1024, new HostLog("test", enabled: false), _ => { });
         try
         {
             var (_, subscription) = session.Attach();

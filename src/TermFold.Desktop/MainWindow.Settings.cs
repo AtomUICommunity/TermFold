@@ -305,6 +305,8 @@ public sealed partial class MainWindow
         var copyOnSelect = terminalTab.Check(T("Settings.CopyOnSelect"), _settings.CopyOnSelect);
         var scrollbackLines = terminalTab.Number(T("Settings.ScrollbackLines"), _settings.ScrollbackLines,
             TerminalAppearanceSettings.MinScrollbackLines, TerminalAppearanceSettings.MaxScrollbackLines, 500);
+        var keptWorkspaces = terminalTab.Number(T("Settings.KeptWorkspaces"), KeptWorkspaceLimit, 0, MaxKeptWorkspaces);
+        terminalTab.Note(T("Settings.KeptWorkspacesNote"));
         var ligatures = terminalTab.Check(T("Settings.TerminalLigatures"), _settings.TerminalLigatures);
         var cursorStyleChoices = new[]
         {
@@ -504,6 +506,7 @@ public sealed partial class MainWindow
             }
             updated.LogEnabled = logging.IsChecked == true; updated.GlobalProxy = proxy.Text?.Trim() ?? "";
             updated.PersistScrollback = persistScrollback.IsChecked == true;
+            if (keptWorkspaces.Value is { } rawKept) updated.KeptWorkspaces = Math.Clamp((int)Math.Round((double)rawKept), 0, MaxKeptWorkspaces);
             updated.SystemNotifications = systemNotifications.IsChecked == true;
             if (flashTaskbar is not null) updated.FlashTaskbarOnAttention = flashTaskbar.IsChecked == true;
             updated.PlaySoundOnAttention = playSound.IsChecked == true;
@@ -541,6 +544,7 @@ public sealed partial class MainWindow
             var renderingChanged = _settings.LowMemoryRendering != updated.LowMemoryRendering;
             var saveWatch = System.Diagnostics.Stopwatch.StartNew();
             _store.SaveSettings(updated); _settings = updated;
+            TrimHiddenTerminals(PaneLayout.SessionIds(_layout.Panes).ToHashSet());
             Serilog.Log.Debug("perf settings.store {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
             _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled, updated.PersistScrollback);
             // Replay and logging are read by the host when it starts: say so at the moment it matters,

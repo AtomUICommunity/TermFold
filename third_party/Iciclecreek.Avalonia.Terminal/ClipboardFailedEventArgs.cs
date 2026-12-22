@@ -24,6 +24,29 @@ namespace Iciclecreek.Terminal
     }
 
     /// <summary>
+    /// How long one access to the system clipboard took. Carries no clipboard content.
+    /// </summary>
+    public class ClipboardTimedEventArgs : EventArgs
+    {
+        /// <summary>Gets the operation the access was for.</summary>
+        public ClipboardOperation Operation { get; }
+
+        /// <summary>Gets how long the clipboard took to answer.</summary>
+        public TimeSpan Elapsed { get; }
+
+        /// <summary>Gets whether the access threw.</summary>
+        public bool Failed { get; }
+
+        /// <summary>Initializes a new instance of the <see cref="ClipboardTimedEventArgs"/> class.</summary>
+        public ClipboardTimedEventArgs(ClipboardOperation operation, TimeSpan elapsed, bool failed)
+        {
+            Operation = operation;
+            Elapsed = elapsed;
+            Failed = failed;
+        }
+    }
+
+    /// <summary>
     /// Provides data for the event raised when a clipboard operation with no caller to throw to failed.
     /// </summary>
     public class ClipboardFailedEventArgs : EventArgs

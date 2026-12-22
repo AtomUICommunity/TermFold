@@ -817,7 +817,7 @@ namespace Iciclecreek.Terminal
 
         /// <summary>
         /// The link under a cell: one the program declared with OSC 8, or failing that one the text
-        /// happens to look like.
+        /// happens to look like, a URL first and then a file path the host recognises.
         /// </summary>
         /// <remarks>
         /// <para>The declared one wins, and it is not a tie-break between two ways of doing the same
@@ -834,7 +834,8 @@ namespace Iciclecreek.Terminal
             if (declared is not null)
                 return declared;
 
-            if (!DetectUrls)
+            var resolvePath = PathLinkResolver;
+            if (!DetectUrls && resolvePath is null)
                 return null;
 
             var logical = BuildLogicalLine(bufferLine);
@@ -858,6 +859,35 @@ namespace Iciclecreek.Terminal
             if (hitIndex < 0)
                 return null;
 
+            return (DetectUrls ? FindUrlInText(text, map, hitIndex) : null)
+                   ?? (resolvePath is null ? null : FindPathInText(bufferLine, text, map, hitIndex, resolvePath));
+        }
+
+        private HoveredUrl? FindPathInText(int bufferLine, string text, List<(int Line, int Col)> map, int hitIndex,
+                                           Func<string, string?> resolve)
+        {
+            PathLinkScanner.Row? RowAt(int line) =>
+                BuildLogicalLine(line) is { Map.Count: > 0 } row
+                    ? new PathLinkScanner.Row(row.Map[0].Line, row.Map[^1].Line, row.Text, row.Map)
+                    : null;
+
+            try
+            {
+                var current = new PathLinkScanner.Row(map[0].Line, map[^1].Line, text, map);
+                return PathLinkScanner.Find(current, hitIndex, _terminal.Cols, RowAt, resolve) is { } found
+                    ? new HoveredUrl(found.Target, found.Segments)
+                    : null;
+            }
+            catch (Exception ex)
+            {
+                // Host code, called from pointer handling: a failure means no link, not a lost click.
+                Debug.WriteLine($"[TerminalView] PathLinkResolver threw at line {bufferLine}: {ex}");
+                return null;
+            }
+        }
+
+        private static HoveredUrl? FindUrlInText(string text, List<(int Line, int Col)> map, int hitIndex)
+        {
             foreach (Match m in UrlRegex.Matches(text))
             {
                 var url = TrimUrlEnd(m.Value);

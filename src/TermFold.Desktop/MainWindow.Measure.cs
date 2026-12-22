@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using Avalonia.Media;
 using Avalonia.Media.Fonts;
+using Avalonia.VisualTree;
 using TermFold.Data;
 
 namespace TermFold.Desktop;
@@ -37,6 +38,8 @@ public sealed partial class MainWindow
             _settings.DefaultShell = "powershell";
             _store.SaveSettings(_settings);
             await _client.EnsureHostAsync();
+
+            if (Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") == "switch") { await MeasureSwitchingAsync(); return; }
 
             if (_terminals.Count == 0) await CreateShellAsync();
             await SampleAsync("startup, 1 terminal");
@@ -92,6 +95,100 @@ public sealed partial class MainWindow
             var hostPid = _client.HostProcessId;
             Quit();
             if (hostPid is > 0) { try { Process.GetProcessById(hostPid.Value).Kill(true); } catch { } }
+        }
+    }
+
+    /// <summary>
+    /// Workspace switching with long output (TERMFOLD_MEASURE=switch): for 0 to 3 kept workspaces, the time until
+    /// every pane shows its last line again, the scrollback left, the memory, and the CPU of hidden busy programs.
+    /// </summary>
+    private async Task MeasureSwitchingAsync()
+    {
+        const string marker = "SWITCH_END";
+        // Coloured text past the host's 1 MiB replay limit, as an agent's long conversation is.
+        var file = Path.Combine(Program.DataDirectory, "long-output.txt");
+        await File.WriteAllLinesAsync(file, Enumerable.Range(0, 9000).Select(i =>
+            $"\u001b[38;2;{i % 200 + 50};180;120mline {i:D5}\u001b[0m " + string.Concat(Enumerable.Repeat("输出 output ", 9))).Append(marker));
+        while (_layout.WorkspaceTabs.Count < 4 || _terminals.Count == 0)
+        {
+            await CreateShellAsync(newWorkspace: true);
+            await CreateShellAsync("vertical");
+            await ShownAsync(TimeSpan.FromSeconds(20), Prompted); // input sent before the shell reads is lost
+            foreach (var id in PaneLayout.SessionIds(_layout.Panes).ToList())
+                await _terminals[id].SendInputAsync($"[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Console]::Write([IO.File]::ReadAllText('{file}'))\r");
+            await ShownAsync(TimeSpan.FromSeconds(20));
+        }
+        var tabs = _layout.WorkspaceTabs.TakeLast(4).ToList();
+        // One value per process (TERMFOLD_MEASURE_KEPT) keeps the memory of one run out of the next.
+        int[] limits = int.TryParse(Environment.GetEnvironmentVariable("TERMFOLD_MEASURE_KEPT"), out var only) ? [only] : [0, 1, 2, 3];
+        foreach (var kept in limits)
+        {
+            _settings.KeptWorkspaces = kept;
+            foreach (var tab in tabs) { await SelectWorkspaceAsync(tab); await ShownAsync(TimeSpan.FromSeconds(30)); }
+            var times = new List<double>();
+            for (var i = 0; i < 10; i++)
+            {
+                await Task.Delay(700); // past the host's repaint of a trimmed replay
+                var clock = Stopwatch.StartNew();
+                // Not the Git status, which the switch reads after the panes are on screen.
+                var switching = SelectWorkspaceAsync(tabs[i % 2 == 0 ? 2 : 3]);
+                await ShownAsync(TimeSpan.FromSeconds(30));
+                times.Add(clock.Elapsed.TotalMilliseconds);
+                await switching;
+            }
+            times.Sort();
+            var lines = PaneLayout.SessionIds(_layout.Panes).Select(id => _terminals[id].Terminal.Buffer.Length).Min();
+            await SampleAsync($"kept {kept}: switch median {times[times.Count / 2]:F0} ms, max {times[^1]:F0} ms, scrollback {lines} lines");
+        }
+        foreach (var kept in limits)
+        {
+            _settings.KeptWorkspaces = kept;
+            await SelectWorkspaceAsync(tabs[0]); await ShownAsync(TimeSpan.FromSeconds(30));
+            foreach (var id in PaneLayout.SessionIds(_layout.Panes).ToList())
+                await _terminals[id].SendInputAsync("1..240 | % { [Console]::Write(\"`r`e[32mworking $_`e[0m \" + ('.' * 60)); Start-Sleep -m 50 }; [Console]::WriteLine('" + marker + "')\r".Replace("`e", "$([char]27)"));
+            await SelectWorkspaceAsync(tabs[3]); await ShownAsync(TimeSpan.FromSeconds(30));
+            await Task.Delay(1500);
+            var hidden = PaneLayout.SessionIds(tabs[0].Panes).Select(id => _terminals.GetValueOrDefault(id)).OfType<Iciclecreek.Terminal.TerminalControl>().ToList();
+            var drawn = hidden.Select(LastLine).ToList();
+            var process = Process.GetCurrentProcess();
+            var before = process.TotalProcessorTime;
+            await Task.Delay(6000);
+            process.Refresh();
+            var used = (process.TotalProcessorTime - before).TotalSeconds / 6 * 100;
+            var followed = hidden.Where((term, i) => LastLine(term) != drawn[i]).Count();
+            await Task.Delay(6000);
+            await SampleAsync($"kept {kept}: 2 hidden programs drawing 20x/s ({followed} followed), CPU {used:F1}% of one core");
+        }
+
+        async Task ShownAsync(TimeSpan limit, Func<Iciclecreek.Terminal.TerminalControl, bool>? shown = null)
+        {
+            shown ??= Tail;
+            var wait = Stopwatch.StartNew();
+            var progress = "";
+            var noted = 0;
+            while (!PaneLayout.SessionIds(_layout.Panes).All(id => _terminals.TryGetValue(id, out var term) && shown(term)))
+            {
+                if (wait.Elapsed.TotalSeconds > noted)
+                {
+                    progress += $" {noted}s:" + string.Join(',', PaneLayout.SessionIds(_layout.Panes).Select(id => _terminals.GetValueOrDefault(id) is { IsLive: true } live ? live.Terminal.Buffer.Length : 0));
+                    noted += 2;
+                }
+                if (wait.Elapsed > limit) throw new TimeoutException("A pane never showed its last line (rows:" + progress + "): " + string.Join(" / ",
+                    PaneLayout.SessionIds(_layout.Panes).Select(id => _terminals.TryGetValue(id, out var term)
+                        ? $"live={term.IsLive} tree={term.IsAttachedToVisualTree()} {term.Bounds.Size} rows={term.Terminal?.Buffer?.Length} '{(term.Terminal is null ? "" : LastLine(term))}' error={(_connections.GetValueOrDefault(id) as TermFold.Sessions.PipePtyConnection)?.ConnectionError?.Message}" : "no terminal")));
+                await Task.Delay(5);
+            }
+        }
+        static string LastLine(Iciclecreek.Terminal.TerminalControl term) =>
+            term.Terminal.Buffer is { } buffer ? buffer.GetLine(buffer.YBase + buffer.Y)?.TranslateToString(true) ?? "" : "";
+        static bool Prompted(Iciclecreek.Terminal.TerminalControl term) =>
+            term.IsLive && term.Terminal is not null && LastLine(term).TrimEnd().EndsWith('>');
+        static bool Tail(Iciclecreek.Terminal.TerminalControl term)
+        {
+            if (!term.IsLive || !term.IsAttachedToVisualTree() || term.Bounds.Width <= 0 || term.Terminal?.Buffer is not { } buffer) return false;
+            for (var i = Math.Max(0, buffer.Length - 60); i < buffer.Length; i++)
+                if (buffer.GetLine(i)?.TranslateToString(true).Contains(marker, StringComparison.Ordinal) == true) return true;
+            return false;
         }
     }
 

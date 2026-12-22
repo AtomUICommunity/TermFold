@@ -190,6 +190,9 @@ namespace Iciclecreek.Terminal
         /// <inheritdoc cref="TerminalView.ClipboardFailed"/>
         public event EventHandler<ClipboardFailedEventArgs>? ClipboardFailed;
 
+        /// <inheritdoc cref="TerminalView.ClipboardTimed"/>
+        public event EventHandler<ClipboardTimedEventArgs>? ClipboardTimed;
+
         /// <inheritdoc cref="TerminalView.NotificationRequested"/>
         public event EventHandler<TerminalNotificationEventArgs> NotificationRequested
         {
@@ -546,6 +549,9 @@ namespace Iciclecreek.Terminal
         /// <summary>Pastes text from the clipboard into the terminal.</summary>
         public Task PasteAsync() => _terminalView?.PasteAsync() ?? Task.CompletedTask;
 
+        /// <inheritdoc cref="TerminalView.PasteTextAsync"/>
+        public Task PasteTextAsync(string text) => _terminalView?.PasteTextAsync(text) ?? Task.CompletedTask;
+
         /// <inheritdoc cref="TerminalView.AttachConnection"/>
         /// <exception cref="InvalidOperationException">The template has not been applied yet.</exception>
         /// <remarks>
@@ -627,6 +633,17 @@ namespace Iciclecreek.Terminal
         /// <inheritdoc cref="TerminalView.GesturesProperty"/>
         public static readonly StyledProperty<TerminalGestureTable?> GesturesProperty =
             AvaloniaProperty.Register<TerminalControl, TerminalGestureTable?>(nameof(Gestures));
+
+        /// <inheritdoc cref="TerminalView.PathLinkResolverProperty"/>
+        public static readonly StyledProperty<Func<string, string?>?> PathLinkResolverProperty =
+            AvaloniaProperty.Register<TerminalControl, Func<string, string?>?>(nameof(PathLinkResolver));
+
+        /// <inheritdoc cref="TerminalView.PathLinkResolverProperty"/>
+        public Func<string, string?>? PathLinkResolver
+        {
+            get => GetValue(PathLinkResolverProperty);
+            set => SetValue(PathLinkResolverProperty, value);
+        }
 
         /// <inheritdoc cref="TerminalView.HighlightRulesProperty"/>
         public static readonly StyledProperty<IReadOnlyList<TerminalHighlightRule>?> HighlightRulesProperty =
@@ -1027,6 +1044,7 @@ namespace Iciclecreek.Terminal
                 _terminalView.HoveredLinkChanged -= OnTerminalViewHoveredLinkChanged;
                 _terminalView.PasteRequested -= OnTerminalViewPasteRequested;
                 _terminalView.ClipboardFailed -= OnTerminalViewClipboardFailed;
+                _terminalView.ClipboardTimed -= OnTerminalViewClipboardTimed;
                 _terminalView.InputSent -= OnTerminalViewInputSent;
             }
 
@@ -1058,6 +1076,7 @@ namespace Iciclecreek.Terminal
                 _terminalView.HoveredLinkChanged += OnTerminalViewHoveredLinkChanged;
                 _terminalView.PasteRequested += OnTerminalViewPasteRequested;
                 _terminalView.ClipboardFailed += OnTerminalViewClipboardFailed;
+                _terminalView.ClipboardTimed += OnTerminalViewClipboardTimed;
                 _terminalView.InputSent += OnTerminalViewInputSent;
                 SetCurrentDirectory(_terminalView.CurrentDirectory);
 
@@ -1170,6 +1189,11 @@ namespace Iciclecreek.Terminal
         private void OnTerminalViewClipboardFailed(object? sender, ClipboardFailedEventArgs e)
         {
             ClipboardFailed?.Invoke(this, e);
+        }
+
+        private void OnTerminalViewClipboardTimed(object? sender, ClipboardTimedEventArgs e)
+        {
+            ClipboardTimed?.Invoke(this, e);
         }
 
         private void SetCurrentDirectory(string? currentDirectory)

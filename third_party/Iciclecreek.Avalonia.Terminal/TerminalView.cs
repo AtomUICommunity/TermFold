@@ -1152,6 +1152,26 @@ namespace Iciclecreek.Terminal
 
         private TerminalGestureTable EffectiveGestures => Gestures ?? TerminalGestureTable.ForMode(ShortcutMode);
 
+        /// <summary>
+        /// Makes file paths in the text links: given a candidate such as <c>src/a.cs:12</c>, returns the
+        /// target to report through <see cref="UrlClicked"/>, or null when it names nothing. Null (the
+        /// default) turns path links off.
+        /// </summary>
+        /// <remarks>
+        /// Called on the UI thread as the pointer crosses cells, so it must answer quickly. The control
+        /// never touches the file system itself: only the host knows which directory a relative path is
+        /// relative to, and whether the session's files are on this machine at all.
+        /// </remarks>
+        public static readonly StyledProperty<Func<string, string?>?> PathLinkResolverProperty =
+            AvaloniaProperty.Register<TerminalView, Func<string, string?>?>(nameof(PathLinkResolver));
+
+        /// <inheritdoc cref="PathLinkResolverProperty"/>
+        public Func<string, string?>? PathLinkResolver
+        {
+            get => GetValue(PathLinkResolverProperty);
+            set => SetValue(PathLinkResolverProperty, value);
+        }
+
         /// <summary>Rules that tint keyword matches on the visible viewport rows.</summary>
         public static readonly StyledProperty<IReadOnlyList<TerminalHighlightRule>?> HighlightRulesProperty =
             AvaloniaProperty.Register<TerminalView, IReadOnlyList<TerminalHighlightRule>?>(nameof(HighlightRules));
@@ -2679,7 +2699,7 @@ namespace Iciclecreek.Terminal
             // What counts as a link, or when one shows, has changed: drop the current hover rather than
             // leave a highlight the new rules would not have drawn. The next pointer move re-evaluates.
             if (change.Property == DetectUrlsProperty || change.Property == LinkClickModifiersProperty ||
-                change.Property == LinkHighlightRequiresModifierProperty)
+                change.Property == LinkHighlightRequiresModifierProperty || change.Property == PathLinkResolverProperty)
                 ClearHoveredUrl();
 
             if (change.Property == ForegroundProperty || change.Property == BackgroundProperty)

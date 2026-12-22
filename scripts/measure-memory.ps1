@@ -2,8 +2,9 @@
 # splits, heavy output, hidden workspaces, open/close cycles. Runs in its own data folder, so an installed
 # TermFold and its sessions are untouched. -Aot measures the Native AOT build users run; without it, the
 # JIT build (Release), whose managed heap is the one to inspect with dotnet-gcdump.
+# -Switching instead times switching workspaces with long output, for 0 to 3 kept workspaces.
 # -HeapDumps (JIT only) takes a dotnet-gcdump at the scenario's dump points, for dotnet-gcdump report.
-param([switch]$Aot, [string]$Configuration = 'Release', [string]$Label = '', [switch]$HeapDumps)
+param([switch]$Aot, [string]$Configuration = 'Release', [string]$Label = '', [switch]$HeapDumps, [switch]$Switching)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $project = Join-Path $root 'src/TermFold.Desktop/TermFold.Desktop.csproj'
@@ -26,7 +27,7 @@ $evidence = Join-Path $root "artifacts/$name"
 New-Item -ItemType Directory -Force $evidence | Out-Null
 $saved = @{ TERMFOLD_DATA = $env:TERMFOLD_DATA; GROUPWORKBENCH_DATA = $env:GROUPWORKBENCH_DATA; TERMFOLD_MEASURE = $env:TERMFOLD_MEASURE; TERMFOLD_MEASURE_DUMP = $env:TERMFOLD_MEASURE_DUMP }
 try {
-    $env:TERMFOLD_DATA = $evidence; $env:GROUPWORKBENCH_DATA = $evidence; $env:TERMFOLD_MEASURE = '1'
+    $env:TERMFOLD_DATA = $evidence; $env:GROUPWORKBENCH_DATA = $evidence; $env:TERMFOLD_MEASURE = if ($Switching) { 'switch' } else { '1' }
     $env:TERMFOLD_MEASURE_DUMP = if ($HeapDumps -and -not $Aot) { '1' } else { $null }
     $process = Start-Process -FilePath (Join-Path $bin 'TermFold.exe') -ArgumentList '--verify-ui' -WorkingDirectory $root -PassThru
     $verification = Join-Path $evidence 'verification'

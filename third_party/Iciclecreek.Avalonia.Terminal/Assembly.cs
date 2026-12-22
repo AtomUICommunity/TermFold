@@ -5,6 +5,10 @@ using System.Runtime.CompilerServices;
 // job is a text transformation that deserves direct tests rather than being probed through a rendered frame.
 [assembly: InternalsVisibleTo("Iciclecreek.Avalonia.Terminal.Tests")]
 
+// TermFold's tests cover PathLinkScanner, and its UI verification asks a live view what is under a cell.
+[assembly: InternalsVisibleTo("TermFold.Tests")]
+[assembly: InternalsVisibleTo("TermFold")]
+
 // The render bench renders the same frame through both text pipelines and compares the pixels,
 // which needs the switch that chooses between them.
 [assembly: InternalsVisibleTo("Terminal.RenderBench")]

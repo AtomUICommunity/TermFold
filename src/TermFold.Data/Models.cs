@@ -134,6 +134,8 @@ public sealed class AppSettings
     public bool LowMemoryRendering { get; set; }
     /// <summary>Command id → key gesture overrides. Empty keeps the built-in defaults.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>How many recently used workspaces keep their terminals alive while hidden, so going back shows them at once.</summary>
+    public int KeptWorkspaces { get; set; } = 2;
     public bool ReplayEnabled { get; set; } = true;
     public bool LogEnabled { get; set; }
     public Dictionary<string, string> GlobalEnvironment { get; set; } = new();

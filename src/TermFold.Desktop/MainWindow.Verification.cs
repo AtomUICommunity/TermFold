@@ -527,6 +527,53 @@ public sealed partial class MainWindow
                 : "printf '%s%s\\n' 'WB_UI_NATIVE_' 'OK_你好'\r");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync(outputCommand) > 0);
             checks.Add($"Native terminal rendered interactive {(OperatingSystem.IsWindows() ? "PowerShell" : "Bash")} output including Chinese");
+            // File links: a declared OSC 8 one survives ConPTY, and plain "path:line" text resolves against the
+            // session's folder. Only the lookup runs here; following a link would open another program.
+            {
+                var folder = Path.Combine(Program.DataDirectory, "link check");
+                Directory.CreateDirectory(folder);
+                var file = Path.Combine(folder, "报告.md");
+                await File.WriteAllTextAsync(file, "x");
+                var linkUri = TerminalLinks.ToUri(file);
+                var plain = _sessions.First(s => s.Id == a.Id).WorkingDirectory;
+                var plainName = "tf-link-" + Guid.NewGuid().ToString("N")[..8] + ".cs";
+                await File.WriteAllTextAsync(Path.Combine(plain, plainName), "x");
+                try
+                {
+                    // Not Write-Output: under NO_COLOR PowerShell strips the escape sequences from it.
+                    await _terminals[a.Id].SendInputAsync(OperatingSystem.IsWindows()
+                        ? $"$e=[char]27; [Console]::WriteLine($e + ']8;;{linkUri}' + $e + '\\WB_' + 'DECLARED' + $e + ']8;;' + $e + '\\ (./{plainName.Replace(".cs", "")}' + '.cs:12)')\r"
+                        : $"printf '\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\ (./%s%s)\\n' '{linkUri}' WB_ DECLARED '{plainName.Replace(".cs", "")}' '.cs:12'\r");
+                    await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_DECLARED") > 0);
+                    var view = _terminals[a.Id].GetVisualDescendants().OfType<Iciclecreek.Terminal.TerminalView>().First();
+                    var buffer = _terminals[a.Id].Terminal.Buffer;
+                    // The reader thread may still be drawing the line, or scrolling it, while it is looked up.
+                    int row = -1, lookups = 0; var text = ""; var declared = view.FindUrlAtColumn(-1, 0);
+                    try
+                    {
+                        await UntilAsync(() =>
+                        {
+                            lookups++;
+                            row = Enumerable.Range(0, buffer.Length).FirstOrDefault(i => buffer.GetLine(i)?.TranslateToString(true).Contains("WB_DECLARED (./") == true, -1);
+                            if (row < 0) return Task.FromResult(false);
+                            text = buffer.GetLine(row)!.TranslateToString(true);
+                            declared = view.FindUrlAtColumn(row, text.IndexOf("WB_DECLARED", StringComparison.Ordinal) + 3);
+                            return Task.FromResult(declared is not null);
+                        }, 10);
+                    }
+                    catch (TimeoutException) { throw new Exception($"No declared link in the buffer: row={row}/{buffer.Length} text='{text}' links={(row < 0 ? null : buffer.GetLine(row)?.HasLinks)}"); }
+                    Serilog.Log.Information("Link check: declared link found after {Lookups} lookups", lookups);
+                    var path = view.FindUrlAtColumn(row, text.IndexOf("(./", StringComparison.Ordinal) + 6);
+                    if (declared is not { FromSequence: true } || TerminalLinks.Classify(declared.Url, out var opened) != LinkAction.OpenFile || opened != file)
+                        throw new Exception($"Declared file link did not resolve: {declared?.Url}");
+                    if (path is null || path.FromSequence || TerminalLinks.Classify(path.Url, out var found) != LinkAction.OpenFile || Path.GetFileName(found) != plainName)
+                        throw new Exception($"Plain path did not become a link: '{text}' -> {path?.Url}");
+                    if (view.FindUrlAtColumn(row, text.IndexOf(" (./", StringComparison.Ordinal)) is not null)
+                        throw new Exception("The blank next to a path counts as part of the link.");
+                }
+                finally { File.Delete(Path.Combine(plain, plainName)); }
+            }
+            checks.Add("Declared file links and plain file paths in terminal output resolve to the right file");
             // A program that turns on Kitty keys and ends without turning them off (an agent killed mid-run)
             // must not leave the shell receiving keys it cannot read: the next prompt clears them.
             await _terminals[a.Id].SendInputAsync(OperatingSystem.IsWindows()
@@ -920,6 +967,45 @@ public sealed partial class MainWindow
                 await BroadcastToSiblingPanesAsync(other.Id, probeBytes) != 0)
                 throw new Exception("Workspace change forwarded input.");
             checks.Add("Project and workspace switches wrote zero broadcast bytes after a positive control");
+            // Text the window already read is pasted as is: the terminal does not open the clipboard again.
+            var pasteReads = 0;
+            void CountPasteRead(object? sender, Iciclecreek.Terminal.ClipboardTimedEventArgs e) => pasteReads++;
+            _terminals[other.Id].ClipboardTimed += CountPasteRead;
+            await _terminals[other.Id].PasteTextAsync("echo WB_PASTE_ONCE_OK");
+            await UntilAsync(async () => await _terminals[other.Id].FindInBufferAsync("WB_PASTE_ONCE_OK") > 0);
+            await _terminals[other.Id].SendInputAsync("\r");
+            _terminals[other.Id].ClipboardTimed -= CountPasteRead;
+            if (pasteReads != 0) throw new Exception("Pasting text that was already read opened the clipboard again.");
+            checks.Add("A paste hands over the text it read instead of reading the clipboard twice");
+            // Recently used workspaces stay loaded: same control, same attachment, still following its program.
+            var keptBefore = _settings.KeptWorkspaces;
+            _settings.KeptWorkspaces = 1;
+            if (!_terminals.TryGetValue(a.Id, out var keptTerm) || !keptTerm.IsLive || keptTerm.IsAttachedToVisualTree())
+                throw new Exception("Leaving a workspace did not keep its terminal loaded.");
+            var keptAttachment = keptTerm.SessionId;
+            await keptTerm.SendInputAsync("echo WB_KEPT_HIDDEN_OK\r");
+            await UntilAsync(async () => await keptTerm.FindInBufferAsync("WB_KEPT_HIDDEN_OK") > 1);
+            // The same subscriptions carry the answers to a program's queries.
+            keptTerm.Terminal.Write("\u001b]7;file:///C:/WB_KEPT\u0007");
+            await UntilAsync(() => Task.FromResult(keptTerm.CurrentDirectory?.Contains("WB_KEPT", StringComparison.Ordinal) == true));
+            await SelectWorkspaceAsync(firstWorkspace);
+            if (!ReferenceEquals(_terminals[a.Id], keptTerm) || keptTerm.SessionId != keptAttachment)
+                throw new Exception("Returning to a kept workspace attached its terminal again.");
+            await UntilAsync(() => Task.FromResult(keptTerm.IsAttachedToVisualTree() && keptTerm.Bounds.Width > 0));
+            // A third workspace pushes the oldest one out; a hidden terminal whose process ends is not kept.
+            await CreateShellAsync(newWorkspace: true); var keptProbe = Session!; created.Add(keptProbe.Id);
+            var probeWorkspace = WorkspaceById(_layout.SelectedWorkspaceId!)!;
+            if (_terminals.ContainsKey(other.Id) || !_terminals.ContainsKey(a.Id)) throw new Exception("The kept workspaces are not the most recently used ones.");
+            await UntilAsync(() => Task.FromResult(_terminals.TryGetValue(keptProbe.Id, out var probeTerm) && probeTerm.IsLive));
+            await SelectWorkspaceAsync(firstWorkspace);
+            await _client.StopAsync(keptProbe.Id);
+            await UntilAsync(async () => { await RefreshAsync(skipGit: true); return !_terminals.ContainsKey(keptProbe.Id) && !_connections.ContainsKey(keptProbe.Id); });
+            if (_layout.WorkspaceTabs.Contains(probeWorkspace)) await CloseWorkspaceAsync(probeWorkspace);
+            _settings.KeptWorkspaces = 0;
+            await SelectWorkspaceAsync(otherWorkspace);
+            if (_terminals.ContainsKey(a.Id) || _connections.ContainsKey(a.Id)) throw new Exception("Keeping no workspaces still kept a hidden terminal.");
+            _settings.KeptWorkspaces = keptBefore;
+            checks.Add("Recently used workspaces keep their terminals running while hidden; older ones and ended processes are released");
             await CreateShellAsync("vertical"); var otherSplit = Session!; created.Add(otherSplit.Id);
             ActivatePane(other.Id);
             _settings.ConfirmCloseRunningSessions = true;
@@ -996,7 +1082,7 @@ public sealed partial class MainWindow
             await _client.RenameAsync(b.Id, "分屏标题验证"); _workspaceKey = ""; await RefreshAsync();
             if (!_paneTitles.TryGetValue(b.Id, out var splitTitle) || splitTitle.Text != "分屏标题验证") throw new Exception("Renaming a split pane did not update its displayed title.");
             await SelectSessionAsync(b);
-            var expectedTitle = $"{Project!.Name} / {WorkspaceLayout.Current(_layout)!.Name} — TermFold";
+            var expectedTitle = $"{Project!.Name} / {WorkspaceLayout.Current(_layout)!.Name} — TermFold{(AppVersion.IsPreview ? " Preview" : "")}";
             if (Title != expectedTitle)
                 throw new Exception($"The window title does not show project and workspace. expected={expectedTitle}; actual={Title}");
             if (C<Grid>("TerminalArea").GetVisualDescendants().OfType<Avalonia.Controls.Button>()

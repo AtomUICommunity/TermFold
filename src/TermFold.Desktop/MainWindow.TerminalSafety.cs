@@ -106,7 +106,7 @@ public sealed partial class MainWindow
         if (this.FindControl<Border>("HoverLinkBar") is { } bar &&
             this.FindControl<TextBlock>("HoverLinkText") is { } text)
         {
-            text.Text = url;
+            text.Text = TerminalLinks.Display(url);
             bar.IsVisible = true;
         }
     }

@@ -277,6 +277,12 @@ namespace Iciclecreek.Terminal
         public event EventHandler<ClipboardFailedEventArgs>? ClipboardFailed;
 
         /// <summary>
+        /// Raised on the UI thread after every copy to, or paste from, the system clipboard, with the time the
+        /// clipboard took. Another process holding it open is what usually makes one slow.
+        /// </summary>
+        public event EventHandler<ClipboardTimedEventArgs>? ClipboardTimed;
+
+        /// <summary>
         /// Event raised when a URL in the terminal is Ctrl+Clicked.
         /// </summary>
         public event EventHandler<UrlClickedEventArgs>? UrlClicked;

@@ -481,7 +481,8 @@ public sealed partial class MainWindow
         if (_workspaceKey == key) { UpdatePaneHighlights(); UpdatePaneHeaders(); return; }
         _workspaceKey = key;
         var area = C<Grid>("TerminalArea");
-        foreach (var id in _terminals.Keys.Where(id => !visibleIds.Contains(id)).ToList()) ReleaseTerminal(id);
+        NoteWorkspaceUsed(_layout.SelectedWorkspaceId);
+        TrimHiddenTerminals(visibleIds);
         _paneBorders.Clear();
         _paneTitles.Clear();
         _splitGrids.Clear();
