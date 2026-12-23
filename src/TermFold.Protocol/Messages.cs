@@ -75,6 +75,10 @@ public sealed record SessionInfo
     public string? UsageLimit { get; init; }
     /// <summary>A URL extracted by a project trigger rule.</summary>
     public string? DetectedUrl { get; init; }
+    /// <summary>OSC 9;4 progress state: 0=none, 1=normal, 2=error, 3=indeterminate, 4=paused.</summary>
+    public int ProgressState { get; init; }
+    /// <summary>OSC 9;4 progress percentage (0..100).</summary>
+    public int ProgressValue { get; init; }
     public int Columns { get; init; }
     public int Rows { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
@@ -159,6 +163,15 @@ public static class AgentStates
         "unknown" => Unknown,
         _ => null
     };
+}
+
+public static class ProgressStates
+{
+    public const int None = 0;
+    public const int Normal = 1;
+    public const int Error = 2;
+    public const int Indeterminate = 3;
+    public const int Paused = 4;
 }
 
 public static class ErrorCodes

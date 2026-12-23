@@ -118,12 +118,17 @@ internal sealed class WindowsTrayIcon : IDisposable
     }
 
     /// <summary>Shows a native Windows tray balloon / toast notification.</summary>
-    public void ShowBalloon(string title, string message)
+    public bool ShowBalloon(string title, string message, bool silent = false)
     {
-        if (!_added || _hwnd == IntPtr.Zero) return;
+        if (!_added || _hwnd == IntPtr.Zero) return false;
         const uint NIM_MODIFY = 1;
         const uint NIF_INFO = 0x10;
         const uint NIIF_INFO = 0x1;
+        const uint NIIF_USER = 0x4;
+        const uint NIIF_NOSOUND = 0x10;
+        const uint NIIF_LARGE_ICON = 0x20;
+        var flags = _icon != IntPtr.Zero ? (NIIF_USER | NIIF_LARGE_ICON) : NIIF_INFO;
+        if (silent) flags |= NIIF_NOSOUND;
         var data = new NOTIFYICONDATAW
         {
             cbSize = Marshal.SizeOf<NOTIFYICONDATAW>(),
@@ -132,9 +137,10 @@ internal sealed class WindowsTrayIcon : IDisposable
             uFlags = NIF_INFO,
             szInfoTitle = title.Length > 63 ? title[..63] : title,
             szInfo = message.Length > 255 ? message[..255] : message,
-            dwInfoFlags = NIIF_INFO
+            dwInfoFlags = flags,
+            hBalloonIcon = _icon
         };
-        Shell_NotifyIconW(NIM_MODIFY, ref data);
+        return Shell_NotifyIconW(NIM_MODIFY, ref data);
     }
 
     private IntPtr WndProcHook(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)

@@ -14,10 +14,12 @@ internal readonly record struct OscObservation(
     bool Attention = false,
     string? Notice = null,
     string? AgentKind = null,
-    string? RemoteDirectory = null)
+    string? RemoteDirectory = null,
+    int? ProgressState = null,
+    int? ProgressValue = null)
 {
     public bool HasAny => Directory is not null || RemoteDirectory is not null || Title is not null || AgentState is not null || CommandExitCode.HasValue || Attention
-        || Notice is not null || AgentKind is not null;
+        || Notice is not null || AgentKind is not null || ProgressState.HasValue;
 }
 
 internal sealed class OscDirectoryTracker
@@ -87,7 +89,9 @@ internal sealed class OscDirectoryTracker
             current.Attention || n.Attention,
             n.Notice ?? current.Notice,
             n.AgentKind ?? current.AgentKind,
-            n.RemoteDirectory ?? current.RemoteDirectory);
+            n.RemoteDirectory ?? current.RemoteDirectory,
+            n.ProgressState ?? current.ProgressState,
+            n.ProgressState.HasValue ? n.ProgressValue : current.ProgressValue);
     }
 
     private State BeginOsc()
@@ -149,9 +153,10 @@ internal sealed class OscDirectoryTracker
             };
         }
         if (text.StartsWith("7501;", StringComparison.Ordinal)) return ParseAgentStatus(text[5..]);
+        if (text.StartsWith("9;4;", StringComparison.Ordinal)) return ParseProgress(text[4..]);
         // OSC 9 (excluding 9;4;... progress bars), OSC 99 (kitty), OSC 777;notify (rxvt / VTE) and iTerm2
         // RequestAttention ask for the user. Keep the message, so the attention list can say what is wanted.
-        if (text.StartsWith("9;", StringComparison.Ordinal) && !text.StartsWith("9;4;", StringComparison.Ordinal))
+        if (text.StartsWith("9;", StringComparison.Ordinal))
             return new OscObservation(Attention: true, Notice: CleanNotice(text[2..]));
         if (text.StartsWith("99;", StringComparison.Ordinal))
         {
@@ -195,6 +200,27 @@ internal sealed class OscDirectoryTracker
         }
         if (state is null && message is null) return null;
         return new OscObservation(AgentState: state, Attention: state == AgentStates.Blocked, Notice: message, AgentKind: app);
+    }
+
+    /// <summary>
+    /// OSC 9;4 (ConEmu / Windows Terminal progress bar): <c>ESC ] 9 ; 4 ; state [ ; progress ] ST</c>.
+    /// State: 0=none, 1=normal, 2=error, 3=indeterminate, 4=paused. Progress is clamped to 0..100.
+    /// </summary>
+    internal static OscObservation? ParseProgress(string body)
+    {
+        var parts = body.Split(';');
+        if (parts.Length == 0 || !int.TryParse(parts[0].Trim(), out var state)) return null;
+        if (state is < ProgressStates.None or > ProgressStates.Paused) return null;
+        var parsed = 0;
+        var hasValue = parts.Length > 1 && int.TryParse(parts[1].Trim(), out parsed);
+        var value = state switch
+        {
+            ProgressStates.None or ProgressStates.Indeterminate => 0,
+            ProgressStates.Normal => hasValue ? Math.Clamp(parsed, 0, 100) : 0,
+            ProgressStates.Error or ProgressStates.Paused => hasValue ? Math.Clamp(parsed, 0, 100) : 100,
+            _ => 0
+        };
+        return new OscObservation(ProgressState: state, ProgressValue: value);
     }
 
     /// <summary>One line, no control characters, at most 200 characters; null when nothing is left.</summary>

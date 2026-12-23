@@ -42,6 +42,8 @@ internal sealed class HostedSession
     private string? _usageLimit;
     private string? _detectedUrl;
     private string? _remoteDirectory;
+    private int _progressState;
+    private int _progressValue;
     private readonly TriggerMatcher? _triggerMatcher;
     /// <summary>The end of output that mentioned a limit without the rest of the message: a read may split it.</summary>
     private byte[] _limitTail = [];
@@ -133,6 +135,8 @@ internal sealed class HostedSession
         AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
         AgentSessionId = _agentSessionId, AgentKind = _agentKind, Notice = _notice, NoticeAt = _noticeAt, UsageLimit = _usageLimit,
         DetectedUrl = _detectedUrl,
+        ProgressState = _progressState,
+        ProgressValue = _progressValue,
         Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
     };
 
@@ -508,7 +512,24 @@ internal sealed class HostedSession
                     if (limitChanged) _usageLimit = limit;
                     var remoteDirChanged = reported.RemoteDirectory is { Length: > 0 } remoteDir && remoteDir != _remoteDirectory;
                     if (remoteDirChanged) _remoteDirectory = reported.RemoteDirectory;
-                    if (dirChanged || remoteDirChanged || reported.HasAny || limitChanged || triggerChanged)
+                    var progressChanged = false;
+                    if (reported.ProgressState is { } progState)
+                    {
+                        var progVal = reported.ProgressValue ?? 0;
+                        if (progState != _progressState || progVal != _progressValue)
+                        {
+                            _progressState = progState;
+                            _progressValue = progVal;
+                            progressChanged = true;
+                        }
+                    }
+                    else if (reported.AgentState == AgentStates.Idle && _progressState != ProgressStates.None)
+                    {
+                        _progressState = ProgressStates.None;
+                        _progressValue = 0;
+                        progressChanged = true;
+                    }
+                    if (dirChanged || remoteDirChanged || reported.HasAny || limitChanged || triggerChanged || progressChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }
@@ -530,6 +551,8 @@ internal sealed class HostedSession
                     _exitCode = reaped ? _pty.ExitCode : -1;
                     _exitedAt = DateTimeOffset.UtcNow;
                     _exitSignal = reaped ? _pty.ExitSignal : 0;
+                    _progressState = ProgressStates.None;
+                    _progressValue = 0;
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
                 }
                 _changed(InfoLocked());

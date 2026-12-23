@@ -81,9 +81,24 @@ public partial class MainWindow
 
     private static void PlayAttentionSound()
     {
-        if (!OperatingSystem.IsWindows()) return;
-        try { MessageBeep(0x00000040); }
-        catch { }
+        if (OperatingSystem.IsWindows())
+        {
+            try { MessageBeep(0x00000040); }
+            catch { }
+            return;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            try
+            {
+                const string sound = "/System/Library/Sounds/Glass.aiff";
+                if (!File.Exists(sound)) return;
+                var start = new ProcessStartInfo("afplay") { UseShellExecute = false, CreateNoWindow = true };
+                start.ArgumentList.Add(sound);
+                using var _ = Process.Start(start);
+            }
+            catch { }
+        }
     }
 
     private void NotifyBackground(string title, string body)
@@ -91,12 +106,13 @@ public partial class MainWindow
         if (Program.VerifyMode || (IsVisible && IsActive) || !_settings.SystemNotifications) return;
         if (OperatingSystem.IsWindows())
         {
+            // Shell_NotifyIconW(NIF_INFO) renders as a native Windows 10/11 Action Center toast with zero
+            // child processes and delivers NIN_BALLOONUSERCLICK back to OpenLastNotified() when clicked.
+            // Fall back to WinRT PowerShell toast only if the tray icon was not registered.
+            if (_windowsTray is not null && _windowsTray.ShowBalloon(title, body, silent: !_settings.PlaySoundOnAttention))
+                return;
             var sessionId = _lastNotifiedSessionId;
-            _ = Task.Run(() =>
-            {
-                if (!Platform.WindowsToastNotifier.TryShow(title, body, sessionId))
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (OperatingSystem.IsWindows()) _windowsTray?.ShowBalloon(title, body); });
-            });
+            _ = Task.Run(() => Platform.WindowsToastNotifier.TryShow(title, body, sessionId));
             return;
         }
         try

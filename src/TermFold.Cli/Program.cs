@@ -43,6 +43,7 @@ internal static class Program
                 "explain" => await ExplainAsync(client, args[1..]),
                 "integration" => Integration(args[1..]),
                 "hook-snippet" => PrintHookSnippet(args[1..]),
+                "mcp" => await McpServer.RunAsync(client),
                 _ => Unknown(args[0])
             };
         }
@@ -80,6 +81,7 @@ internal static class Program
               termfold integration install [pwsh|bash|claude|codex] [--preview] [--uninstall]
               termfold hook <claude|codex> [<event>]      (called by agent hooks; reads the agent's JSON)
               termfold hook-snippet [pwsh|bash|claude|codex]
+              termfold mcp                                (run stdio MCP server exposing session tools)
 
             Inside a TermFold terminal, <session-id> may be omitted where shown in brackets: $TERMFOLD_SESSION_ID is used.
             """);

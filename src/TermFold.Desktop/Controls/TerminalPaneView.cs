@@ -73,6 +73,10 @@ internal sealed class TerminalPaneView : Border
 
     private readonly Border _marker;
     private readonly Border _markerHit;
+    private readonly Border _progressTrack;
+    private readonly Border _progressFill;
+    private int _progressState;
+    private int _progressValue;
     private readonly MenuItem _restoreTitleItem;
     private readonly Button _diagnoseButton;
     public LineEdit TitleEditor { get; }
@@ -80,6 +84,39 @@ internal sealed class TerminalPaneView : Border
     private Point? _lastPressed;
     /// <summary>The header bar: dragging it moves the pane (see MainWindow.PaneDrag).</summary>
     public Border HeaderChrome { get; }
+
+    private void UpdateProgress(int state, int value)
+    {
+        _progressState = state;
+        _progressValue = Math.Clamp(value, 0, 100);
+        if (state is <= ProgressStates.None or > ProgressStates.Paused)
+        {
+            _progressTrack.IsVisible = false;
+            Motion.Pulse(_progressFill, false);
+            return;
+        }
+        _progressTrack.IsVisible = true;
+        var color = state switch
+        {
+            ProgressStates.Error => Color.Parse("#EF4444"),
+            ProgressStates.Paused => Color.Parse("#F59E0B"),
+            _ => Color.Parse("#3B82F6")
+        };
+        _progressFill.Background = new SolidColorBrush(color);
+        Motion.Pulse(_progressFill, state == ProgressStates.Indeterminate);
+        UpdateProgressWidth();
+    }
+
+    private void UpdateProgressWidth()
+    {
+        if (!_progressTrack.IsVisible) return;
+        var width = HeaderChrome.Bounds.Width;
+        if (width <= 0) width = Bounds.Width;
+        if (width <= 0) return;
+        _progressFill.Width = _progressState == ProgressStates.Indeterminate
+            ? width
+            : Math.Max(0, width * (_progressValue / 100.0));
+    }
 
     public void UpdateHeader(SessionInfo session, string displayTitle, Color markerColor, string statusTip)
     {
@@ -89,6 +126,7 @@ internal sealed class TerminalPaneView : Border
             ? Localization.Strings.T("Pane.EditorTipManual")
             : Localization.Strings.T("Pane.EditorTipAuto"));
         UpdateActivity(session);
+        UpdateProgress(session.ProgressState, session.ProgressValue);
         _restoreTitleItem.IsVisible = session.TitleSource == "manual";
         _diagnoseButton.IsVisible = session.LastCommandExitCode is not null and not 0;
         if (_diagnoseButton.IsVisible)
@@ -123,11 +161,23 @@ internal sealed class TerminalPaneView : Border
         Child = pane;
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Margin = new Thickness(6, 1, 4, 1) };
+        _progressFill = new Border { Height = 2, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Color.Parse("#3B82F6")) };
+        _progressTrack = new Border
+        {
+            Height = 2,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = Brushes.Transparent,
+            IsHitTestVisible = false,
+            IsVisible = false,
+            Child = _progressFill
+        };
+        var headerRoot = new Grid { Children = { header, _progressTrack } };
         var headerChrome = new Border
         {
             BorderThickness = new Thickness(0, 0, 0, 1),
             IsVisible = showHeader,
-            Child = header
+            Child = headerRoot
         };
         HeaderChrome = headerChrome;
         headerChrome.Classes.Add("pane-heading");
@@ -277,7 +327,12 @@ internal sealed class TerminalPaneView : Border
         Grid.SetColumn(_activity, 2);
         header.Children.Add(_activity);
         UpdateActivity(session);
-        SizeChanged += (_, e) => _activity.IsVisible = e.NewSize.Width >= 380 && !string.IsNullOrEmpty(_activity.Text);
+        UpdateProgress(session.ProgressState, session.ProgressValue);
+        SizeChanged += (_, e) =>
+        {
+            _activity.IsVisible = e.NewSize.Width >= 380 && !string.IsNullOrEmpty(_activity.Text);
+            UpdateProgressWidth();
+        };
         Grid.SetColumn(headerActions, 3);
         header.Children.Add(headerActions);
         pane.Children.Add(headerChrome);

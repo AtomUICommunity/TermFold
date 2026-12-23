@@ -348,7 +348,7 @@ public sealed partial class MainWindow : Window
             || old.WorkingDirectory != s.WorkingDirectory || old.RestoredFromState != s.RestoredFromState || old.OscTitle != s.OscTitle
             || old.AgentState != s.AgentState || old.TitleSource != s.TitleSource || old.LastCommandExitCode != s.LastCommandExitCode || old.AttentionAt != s.AttentionAt
             || old.NoticeAt != s.NoticeAt || old.UsageLimit != s.UsageLimit || old.AgentSessionId != s.AgentSessionId
-            || old.DetectedUrl != s.DetectedUrl);
+            || old.DetectedUrl != s.DetectedUrl || old.ProgressState != s.ProgressState || old.ProgressValue != s.ProgressValue);
         if (!IsActive && _sessions.FirstOrDefault(s => s.AttentionAt is not null && (!previous.TryGetValue(s.Id, out var old) || old.AttentionAt < s.AttentionAt)) is { } attentionSession)
         {
             Notice(Localization.Strings.F("Notice.Attention", DisplayPaneTitle(attentionSession)), true);
