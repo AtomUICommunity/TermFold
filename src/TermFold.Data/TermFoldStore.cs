@@ -122,6 +122,7 @@ public sealed class TermFoldStore : IProjectStore
     {
         "claude" => ["--resume", AgentSessionPlaceholder],
         "codex" => ["resume", AgentSessionPlaceholder],
+        "gemini" => ["--resume", AgentSessionPlaceholder],
         _ => null
     };
 
@@ -150,7 +151,7 @@ public sealed class TermFoldStore : IProjectStore
     /// <summary>Additional coding-agent presets activated when their executable is found on PATH.</summary>
     public static IReadOnlyList<ToolProfile> BuiltInAgentPresets { get; } = new List<ToolProfile>
     {
-        new() { Id = "gemini", Name = "Gemini CLI", Executable = "gemini", Color = "#4E8CFF" },
+        new() { Id = "gemini", Name = "Gemini CLI", Executable = "gemini", Color = "#4E8CFF", ResumeArguments = DefaultResumeArguments("gemini")! },
         new() { Id = "opencode", Name = "OpenCode", Executable = "opencode", Color = "#F5A623" },
         new() { Id = "aider", Name = "Aider", Executable = "aider", Color = "#7ED321" },
         new() { Id = "copilot", Name = "Copilot CLI", Executable = "copilot", Color = "#A78BFA" }

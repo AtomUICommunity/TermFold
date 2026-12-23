@@ -78,9 +78,9 @@ internal static class Program
               termfold events
               termfold state <session-id> <unknown|idle|working|blocked|done> [--attention]
               termfold explain <session-id> [--json]
-              termfold integration install [pwsh|bash|claude|codex] [--preview] [--uninstall]
-              termfold hook <claude|codex> [<event>]      (called by agent hooks; reads the agent's JSON)
-              termfold hook-snippet [pwsh|bash|claude|codex]
+              termfold integration install [pwsh|bash|zsh|claude|codex|gemini] [--preview] [--uninstall]
+              termfold hook <claude|codex|gemini> [<event>] (called by agent hooks; reads the agent's JSON)
+              termfold hook-snippet [pwsh|bash|zsh|claude|codex|gemini]
               termfold mcp                                (run stdio MCP server exposing session tools)
 
             Inside a TermFold terminal, <session-id> may be omitted where shown in brackets: $TERMFOLD_SESSION_ID is used.
@@ -385,7 +385,7 @@ internal static class Program
     {
         if (args.Length == 0 || args[0] != "install")
         {
-            Console.Error.WriteLine("Usage: termfold integration install [pwsh|bash|claude|codex] [--preview] [--uninstall]");
+            Console.Error.WriteLine("Usage: termfold integration install [pwsh|bash|zsh|claude|codex|gemini] [--preview] [--uninstall]");
             return 2;
         }
         var rest = args[1..];
@@ -393,9 +393,9 @@ internal static class Program
         var uninstall = rest.Contains("--uninstall");
         var kind = rest.FirstOrDefault(a => !a.StartsWith('-'))?.ToLowerInvariant()
             ?? (OperatingSystem.IsWindows() ? "pwsh" : "bash");
-        if (kind is not ("pwsh" or "bash" or "claude" or "codex"))
+        if (kind is not ("pwsh" or "bash" or "zsh" or "claude" or "codex" or "gemini"))
         {
-            Console.Error.WriteLine("Supported targets: pwsh, bash, claude, codex");
+            Console.Error.WriteLine("Supported targets: pwsh, bash, zsh, claude, codex, gemini");
             return 2;
         }
 
@@ -406,11 +406,14 @@ internal static class Program
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PowerShell", "Microsoft.PowerShell_profile.ps1")
                 : Path.Combine(home, ".config", "powershell", "Microsoft.PowerShell_profile.ps1"),
             "bash" => Path.Combine(home, ".bashrc"),
+            "zsh" => Path.Combine(home, ".zshrc"),
             "codex" => Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } codexHome ? codexHome : Path.Combine(home, ".codex"), "config.toml"),
+            "gemini" => Path.Combine(home, ".gemini", "settings.json"),
             _ => Path.Combine(home, ".claude", "settings.json")
         };
 
-        if (kind == "claude") return InstallClaudeHook(target, preview, uninstall);
+        if (kind == "claude") return InstallJsonAgentHook(target, AgentHooks.ClaudeEvents, "claude", "Claude", preview, uninstall);
+        if (kind == "gemini") return InstallJsonAgentHook(target, AgentHooks.GeminiEvents, "gemini", "Gemini CLI", preview, uninstall);
         if (kind == "codex") return AgentHooks.InstallCodexNotify(target, preview, uninstall);
         return InstallShellBlock(target, kind, preview, uninstall);
     }
@@ -419,7 +422,12 @@ internal static class Program
     {
         const string begin = "# >>> termfold integration >>>";
         const string end = "# <<< termfold integration <<<";
-        var snippet = kind == "pwsh" ? PwshSnippet() : BashSnippet();
+        var snippet = kind switch
+        {
+            "pwsh" => PwshSnippet(),
+            "zsh" => ZshSnippet(),
+            _ => BashSnippet()
+        };
         var block = $"{begin}\n{snippet}\n{end}";
         var existing = File.Exists(path) ? File.ReadAllText(path) : "";
         string updated;
@@ -458,23 +466,24 @@ internal static class Program
         return 0;
     }
 
-    private static int InstallClaudeHook(string path, bool preview, bool uninstall)
+    private static int InstallJsonAgentHook(string path, IReadOnlyList<string> events, string agentKind, string displayName, bool preview, bool uninstall)
     {
         var root = File.Exists(path)
             ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new System.Text.Json.Nodes.JsonObject()
             : new System.Text.Json.Nodes.JsonObject();
         var hooks = root["hooks"]?.AsObject() ?? new System.Text.Json.Nodes.JsonObject();
         if (!uninstall) root["hooks"] = hooks;
+        var marker = $"termfold hook {agentKind}";
 
-        foreach (var eventName in AgentHooks.ClaudeEvents)
+        foreach (var eventName in events)
         {
-            var command = $"termfold hook claude {eventName}";
+            var command = $"{marker} {eventName}";
             var arr = hooks[eventName]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray();
             for (var i = arr.Count - 1; i >= 0; i--)
             {
                 // Entries from older versions ("termfold state ...") are replaced by the hook command.
                 var text = arr[i]?.ToJsonString() ?? "";
-                if (text.Contains("termfold state", StringComparison.Ordinal) || text.Contains("termfold hook", StringComparison.Ordinal))
+                if (text.Contains("termfold state", StringComparison.Ordinal) || text.Contains(marker, StringComparison.Ordinal))
                     arr.RemoveAt(i);
             }
             if (!uninstall)
@@ -499,7 +508,7 @@ internal static class Program
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, json + "\n", new UTF8Encoding(false));
-        Console.WriteLine($"{(uninstall ? "Removed" : "Installed")} Claude hooks in {path}");
+        Console.WriteLine($"{(uninstall ? "Removed" : "Installed")} {displayName} hooks in {path}");
         return 0;
     }
 
@@ -520,6 +529,15 @@ internal static class Program
         PS0='\[\e]133;C\a\]'
         """;
 
+    private static string ZshSnippet() => """
+        # Add to ~/.zshrc for OSC 133 command boundaries and OSC 7 directory tracking:
+        __termfold_precmd() { local ec=$?; printf '\e]133;D;%s\a\e]133;A\a\e]7;file://%s%s\a' "$ec" "${HOST:-localhost}" "$PWD"; }
+        __termfold_preexec() { printf '\e]133;C\a'; }
+        autoload -Uz add-zsh-hook
+        add-zsh-hook precmd __termfold_precmd
+        add-zsh-hook preexec __termfold_preexec
+        """;
+
     private static int PrintHookSnippet(string[] args)
     {
         var kind = args.FirstOrDefault()?.ToLowerInvariant() ?? "pwsh";
@@ -531,15 +549,22 @@ internal static class Program
             case "bash":
                 Console.WriteLine(BashSnippet());
                 return 0;
+            case "zsh":
+                Console.WriteLine(ZshSnippet());
+                return 0;
             case "claude":
                 Console.WriteLine("{\n  \"hooks\": {\n" + string.Join(",\n", AgentHooks.ClaudeEvents.Select(e =>
                     $"    \"{e}\": [{{ \"hooks\": [{{ \"type\": \"command\", \"command\": \"termfold hook claude {e}\" }}] }}]")) + "\n  }\n}");
+                return 0;
+            case "gemini":
+                Console.WriteLine("{\n  \"hooks\": {\n" + string.Join(",\n", AgentHooks.GeminiEvents.Select(e =>
+                    $"    \"{e}\": [{{ \"hooks\": [{{ \"type\": \"command\", \"command\": \"termfold hook gemini {e}\" }}] }}]")) + "\n  }\n}");
                 return 0;
             case "codex":
                 Console.WriteLine("# ~/.codex/config.toml, before any [table]:\n" + AgentHooks.CodexNotifyLine);
                 return 0;
             default:
-                Console.Error.WriteLine("Supported snippets: pwsh, bash, claude, codex");
+                Console.Error.WriteLine("Supported snippets: pwsh, bash, zsh, claude, codex, gemini");
                 return 2;
         }
     }

@@ -115,6 +115,55 @@ public sealed class OscProgressAndMcpTests
         Assert.Equal(-32700, parseErrDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32());
     }
 
+    [Fact]
+    public void GeminiHooksMapEventsAndInstallCleanly()
+    {
+        var working = AgentHooks.Gemini("s1", "BeforeAgent", """{"session_id":"gem-42"}""");
+        Assert.NotNull(working);
+        Assert.Equal(AgentStates.Working, working!.AgentState);
+        Assert.Equal("gem-42", working.AgentSessionId);
+        Assert.Equal("gemini", working.AgentKind);
+
+        var blocked = AgentHooks.Gemini("s1", "Notification", """{"session_id":"gem-42","message":"Approve shell command?"}""");
+        Assert.NotNull(blocked);
+        Assert.Equal(AgentStates.Blocked, blocked!.AgentState);
+        Assert.Equal("Approve shell command?", blocked.Notice);
+
+        var done = AgentHooks.Gemini("s1", "AfterAgent", """{"session_id":"gem-42"}""");
+        Assert.NotNull(done);
+        Assert.Equal(AgentStates.Done, done!.AgentState);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "termfold-gemini-hook-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var settingsPath = Path.Combine(tempDir, "settings.json");
+            Assert.Equal("uninstalled", TermFold.Data.AgentIntegration.DetectGemini(settingsPath).State);
+            TermFold.Data.AgentIntegration.InstallGeminiHooks(settingsPath, uninstall: false);
+            Assert.Equal("installed", TermFold.Data.AgentIntegration.DetectGemini(settingsPath).State);
+            TermFold.Data.AgentIntegration.InstallGeminiHooks(settingsPath, uninstall: true);
+            Assert.Equal("uninstalled", TermFold.Data.AgentIntegration.DetectGemini(settingsPath).State);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnixProcessInspectorFindsDescendantSshCommandLine()
+    {
+        const string ps = """
+              100     1 /bin/zsh -i
+              150   100 /usr/bin/tmux attach
+              201   150 /usr/bin/ssh -p 2222 deploy@prod.example.com
+              300     1 /usr/bin/ssh unrelated@other.example.com
+            """;
+
+        var found = TermFold.Desktop.Platform.UnixProcessInspector.ParsePsTable(ps, 100, "ssh");
+        Assert.Equal("/usr/bin/ssh -p 2222 deploy@prod.example.com", found);
+        Assert.Null(TermFold.Desktop.Platform.UnixProcessInspector.ParsePsTable(ps, 999, "ssh"));
+    }
+
     private sealed class FakeMcpBridge : IMcpSessionBridge
     {
         public string? LastWrittenSession { get; private set; }

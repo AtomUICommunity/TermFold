@@ -318,7 +318,7 @@ public sealed partial class MainWindow
 
     private void ProbeActiveChildSsh()
     {
-        if (!OperatingSystem.IsWindows() || !IsVisible || _quitting) return;
+        if (!IsVisible || _quitting) return;
         if (Session is not { State: SessionStates.Running, Pid: > 0 } session) return;
         if (SshHostSpecFor(session) is not null || _manualSftpSpecs.ContainsKey(session.Id)) return;
         if (Interlocked.CompareExchange(ref _sshChildProbing, 1, 0) != 0) return;
@@ -329,8 +329,9 @@ public sealed partial class MainWindow
         {
             try
             {
-                if (!OperatingSystem.IsWindows()) return;
-                var cmd = Platform.WindowsProcessInspector.TryFindDescendantCommandLine(rootPid, "ssh.exe");
+                var cmd = OperatingSystem.IsWindows()
+                    ? Platform.WindowsProcessInspector.TryFindDescendantCommandLine(rootPid, "ssh.exe")
+                    : Platform.UnixProcessInspector.TryFindDescendantCommandLine(rootPid, "ssh");
                 string? newSpec = null;
                 if (!string.IsNullOrWhiteSpace(cmd))
                 {

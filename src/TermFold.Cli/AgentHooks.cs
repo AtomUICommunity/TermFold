@@ -16,6 +16,8 @@ internal static class AgentHooks
 {
     /// <summary>The Claude Code hook events TermFold installs, in the order they happen.</summary>
     public static readonly string[] ClaudeEvents = TermFold.Data.AgentIntegration.ClaudeEvents;
+    /// <summary>The Gemini CLI hook events TermFold installs, in the order they happen.</summary>
+    public static readonly string[] GeminiEvents = TermFold.Data.AgentIntegration.GeminiEvents;
 
     /// <summary>The top-level line in ~/.codex/config.toml that makes Codex call TermFold after each turn.</summary>
     public const string CodexNotifyLine = TermFold.Data.AgentIntegration.CodexNotifyLine;
@@ -32,6 +34,8 @@ internal static class AgentHooks
             {
                 // Claude Code passes the event as JSON on standard input.
                 "claude" => Claude(terminal, args.Length > 1 ? args[1] : null, await ReadStandardInputAsync()),
+                // Gemini CLI passes the event as JSON on standard input.
+                "gemini" => Gemini(terminal, args.Length > 1 ? args[1] : null, await ReadStandardInputAsync()),
                 // Codex passes it as the last command-line argument.
                 "codex" => Codex(terminal, args.Length > 1 ? args[^1] : await ReadStandardInputAsync()),
                 _ => null
@@ -101,6 +105,29 @@ internal static class AgentHooks
         // Only a question is news: the idle reminder follows a Stop that already announced the finished task.
         return new SetStateRequest(terminal, state, "hook", state == AgentStates.Blocked ? DateTimeOffset.UtcNow : null,
             agentSession, "claude", notice);
+    }
+
+    internal static SetStateRequest? Gemini(string terminal, string? eventName, string? json)
+    {
+        using var document = Parse(json);
+        var root = document?.RootElement;
+        eventName ??= Text(root, "hook_event_name");
+        var agentSession = Text(root, "session_id");
+        var message = Text(root, "message");
+        var toolName = Text(root, "tool_name") ?? Text(root, "tool");
+        var state = eventName switch
+        {
+            "SessionStart" or "SessionEnd" => AgentStates.Idle,
+            "BeforeAgent" or "UserPromptSubmit" => AgentStates.Working,
+            "Notification" => Text(root, "notification_type") == "idle_prompt"
+                || message?.Contains("waiting for your input", StringComparison.OrdinalIgnoreCase) == true ? "keep" : AgentStates.Blocked,
+            "AfterAgent" or "Stop" => AgentStates.Done,
+            _ => null
+        };
+        if (state is null) return null;
+        var notice = state == AgentStates.Blocked ? (message ?? toolName) : null;
+        return new SetStateRequest(terminal, state, "hook", state == AgentStates.Blocked ? DateTimeOffset.UtcNow : null,
+            agentSession, "gemini", notice);
     }
 
     internal static SetStateRequest? Codex(string terminal, string? json)

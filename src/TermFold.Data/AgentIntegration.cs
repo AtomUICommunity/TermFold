@@ -7,12 +7,16 @@ namespace TermFold.Data;
 public static class AgentIntegration
 {
     public static readonly string[] ClaudeEvents = ["SessionStart", "UserPromptSubmit", "PermissionRequest", "PreToolUse", "Notification", "Stop"];
+    public static readonly string[] GeminiEvents = ["SessionStart", "BeforeAgent", "Notification", "AfterAgent", "SessionEnd"];
 
     public const string CodexNotifyLine = "notify = [\"termfold\", \"hook\", \"codex\"]";
     public const string CodexChainPrefix = "codex-chain";
 
     public static string ClaudeSettingsPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "settings.json");
+
+    public static string GeminiSettingsPath() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "settings.json");
 
     public static string CodexConfigPath()
     {
@@ -115,20 +119,51 @@ public static class AgentIntegration
         return values.Skip(marker + 1).ToArray();
     }
 
-    public static void InstallClaudeHooks(string path, bool uninstall = false)
+    public static AgentIntegrationStatus DetectGemini(string? path = null)
+    {
+        path ??= GeminiSettingsPath();
+        if (!File.Exists(path)) return new("gemini", "Gemini CLI", path, "uninstalled", "");
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(path))?.AsObject();
+            var hooks = root?["hooks"]?.AsObject();
+            if (hooks is null) return new("gemini", "Gemini CLI", path, "uninstalled", "");
+            var installedEvents = 0;
+            var conflict = false;
+            foreach (var eventName in GeminiEvents)
+            {
+                var text = hooks[eventName]?.ToJsonString() ?? "";
+                if (text.Contains("termfold hook gemini", StringComparison.Ordinal)) installedEvents++;
+                else if (!string.IsNullOrEmpty(text)) conflict = true;
+            }
+            if (installedEvents == GeminiEvents.Length) return new("gemini", "Gemini CLI", path, "installed", "");
+            if (installedEvents > 0 || conflict) return new("gemini", "Gemini CLI", path, "conflict", "partial or conflicting hooks");
+            return new("gemini", "Gemini CLI", path, "uninstalled", "");
+        }
+        catch (Exception ex) { return new("gemini", "Gemini CLI", path, "conflict", ex.Message); }
+    }
+
+    public static void InstallGeminiHooks(string path, bool uninstall = false) =>
+        InstallJsonHooks(path, GeminiEvents, "gemini", uninstall);
+
+    public static void InstallClaudeHooks(string path, bool uninstall = false) =>
+        InstallJsonHooks(path, ClaudeEvents, "claude", uninstall);
+
+    private static void InstallJsonHooks(string path, IReadOnlyList<string> events, string agentKind, bool uninstall)
     {
         var root = File.Exists(path)
             ? JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new JsonObject()
             : new JsonObject();
         var hooks = root["hooks"]?.AsObject() ?? new JsonObject();
         if (!uninstall) root["hooks"] = hooks;
-        foreach (var eventName in ClaudeEvents)
+        var marker = $"termfold hook {agentKind}";
+        foreach (var eventName in events)
         {
             var arr = hooks[eventName]?.AsArray() ?? new JsonArray();
             for (var i = arr.Count - 1; i >= 0; i--)
             {
                 var text = arr[i]?.ToJsonString() ?? "";
-                if (text.Contains("termfold hook claude", StringComparison.Ordinal) || text.Contains("termfold state", StringComparison.Ordinal))
+                if (text.Contains(marker, StringComparison.Ordinal) || text.Contains("termfold state", StringComparison.Ordinal))
                     arr.RemoveAt(i);
             }
             if (!uninstall)
@@ -137,7 +172,7 @@ public static class AgentIntegration
                 {
                     ["hooks"] = new JsonArray(new JsonObject
                     {
-                        ["type"] = "command", ["command"] = $"termfold hook claude {eventName}"
+                        ["type"] = "command", ["command"] = $"{marker} {eventName}"
                     })
                 });
                 hooks[eventName] = arr;
