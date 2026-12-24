@@ -112,7 +112,7 @@ namespace Iciclecreek.Terminal
                         }
                         else
                         {
-                            await TryClipboardGestureAsync(ClipboardOperation.Paste, () => PasteAsync(PasteSource.RightClick));
+                            await TryClipboardGestureAsync(ClipboardOperation.Paste, () => HandlePasteGestureAsync(PasteSource.RightClick));
                         }
                         return;
                     }

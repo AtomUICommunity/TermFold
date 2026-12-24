@@ -3455,7 +3455,7 @@ namespace Iciclecreek.Terminal
                     && !(e.KeyModifiers == KeyModifiers.Control && _terminal.IsAlternateBufferActive))
                 {
                     e.Handled = true;
-                    await TryClipboardGestureAsync(ClipboardOperation.Paste, () => PasteAsync(PasteSource.Keyboard));
+                    await TryClipboardGestureAsync(ClipboardOperation.Paste, () => HandlePasteGestureAsync(PasteSource.Keyboard));
                     return;
                 }
 

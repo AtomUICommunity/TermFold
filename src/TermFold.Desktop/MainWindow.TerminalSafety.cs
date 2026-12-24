@@ -38,11 +38,11 @@ public sealed partial class MainWindow
         {
             try
             {
-                if (!await ConfirmPasteAsync(text, process)) e.Cancel = true;
+                if (!await ConfirmPasteAsync(sessionId, text, process)) e.Cancel = true;
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Paste confirmation failed");
+                Log.Warning("Paste confirmation failed: {Error}", ex.GetType().Name);
                 e.Cancel = true;
             }
             finally
@@ -53,14 +53,17 @@ public sealed partial class MainWindow
         });
     }
 
-    private async Task<bool> ConfirmPasteAsync(string text, RunningProcess? process)
+    private async Task<bool> ConfirmPasteAsync(string sessionId, string text, RunningProcess? process)
     {
         var total = TerminalPasteGuard.LineCount(text);
         var previewLines = TerminalPasteGuard.PreviewLines(text, 10);
         var preview = string.Join('\n', previewLines);
         if (total > previewLines.Count)
             preview += "\n" + Localization.Strings.F("Paste.MoreLines", total - previewLines.Count);
-        var dialog = new FormDialog(Localization.Strings.T("Paste.ConfirmTitle"), 540);
+        var title = Localization.Strings.T("Paste.ConfirmTitle");
+        if (_broadcastInput && _sessions.FirstOrDefault(s => s.Id == sessionId) is { } target)
+            title += " — " + DisplayPaneTitle(target);
+        var dialog = new FormDialog(title, 540);
         dialog.Add(new TextBlock
         {
             Text = Localization.Strings.F("Paste.ConfirmMessage", total),

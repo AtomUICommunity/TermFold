@@ -551,6 +551,23 @@ namespace Iciclecreek.Terminal
         /// <summary>Copies the current selection to the clipboard. False when there was nothing selected.</summary>
         public Task<bool> CopyAsync() => _terminalView?.CopyAsync() ?? Task.FromResult(false);
 
+        private Func<PasteSource, Task>? _pasteGesture;
+
+        /// <inheritdoc cref="TerminalView.PasteGesture"/>
+        public Func<PasteSource, Task>? PasteGesture
+        {
+            get => _pasteGesture;
+            set
+            {
+                _pasteGesture = value;
+                if (_terminalView != null) _terminalView.PasteGesture = value;
+            }
+        }
+
+        /// <inheritdoc cref="TerminalView.PreparePasteAsync"/>
+        public Task<PreparedPaste?> PreparePasteAsync(PasteSource source, string? text, TerminalPasteFormats? formats = null) =>
+            _terminalView?.PreparePasteAsync(source, text, formats) ?? Task.FromResult<PreparedPaste?>(null);
+
         /// <summary>Pastes text from the clipboard into the terminal.</summary>
         public Task PasteAsync() => _terminalView?.PasteAsync() ?? Task.CompletedTask;
 
@@ -1048,6 +1065,7 @@ namespace Iciclecreek.Terminal
                 _terminalView.UrlClicked -= OnTerminalViewUrlClicked;
                 _terminalView.HoveredLinkChanged -= OnTerminalViewHoveredLinkChanged;
                 _terminalView.PasteRequested -= OnTerminalViewPasteRequested;
+                _terminalView.PasteGesture = null;
                 _terminalView.ClipboardFailed -= OnTerminalViewClipboardFailed;
                 _terminalView.ClipboardTimed -= OnTerminalViewClipboardTimed;
                 _terminalView.InputSent -= OnTerminalViewInputSent;
@@ -1081,6 +1099,7 @@ namespace Iciclecreek.Terminal
                 _terminalView.UrlClicked += OnTerminalViewUrlClicked;
                 _terminalView.HoveredLinkChanged += OnTerminalViewHoveredLinkChanged;
                 _terminalView.PasteRequested += OnTerminalViewPasteRequested;
+                _terminalView.PasteGesture = _pasteGesture;
                 _terminalView.ClipboardFailed += OnTerminalViewClipboardFailed;
                 _terminalView.ClipboardTimed += OnTerminalViewClipboardTimed;
                 _terminalView.InputSent += OnTerminalViewInputSent;

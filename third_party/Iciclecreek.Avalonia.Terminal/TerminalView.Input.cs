@@ -122,103 +122,77 @@ namespace Iciclecreek.Terminal
             }
         }
 
+        /// <summary>Optional host handler for paste gestures. API calls do not recurse into it.</summary>
+        public Func<PasteSource, Task>? PasteGesture { get; set; }
+
+        private Task HandlePasteGestureAsync(PasteSource source) =>
+            PasteGesture is { } handler ? handler(source) : PasteAsync(source);
+
         private async Task PasteAsync(PasteSource source, string? known = null)
         {
-            // The session this paste is FOR, taken before the first await. The clipboard read and a host's
-            // deferral can both outlast it: a relaunch or AttachConnection while a confirmation is open
-            // would otherwise send the old session's clipboard text, confirmed for that process, to the
-            // new one. Every connection change is a new SessionId, the same object attached again
-            // included, so that is what is checked after every await and before anything is sent; the
-            // writes also go only to the original connection.
-            var connection = _ptyConnection;
-            if (connection == null)
-                return;
+            if (!IsLive || IsKeyboardLocked) return;
             var session = SessionId;
-            bool SameSession() => SessionId == session;
-
-            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-            if (clipboard == null)
-                return;
-
-            // Bracketed paste MIME: with mode 5522 set the paste is ANNOUNCED — the emulator
-            // emits the notification triple and the application fetches the formats it wants
-            // with the token, so nothing is typed into the stream and nothing is bracketed
-            // (the spec forbids sending both for one paste). The formats are read here, up
-            // front, because the redemption arrives later on the pty stream where nothing can
-            // await the OS clipboard.
-            PasteFormats? formats = null;
-            string? text;
-            if (_terminal.PasteNotificationMode)
+            var announce = _terminal.PasteNotificationMode;
+            TerminalPasteFormats? formats = null;
+            if (announce || known == null)
             {
-                formats = await TimeClipboardAsync(ClipboardOperation.Paste, () => ReadPasteFormatsAsync(clipboard));
-                if (formats is null)
-                    return;
-                text = formats.Text;
+                var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+                if (clipboard == null) return;
+                await TimeClipboardAsync(ClipboardOperation.Paste, async () =>
+                {
+                    using var data = await clipboard.TryGetDataAsync();
+                    if (data == null) return false;
+                    if (announce) formats = await TerminalPasteFormats.ReadAsync(data);
+                    else known = await data.TryGetTextAsync();
+                    return true;
+                });
             }
-            else
+            if (SessionId != session || _terminal.PasteNotificationMode != announce || (announce && formats == null)) return;
+            var prepared = await PreparePasteAsync(source, known, formats);
+            if (prepared != null) await prepared.CommitAsync();
+        }
+
+        /// <summary>Validates a snapshot without reading the clipboard, editing a selection or sending input.
+        /// An announcing target offers the supplied formats, or just the supplied text when formats are absent.</summary>
+        public async Task<PreparedPaste?> PreparePasteAsync(PasteSource source, string? text, TerminalPasteFormats? formats = null)
+        {
+            var connection = _ptyConnection;
+            if (connection == null || !IsLive || IsKeyboardLocked) return null;
+            var session = SessionId;
+            var announce = _terminal.PasteNotificationMode;
+            bool Current() => SessionId == session && ReferenceEquals(connection, _ptyConnection)
+                && IsLive && !IsKeyboardLocked && announce == _terminal.PasteNotificationMode;
+
+            if (!announce) text = TerminalPasteText.Sanitize(text);
+            else if (formats != null) text = formats.Text;
+            if (string.IsNullOrEmpty(text) && (!announce || formats == null || formats.IsEmpty)) return null;
+
+            var request = new PasteRequestedEventArgs(text ?? "", source, _terminal.BracketedPasteMode, announce);
+            if (!await RaisePasteRequestedAsync(request) || !Current()) return null;
+            if (announce)
             {
-                text = known ?? await TimeClipboardAsync(ClipboardOperation.Paste, () => clipboard.TryGetTextAsync());
-                text = TerminalPasteText.Sanitize(text);
-                if (text.Length == 0)
-                    return;
-            }
-
-            if (!SameSession())
-                return;
-
-            var request = new PasteRequestedEventArgs(text ?? "", source,
-                _terminal.BracketedPasteMode, _terminal.PasteNotificationMode);
-            if (!await RaisePasteRequestedAsync(request) || !SameSession())
-                return;
-
-            // Every mode is read again here, after the clipboard read and whatever the host awaited: the
-            // lock, the bracketing and the announcement can all change meanwhile, and what goes out has to
-            // match the program's state as it is now. Terminal.Paste declines a locked paste by itself, but
-            // the deletion is ours.
-            if (IsKeyboardLocked)
-                return;
-
-            if (_terminal.PasteNotificationMode)
-            {
-                // Rebuilt only when the host changed the text, so the clipboard's own text/plain bytes go
-                // out untouched otherwise. A paste read in the classic mode is announced as its text alone.
-                var paste = (formats is not null && request.Text == (text ?? "")
+                // Keep the original MIME bytes intact unless the host edited the text.
+                var paste = (formats != null && request.Text == (text ?? "")
                     ? formats
-                    : (formats ?? new PasteFormats()).WithText(request.Text)).ToPaste();
-                if (paste is null)
-                    return;
-
-                // An announced paste REPLACES a selection too, exactly as the classic path below does:
-                // the user pressed Ctrl+V over selected text and expects it gone. Taken and sent before
-                // the announce triple, so the deletion reaches the shell ahead of whatever the
-                // application inserts when it redeems the token. Taking it is also what clears
-                // _terminal.Selection - skipping it left the replaced text still highlighted.
-                var deletion = TakeKeyboardSelectionDeletion();
-                if (deletion.Length > 0)
-                    await SendToPtyAsync(deletion, TerminalInputKind.Edit, to: connection, session: session);
-
-                // The deletion's write is an await too; the announcement goes to the current connection.
-                if (!SameSession())
-                    return;
-                _terminal.Paste(paste);
-                return;
+                    : (formats ?? new TerminalPasteFormats()).WithText(request.Text)).ToPaste();
+                if (paste == null) return null;
+                return new PreparedPaste(Current, async () =>
+                {
+                    var deletion = TakeKeyboardSelectionDeletion();
+                    if (deletion.Length > 0)
+                        await SendToPtyAsync(deletion, TerminalInputKind.Edit, to: connection, session: session);
+                    if (Current()) _terminal.Paste(paste);
+                });
             }
 
-            text = TerminalPasteText.Sanitize(request.Text);
-            if (text.Length == 0)
-                return;
-
-            // Wrap paste in bracketed paste sequences if mode is enabled
-            if (_terminal.BracketedPasteMode)
+            var plain = TerminalPasteText.Sanitize(request.Text);
+            if (plain.Length == 0) return null;
+            return new PreparedPaste(Current, () =>
             {
-                text = $"\u001b[200~{text}\u001b[201~";
-            }
-
-            // Pasting over a selection REPLACES it, the way typing over one does. Taken before the
-            // text and written with it in a single call, so the deletion cannot lose the race against
-            // whatever arrives next — the same reason typing does it that way.
-            await SendToPtyAsync(text, TerminalInputKind.Paste, to: connection, session: session,
-                                 edit: TakeKeyboardSelectionDeletion());
+                var data = _terminal.BracketedPasteMode ? $"\u001b[200~{plain}\u001b[201~" : plain;
+                return SendToPtyAsync(data, TerminalInputKind.Paste, to: connection, session: session,
+                                      edit: TakeKeyboardSelectionDeletion());
+            });
         }
 
         /// <summary>
@@ -246,93 +220,6 @@ namespace Iciclecreek.Terminal
             }
 
             return !request.Cancel;
-        }
-
-        /// <summary>The formats an announced paste offers, by MIME type.</summary>
-        private sealed class PasteFormats
-        {
-            private readonly List<string> _mimes = new();
-            private readonly Dictionary<string, byte[]> _data = new();
-
-            public void Add(string mime, byte[] bytes)
-            {
-                if (_data.ContainsKey(mime))
-                    return;
-                _mimes.Add(mime);
-                _data[mime] = bytes;
-            }
-
-            public bool Has(string mime) => _data.ContainsKey(mime);
-
-            public bool IsEmpty => _mimes.Count == 0;
-
-            public string? Text => _data.TryGetValue("text/plain", out var bytes)
-                ? System.Text.Encoding.UTF8.GetString(bytes)
-                : null;
-
-            /// <summary>The same formats with <c>text/plain</c> set to <paramref name="text"/>, or dropped when it is empty.</summary>
-            public PasteFormats WithText(string text)
-            {
-                var copy = new PasteFormats();
-                foreach (var mime in _mimes)
-                {
-                    if (mime != "text/plain")
-                        copy.Add(mime, _data[mime]);
-                }
-                if (text.Length > 0)
-                    copy.Add("text/plain", System.Text.Encoding.UTF8.GetBytes(text));
-                return copy;
-            }
-
-            public XT.TerminalPaste? ToPaste() => IsEmpty
-                ? null
-                : new XT.TerminalPaste(_mimes, mime => _data.TryGetValue(mime, out var bytes) ? bytes : null);
-        }
-
-        /// <summary>
-        /// Reads every clipboard format the paste can offer, NOW, so the later token redemption
-        /// can be served synchronously. Text is offered as text/plain; files as text/uri-list
-        /// (one file URI per line, the drag-and-drop convention); platform formats that already
-        /// look like MIME types ride along untranslated for applications that know them.
-        /// </summary>
-        private static async Task<PasteFormats?> ReadPasteFormatsAsync(IClipboard clipboard)
-        {
-            var formats = new PasteFormats();
-
-            // Platform formats whose identifier already IS a MIME type (the norm on X11 and
-            // Wayland) ride along untranslated for applications that know them.
-            try
-            {
-                foreach (var format in await clipboard.GetDataFormatsAsync())
-                {
-                    if (!format.Identifier.Contains('/'))
-                        continue;
-                    var bytesFormat = DataFormat.CreateBytesPlatformFormat(format.Identifier);
-                    if (await clipboard.TryGetValueAsync(bytesFormat) is { } bytes)
-                        formats.Add(format.Identifier, bytes);
-                }
-            }
-            catch
-            {
-                // An uncooperative clipboard offers whatever the probes below still find.
-            }
-
-            var text = await clipboard.TryGetTextAsync();
-            if (!string.IsNullOrEmpty(text))
-                formats.Add("text/plain", System.Text.Encoding.UTF8.GetBytes(text));
-
-            try
-            {
-                if (await clipboard.TryGetFilesAsync() is { Length: > 0 } files)
-                    formats.Add("text/uri-list",
-                        System.Text.Encoding.UTF8.GetBytes(string.Join('\n', files.Select(f => f.Path.AbsoluteUri))));
-            }
-            catch
-            {
-                // No files, then.
-            }
-
-            return formats.IsEmpty ? null : formats;
         }
 
         /// <summary>

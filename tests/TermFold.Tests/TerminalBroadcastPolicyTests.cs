@@ -7,7 +7,7 @@ public class TerminalBroadcastPolicyTests
 {
     [Theory]
     [InlineData(TerminalInputKind.Key, true)]
-    [InlineData(TerminalInputKind.Paste, true)]
+    [InlineData(TerminalInputKind.Paste, false)]
     [InlineData(TerminalInputKind.Host, true)]
     [InlineData(TerminalInputKind.Edit, false)]
     [InlineData(TerminalInputKind.Mouse, false)]

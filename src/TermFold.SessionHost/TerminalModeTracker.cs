@@ -40,6 +40,7 @@ internal sealed class TerminalModeTracker
     private bool _mouse1015;
     private bool _mouse1016;
     private bool _bracketedPaste;
+    private bool _pasteNotification;
     private bool _win32InputMode;
     private int _modifyOtherKeys;
 
@@ -157,6 +158,7 @@ internal sealed class TerminalModeTracker
         if (_mouse1015) sb.Append("\u001b[?1015h");
         if (_mouse1016) sb.Append("\u001b[?1016h");
         if (_bracketedPaste) sb.Append("\u001b[?2004h");
+        if (_pasteNotification) sb.Append("\u001b[?5522h");
         if (_win32InputMode) sb.Append("\u001b[?9001h");
         if (_modifyOtherKeys > 0) sb.Append($"\u001b[>4;{_modifyOtherKeys}m");
 
@@ -181,6 +183,7 @@ internal sealed class TerminalModeTracker
         _mouse1015 = false;
         _mouse1016 = false;
         _bracketedPaste = false;
+        _pasteNotification = false;
         _win32InputMode = false;
         _modifyOtherKeys = 0;
         _mainKittyBase = 0;
@@ -272,6 +275,9 @@ internal sealed class TerminalModeTracker
                 break;
             case 2004:
                 _bracketedPaste = enable;
+                break;
+            case 5522:
+                _pasteNotification = enable;
                 break;
             case 9001:
                 _win32InputMode = enable;

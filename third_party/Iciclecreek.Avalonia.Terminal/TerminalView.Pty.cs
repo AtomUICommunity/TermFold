@@ -136,7 +136,8 @@ namespace Iciclecreek.Terminal
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[{_instanceId}] Error writing to PTY: {ex.Message}");
+                if (kind == TerminalInputKind.Paste) throw;
+                Debug.WriteLine($"[{_instanceId}] Error writing to PTY: {ex.GetType().Name}");
             }
             finally
             {

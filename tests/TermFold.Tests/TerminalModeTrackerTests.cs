@@ -55,6 +55,18 @@ public sealed class TerminalModeTrackerTests
     }
 
     [Fact]
+    public void Announcement_mode_survives_trimmed_replay_until_disabled_or_reset()
+    {
+        const string enable = "\u001b[?5522h";
+        var terminal = new XT.Terminal(new XT.Options.TerminalOptions());
+        terminal.Write(Preamble("\u001b[?2004;55", "22h"));
+        Assert.True(terminal.PasteNotificationMode);
+        Assert.True(terminal.BracketedPasteMode);
+        Assert.Empty(Preamble(enable, "\u001b[?5522l"));
+        Assert.Empty(Preamble(enable, "\u001bc"));
+    }
+
+    [Fact]
     public void Kitty_stack_is_scoped_per_screen_buffer()
     {
         // Push Kitty flag 1 on main screen, switch to alt screen, push 5, leave alt screen: main keeps 1.

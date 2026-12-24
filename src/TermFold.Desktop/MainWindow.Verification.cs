@@ -843,6 +843,7 @@ public sealed partial class MainWindow
                 throw new Exception("A template or local command reached an unintended pane.");
             ToggleBroadcastInput();
             checks.Add("Templates follow selected broadcast panes while local commands stay in the active pane");
+            await VerifyPasteAsync(a.Id, b.Id, c.Id, checks);
             ToggleBroadcastInput([a.Id, b.Id]);
             var marker = "tf" + Guid.NewGuid().ToString("N")[..8];
             var probeBytes = System.Text.Encoding.UTF8.GetBytes($"echo {marker}\r");
