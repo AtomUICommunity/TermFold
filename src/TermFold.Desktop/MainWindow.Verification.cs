@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
+using Iciclecreek.Terminal;
 using TermFold.Data;
 using TermFold.Protocol;
 
@@ -831,6 +832,17 @@ public sealed partial class MainWindow
                 throw new Exception($"Recursive shortcut split tree is incorrect: ids=[{string.Join(',', ids)}], expected=[{a.Id},{b.Id},{c.Id}], root={_layout.Panes?.Orientation}, second={_layout.Panes?.Second?.Orientation}, selected={_layout.SelectedSessionId}.");
             checks.Add("Alt+Shift split shortcuts create nested vertical and horizontal panes");
             if (SidebarWorkspaceRows() != 1) throw new Exception("Splits added workspace nodes.");
+            ToggleBroadcastInput([b.Id, c.Id]);
+            var templateMarker = "tpl" + Guid.NewGuid().ToString("N")[..8];
+            var localMarker = "local" + Guid.NewGuid().ToString("N")[..8];
+            await SendTextToActivePaneAsync($"echo {localMarker}\r");
+            await SendTextToActivePaneAsync($"echo {templateMarker}\r", broadcastTemplate: true);
+            await UntilAsync(async () => (await _client.ReadAsync(b.Id)).Contains(templateMarker)
+                && (await _client.ReadAsync(c.Id)).Contains(templateMarker));
+            if ((await _client.ReadAsync(b.Id)).Contains(localMarker) || (await _client.ReadAsync(a.Id)).Contains(templateMarker))
+                throw new Exception("A template or local command reached an unintended pane.");
+            ToggleBroadcastInput();
+            checks.Add("Templates follow selected broadcast panes while local commands stay in the active pane");
             ToggleBroadcastInput([a.Id, b.Id]);
             var marker = "tf" + Guid.NewGuid().ToString("N")[..8];
             var probeBytes = System.Text.Encoding.UTF8.GetBytes($"echo {marker}\r");
@@ -840,7 +852,7 @@ public sealed partial class MainWindow
             if ((await _client.ReadAsync(c.Id)).Contains(marker))
                 throw new Exception("An unselected pane received broadcast input.");
             if (!_connections.Remove(b.Id, out var heldConnection)) throw new Exception("Missing broadcast connection.");
-            try { await BroadcastToSiblingPanesAsync(a.Id, [13]); }
+            try { await BroadcastToSiblingPanesAsync(a.Id, new byte[] { 13 }); }
             finally { _connections.Add(b.Id, heldConnection); }
             if (_broadcastInput) throw new Exception("A missing connection did not disarm broadcast.");
             checks.Add("Selected sibling received real shell input, third pane excluded, missing connection disarmed broadcast");
@@ -968,15 +980,40 @@ public sealed partial class MainWindow
                 throw new Exception("Workspace change forwarded input.");
             checks.Add("Project and workspace switches wrote zero broadcast bytes after a positive control");
             // Text the window already read is pasted as is: the terminal does not open the clipboard again.
+            var inputProbe = _terminals[other.Id];
             var pasteReads = 0;
-            void CountPasteRead(object? sender, Iciclecreek.Terminal.ClipboardTimedEventArgs e) => pasteReads++;
-            _terminals[other.Id].ClipboardTimed += CountPasteRead;
-            await _terminals[other.Id].PasteTextAsync("echo WB_PASTE_ONCE_OK");
-            await UntilAsync(async () => await _terminals[other.Id].FindInBufferAsync("WB_PASTE_ONCE_OK") > 0);
-            await _terminals[other.Id].SendInputAsync("\r");
-            _terminals[other.Id].ClipboardTimed -= CountPasteRead;
-            if (pasteReads != 0) throw new Exception("Pasting text that was already read opened the clipboard again.");
-            checks.Add("A paste hands over the text it read instead of reading the clipboard twice");
+            var produced = new System.Collections.Concurrent.ConcurrentQueue<TerminalInputEventArgs>();
+            void CountPasteRead(object? sender, ClipboardTimedEventArgs e) => pasteReads++;
+            void CaptureInput(object? sender, TerminalInputEventArgs e) => produced.Enqueue(e);
+            inputProbe.ClipboardTimed += CountPasteRead;
+            inputProbe.InputProduced += CaptureInput;
+            try
+            {
+                await inputProbe.PasteTextAsync("echo WB_PASTE_ONCE_OK");
+                await UntilAsync(async () => await inputProbe.FindInBufferAsync("WB_PASTE_ONCE_OK") > 0);
+                await inputProbe.SendInputAsync("\r");
+                if (pasteReads != 0) throw new Exception("Pasting text that was already read opened the clipboard again.");
+                checks.Add("A paste hands over the text it read instead of reading the clipboard twice");
+                if (produced.Count(e => e.Kind == TerminalInputKind.Paste && e.Data.Contains("WB_PASTE_ONCE_OK")) != 1)
+                    throw new Exception("Expected one paste event for the pasted command.");
+
+                inputProbe.Terminal.Write("\u001b[5n");
+                await UntilAsync(() => Task.FromResult(produced.Any(e => e.Kind == TerminalInputKind.Reply)));
+                await inputProbe.SendInputAsync("x");
+                await UntilAsync(() => Task.FromResult(produced.Any(e => e.Kind == TerminalInputKind.Host && e.Data == "x")));
+                await inputProbe.SendInputAsync("\u007f");
+                var reply = produced.First(e => e.Kind == TerminalInputKind.Reply);
+                var host = produced.First(e => e.Data == "x");
+                if (TerminalBroadcastPolicy.IsBroadcast(reply.Kind) || !TerminalBroadcastPolicy.IsBroadcast(host.Kind))
+                    throw new Exception("Terminal replies and host input were not distinguished for broadcast.");
+                checks.Add("Broadcast accepts host input and excludes replies to terminal queries");
+            }
+            finally
+            {
+                inputProbe.ClipboardTimed -= CountPasteRead;
+                inputProbe.InputProduced -= CaptureInput;
+            }
+
             // Recently used workspaces stay loaded: same control, same attachment, still following its program.
             var keptBefore = _settings.KeptWorkspaces;
             _settings.KeptWorkspaces = 1;

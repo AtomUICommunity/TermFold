@@ -550,16 +550,17 @@ public sealed partial class MainWindow : Window
         term.PathLinkResolver = text => ResolveTerminalPath(session.Id, text);
         AttachPasteGuard(term, session.Id);
         term.ClipboardTimed += (_, e) => LogClipboardTime(e.Operation.ToString(), e.Elapsed, e.Failed);
+        term.ClipboardFailed += (_, e) => Dispatcher.UIThread.Post(() => ReportClipboardFailure(e.Operation, e.Exception));
         AttachHoverPreview(term, session.Id);
         // Notification sequences (OSC 9, 99, 777) are read by the host, which reports them as the session's
         // Notice: that also covers terminals no pane shows, and a pane cannot announce one twice.
         AttachFileDrop(term, session.Id);
         AttachCopyOnSelect(term);
         AttachImeShiftSymbolWorkaround(term, session.Id);
-        term.InputSent += (_, text) =>
+        term.InputProduced += (_, e) =>
         {
-            if (_broadcastInput && !string.IsNullOrEmpty(text))
-                _ = BroadcastToSiblingPanesAsync(session.Id, System.Text.Encoding.UTF8.GetBytes(text));
+            if (_broadcastInput && TerminalBroadcastPolicy.IsBroadcast(e.Kind))
+                _ = BroadcastToSiblingPanesAsync(session.Id, System.Text.Encoding.UTF8.GetBytes(e.Data));
         };
         term.ShellStateChanged += (_, e) =>
         {
@@ -652,7 +653,7 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                Log.Debug(ex, "copy-on-select failed");
+                ReportClipboardFailure(ClipboardOperation.Copy, ex, automatic: true);
             }
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
@@ -819,7 +820,7 @@ public sealed partial class MainWindow : Window
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
         {
-            await target.PasteAsync();
+            await PasteFromClipboardAsync(target);
             return;
         }
 
@@ -834,27 +835,26 @@ public sealed partial class MainWindow : Window
         {
             var sending = System.Diagnostics.Stopwatch.StartNew();
             var asks = NeedsPasteConfirmation(sessionId, text);
-            await target.PasteTextAsync(text);
+            await PasteFromClipboardAsync(target, text);
             // Not the time the confirmation waited for an answer.
             if (!asks) LogClipboardTime("Paste send", sending.Elapsed);
             return;
         }
 
         // 1. Copied files -> paste formatted local paths (same format as drag-and-drop).
+        List<string>? paths = null;
         try
         {
             var files = await TimeClipboardAsync("Paste files", () => Avalonia.Input.Platform.ClipboardExtensions.TryGetFilesAsync(clipboard));
             if (files is { Length: > 0 })
-            {
-                var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
-                if (paths.Count > 0)
-                {
-                    await WriteTextToSessionAsync(sessionId, FormatDroppedPaths(paths));
-                    return;
-                }
-            }
+                paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
         }
-        catch (Exception ex) { Log.Debug(ex, "Clipboard file paste probe failed"); }
+        catch (Exception ex) { Log.Debug("Clipboard file paste probe failed: {Error}", ex.GetType().Name); }
+        if (paths is { Count: > 0 })
+        {
+            await WriteTextToSessionAsync(sessionId, FormatDroppedPaths(paths));
+            return;
+        }
 
         // 2. Copied image/screenshot -> save as temporary PNG and paste its path.
         var savedImagePath = await TimeClipboardAsync("Paste image", () => TrySaveClipboardImageAsync(clipboard));
@@ -866,7 +866,34 @@ public sealed partial class MainWindow : Window
 
         // 3. Default terminal paste, where it can still find something: other formats for a program that asked
         // for paste announcements, or the text the clipboard refused above.
-        if (readFailed || (target.IsLive && target.Terminal.PasteNotificationMode)) await target.PasteAsync();
+        if (readFailed || (target.IsLive && target.Terminal.PasteNotificationMode)) await PasteFromClipboardAsync(target);
+    }
+
+    private readonly ClipboardFailureNotices _clipboardFailureNotices = new(TimeProvider.System);
+
+    private void ReportClipboardFailure(ClipboardOperation operation, Exception ex, bool automatic = false)
+    {
+        // Clipboard exceptions can quote the original text.
+        Log.Warning("Clipboard {Operation} failed: {Error}", operation, ex.GetType().Name);
+        if (_clipboardFailureNotices.ShouldShow(operation, automatic))
+            Notice(Localization.Strings.T(operation == ClipboardOperation.Paste ? "Clipboard.PasteFailed" : "Clipboard.CopyFailed"));
+    }
+
+    private async Task CopyFromTerminalAsync(TerminalControl terminal)
+    {
+        try { await terminal.CopyAsync(); }
+        catch (Exception ex) { ReportClipboardFailure(ClipboardOperation.Copy, ex); }
+    }
+
+    private async Task PasteFromClipboardAsync(TerminalControl terminal, string? text = null)
+    {
+        // Even with known text, paste notification mode still reads the clipboard for other formats.
+        try
+        {
+            if (text is null) await terminal.PasteAsync();
+            else await terminal.PasteTextAsync(text);
+        }
+        catch (Exception ex) { ReportClipboardFailure(ClipboardOperation.Paste, ex); }
     }
 
     /// <summary>Clipboard steps at least this slow are logged: from here a copy or paste feels late.</summary>
@@ -961,7 +988,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Log.Debug(ex, "Failed to save clipboard image to temp file");
+            Log.Debug("Failed to save clipboard image to temp file: {Error}", ex.GetType().Name);
             return null;
         }
     }
@@ -1557,9 +1584,11 @@ public sealed partial class MainWindow : Window
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
 
-    internal async Task SendTextToActivePaneAsync(string text)
+    internal async Task SendTextToActivePaneAsync(string text, bool broadcastTemplate = false)
     {
         if (Session is not { } active) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
+        // Only explicitly run templates follow the selected broadcast group. Git and history stay local.
+        var group = broadcastTemplate && _broadcastInput && _broadcastTargets.Contains(active.Id) ? _broadcastTargets : null;
         if (!_connections.TryGetValue(active.Id, out var conn))
         {
             if (active.Pid == 0) { Notice(Localization.Strings.T("Notice.NoActiveSession")); return; }
@@ -1573,6 +1602,8 @@ public sealed partial class MainWindow : Window
             var count = Math.Min(chunkSize, bytes.Length - offset);
             await conn.WriterStream.WriteAsync(bytes.AsMemory(offset, count));
             await conn.WriterStream.FlushAsync();
+            if (group != null && group == _broadcastTargets)
+                await BroadcastToSiblingPanesAsync(active.Id, bytes.AsMemory(offset, count));
         }
     }
 
@@ -2464,9 +2495,15 @@ public sealed partial class MainWindow : Window
                 await ActivateWorkspaceIndexAsync(number - 1); break;
             case "terminal.copy" or "terminal.copy-or-interrupt":
                 if (Session is { } copyFrom && _terminals.TryGetValue(copyFrom.Id, out var copyTerminal) && copyTerminal.Terminal?.Selection?.HasSelection == true)
-                    await copyTerminal.CopyAsync();
+                    await CopyFromTerminalAsync(copyTerminal);
                 break;
-            case "terminal.cut": if (Session is { } cutFrom && _terminals.TryGetValue(cutFrom.Id, out var cutTerminal)) await cutTerminal.CutAsync(); break;
+            case "terminal.cut":
+                if (Session is { } cutFrom && _terminals.TryGetValue(cutFrom.Id, out var cutTerminal))
+                {
+                    try { await cutTerminal.CutAsync(); }
+                    catch (Exception ex) { ReportClipboardFailure(ClipboardOperation.Cut, ex); }
+                }
+                break;
             case "terminal.select-input": if (Session is { } selectIn && _terminals.TryGetValue(selectIn.Id, out var selectTerminal)) await selectTerminal.SelectInputAsync(); break;
             case "session.reopen": await ReopenLastClosedAsync(); break;
             case "Window.NewWindow":

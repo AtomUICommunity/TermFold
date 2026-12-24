@@ -1165,7 +1165,7 @@ public sealed partial class MainWindow
                 var expandedRun = await ExpandCommandTemplateInteractiveAsync(captured.Command, Session, Project);
                 if (expandedRun is null) return;
                 var payload = expandedRun.TrimEnd('\r', '\n') + (captured.AutoExecute ? "\r" : "");
-                await SendTextToActivePaneAsync(payload);
+                await SendTextToActivePaneAsync(payload, broadcastTemplate: true);
             }));
         }
         foreach (var schemeId in TerminalPalettes.Ids)
@@ -1460,7 +1460,7 @@ public sealed partial class MainWindow
             var expandedRun = await ExpandCommandTemplateInteractiveAsync(chosen.Command, Session, Project);
             if (expandedRun is null) return;
             var textToSend = expandedRun.TrimEnd('\r', '\n') + (chosen.AutoExecute ? "\r" : "");
-            await SendTextToActivePaneAsync(textToSend);
+            await SendTextToActivePaneAsync(textToSend, broadcastTemplate: true);
         }, Localization.Strings.T("Templates.SendBtn"));
         await d.ShowDialog<bool>(this);
     }

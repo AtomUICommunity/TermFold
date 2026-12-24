@@ -781,6 +781,12 @@ namespace Iciclecreek.Terminal
         /// </remarks>
         public event EventHandler<string>? InputSent;
 
+        /// <summary>
+        /// Raised synchronously before queuing input for the current connection. A selection edit
+        /// and its replacement are reported separately, even though they share one write.
+        /// </summary>
+        public event EventHandler<TerminalInputEventArgs>? InputProduced;
+
         private void OnTerminalNotificationReceived(object? sender, XT.Events.TerminalEvents.NotificationEventArgs e) =>
             PostToHost(() => RaiseEvent(new TerminalNotificationEventArgs(NotificationRequestedEvent, e)));
 

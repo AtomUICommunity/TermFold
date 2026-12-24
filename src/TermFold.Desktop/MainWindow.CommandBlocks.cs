@@ -17,7 +17,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            Serilog.Log.Debug(ex, "Copying command block text failed");
+            ReportClipboardFailure(Iciclecreek.Terminal.ClipboardOperation.Copy, ex);
             return false;
         }
     }

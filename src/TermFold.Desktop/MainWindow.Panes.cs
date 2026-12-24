@@ -552,7 +552,7 @@ public sealed partial class MainWindow
                         .Where(w => w.Id != _layout.SelectedWorkspaceId && w.ProjectId == session.ProjectId)
                         .Select(w => (w.Id, w.Name)).ToList(),
                     MoveToWorkspaceAsync: targetId => Guard(() => MovePaneToWorkspaceAsync(id, targetId)),
-                    CopyAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await t.CopyAsync(); }),
+                    CopyAsync: () => Guard(async () => { if (_terminals.TryGetValue(id, out var t)) await CopyFromTerminalAsync(t); }),
                     PasteAsync: () => Guard(() => PasteIntoSessionAsync(id)),
                     ClearScreen: () => { if (_terminals.TryGetValue(id, out var t)) t.ClearScreen(); },
                     CopyLastOutputAsync: () => Guard(() => CopyLastCommandOutputAsync(id)),

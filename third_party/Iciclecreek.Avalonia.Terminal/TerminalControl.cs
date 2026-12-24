@@ -368,6 +368,11 @@ namespace Iciclecreek.Terminal
 
         private void OnTerminalViewInputSent(object? sender, string data) => InputSent?.Invoke(this, data);
 
+        /// <inheritdoc cref="TerminalView.InputProduced"/>
+        public event EventHandler<TerminalInputEventArgs>? InputProduced;
+
+        private void OnTerminalViewInputProduced(object? sender, TerminalInputEventArgs e) => InputProduced?.Invoke(this, e);
+
 
         /// <summary>
         /// Waits for the terminal process to exit, with a timeout in milliseconds.
@@ -1046,6 +1051,7 @@ namespace Iciclecreek.Terminal
                 _terminalView.ClipboardFailed -= OnTerminalViewClipboardFailed;
                 _terminalView.ClipboardTimed -= OnTerminalViewClipboardTimed;
                 _terminalView.InputSent -= OnTerminalViewInputSent;
+                _terminalView.InputProduced -= OnTerminalViewInputProduced;
             }
 
             SetCurrentDirectory(null);
@@ -1078,6 +1084,7 @@ namespace Iciclecreek.Terminal
                 _terminalView.ClipboardFailed += OnTerminalViewClipboardFailed;
                 _terminalView.ClipboardTimed += OnTerminalViewClipboardTimed;
                 _terminalView.InputSent += OnTerminalViewInputSent;
+                _terminalView.InputProduced += OnTerminalViewInputProduced;
                 SetCurrentDirectory(_terminalView.CurrentDirectory);
 
                 // Adopt whatever the view is pointing at NOW, having subscribed above. The assignment

@@ -59,7 +59,7 @@ public sealed partial class MainWindow
             _broadcastTargets, RunningPanes())) ToggleBroadcastInput();
     }
 
-    private async Task<int> BroadcastToSiblingPanesAsync(string activeId, byte[] bytes)
+    private async Task<int> BroadcastToSiblingPanesAsync(string activeId, ReadOnlyMemory<byte> bytes)
     {
         var written = 0;
         if (!_broadcastInput || bytes.Length == 0) return written;

@@ -83,7 +83,7 @@ namespace Iciclecreek.Terminal
         /// members — which is its own argument for the method existing.</para>
         /// </remarks>
         public Task SendInputAsync(string text, CancellationToken cancellationToken = default)
-            => SendToPtyAsync(text, cancellationToken);
+            => SendToPtyAsync(text, TerminalInputKind.Host, cancellationToken);
 
         /// <summary>
         /// Pastes text from the clipboard into the terminal.
@@ -195,7 +195,7 @@ namespace Iciclecreek.Terminal
                 // _terminal.Selection - skipping it left the replaced text still highlighted.
                 var deletion = TakeKeyboardSelectionDeletion();
                 if (deletion.Length > 0)
-                    await SendToPtyAsync(deletion, to: connection, session: session);
+                    await SendToPtyAsync(deletion, TerminalInputKind.Edit, to: connection, session: session);
 
                 // The deletion's write is an await too; the announcement goes to the current connection.
                 if (!SameSession())
@@ -217,7 +217,8 @@ namespace Iciclecreek.Terminal
             // Pasting over a selection REPLACES it, the way typing over one does. Taken before the
             // text and written with it in a single call, so the deletion cannot lose the race against
             // whatever arrives next — the same reason typing does it that way.
-            await SendToPtyAsync(TakeKeyboardSelectionDeletion() + text, to: connection, session: session);
+            await SendToPtyAsync(text, TerminalInputKind.Paste, to: connection, session: session,
+                                 edit: TakeKeyboardSelectionDeletion());
         }
 
         /// <summary>
@@ -661,7 +662,7 @@ namespace Iciclecreek.Terminal
 
             var toEnd = _terminal.GenerateKeyInput(XT.Input.Key.End, XT.Input.KeyModifiers.None);
             if (!string.IsNullOrEmpty(toEnd))
-                await SendToPtyAsync(toEnd).ConfigureAwait(false);
+                await SendToPtyAsync(toEnd, TerminalInputKind.Edit).ConfigureAwait(false);
 
             _kbSelAnchor = end;
             _kbSelFocus = start;
@@ -754,7 +755,7 @@ namespace Iciclecreek.Terminal
                         // going to act on it already had. Nothing between here and the send can
                         // decide not to send, so there is nothing to be premature about.
                         e.Handled = true;
-                        await SendToPtyAsync(sequence).ConfigureAwait(false);
+                        await SendEncodedKeyAsync(e, sequence, "", release: true).ConfigureAwait(false);
                     }
 
                     return;
@@ -799,7 +800,7 @@ namespace Iciclecreek.Terminal
                 var sequence = _terminal.GenerateFocusEvent(true);
                 if (!string.IsNullOrEmpty(sequence))
                 {
-                    await SendToPtyAsync(sequence);
+                    await SendToPtyAsync(sequence, TerminalInputKind.Focus);
                 }
             }
 
@@ -818,6 +819,7 @@ namespace Iciclecreek.Terminal
             _keysHeld.Clear();
             _win32KeysDown.Clear();
             _hostHeldKeys.Clear();
+            _selectionEditKeys.Clear();
 
             Debug.WriteLine($"[TerminalView] OnLostFocus");
 
@@ -833,7 +835,7 @@ namespace Iciclecreek.Terminal
                 var sequence = _terminal.GenerateFocusEvent(false);
                 if (!string.IsNullOrEmpty(sequence))
                 {
-                    await SendToPtyAsync(sequence);
+                    await SendToPtyAsync(sequence, TerminalInputKind.Focus);
                 }
             }
 
@@ -1075,18 +1077,27 @@ namespace Iciclecreek.Terminal
                 _win32RecordSentForThisStroke = true;
             }
 
-            // Backspace and Delete over a selection remove the SELECTION, not one character beyond
-            // it, so for those two the deletion replaces the key's own sequence instead of preceding
-            // it -- the same rule the legacy path below applies.
-            if (pendingErase.Length > 0 && e.Key is Key.Back or Key.Delete)
-                sequence = pendingErase;
-            else
-                sequence = pendingErase + sequence;
-
-            if (!string.IsNullOrEmpty(sequence))
-                await SendToPtyAsync(sequence).ConfigureAwait(false);
-
+            await SendEncodedKeyAsync(e, sequence, pendingErase, eventType == XT.Input.KittyKeyboardEventType.Release)
+                .ConfigureAwait(false);
             return true;
+        }
+
+        // Win32 and Kitty can report releases. A key used solely to erase a local selection
+        // owns its release too, unless a subsequent repeat sent a real key to the program.
+        private Task SendEncodedKeyAsync(KeyEventArgs e, string? sequence, string erase, bool release)
+        {
+            if (erase.Length > 0 && e.Key is Key.Back or Key.Delete)
+            {
+                _selectionEditKeys.Add(e.PhysicalKey, e.Key);
+                return SendToPtyAsync(erase, TerminalInputKind.Edit);
+            }
+
+            bool wasEdit = _selectionEditKeys.Remove(e.PhysicalKey, e.Key);
+            if (erase.Length == 0 && string.IsNullOrEmpty(sequence))
+                return Task.CompletedTask;
+
+            var kind = release && wasEdit ? TerminalInputKind.Edit : TerminalInputKind.Key;
+            return SendToPtyAsync(sequence ?? "", kind, edit: erase);
         }
 
         /// <summary>

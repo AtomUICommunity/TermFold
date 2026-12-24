@@ -2236,7 +2236,7 @@ namespace Iciclecreek.Terminal
             if (deletion.Length == 0)
                 return false;
 
-            await SendToPtyAsync(deletion).ConfigureAwait(false);
+            await SendToPtyAsync(deletion, TerminalInputKind.Edit).ConfigureAwait(false);
             return true;
         }
 
@@ -3361,7 +3361,7 @@ namespace Iciclecreek.Terminal
                         if (!string.IsNullOrEmpty(literal))
                         {
                             e.Handled = true;
-                            await SendToPtyAsync(literal).ConfigureAwait(false);
+                            await SendToPtyAsync(literal, TerminalInputKind.Key).ConfigureAwait(false);
                             return;
                         }
                     }
@@ -3476,7 +3476,7 @@ namespace Iciclecreek.Terminal
                 if (IsCommandArrow(e) && !_terminal.KittyKeyboardActive)
                 {
                     e.Handled = true;
-                    await SendToPtyAsync(e.Key == Key.Left ? "\u001b[H" : "\u001b[F").ConfigureAwait(false);
+                    await SendToPtyAsync(e.Key == Key.Left ? "\u001b[H" : "\u001b[F", TerminalInputKind.Key).ConfigureAwait(false);
                     return;
                 }
 
@@ -3512,7 +3512,7 @@ namespace Iciclecreek.Terminal
                     && !_terminal.IsAlternateBufferActive)
                 {
                     e.Handled = true;
-                    await SendToPtyAsync(e.Key == Key.Left ? "\u001bb" : "\u001bf").ConfigureAwait(false);
+                    await SendToPtyAsync(e.Key == Key.Left ? "\u001bb" : "\u001bf", TerminalInputKind.Key).ConfigureAwait(false);
                     return;
                 }
 
@@ -3543,10 +3543,6 @@ namespace Iciclecreek.Terminal
                         var erase = _pendingReplaceKeys;
                         _pendingReplaceKeys = string.Empty;
 
-                        var toSend = erase.Length > 0 && e.Key is Key.Back or Key.Delete
-                            ? erase
-                            : erase + sequence;
-
                         // Noted so the TextInput that may follow knows this keystroke has already
                         // been reported, and does not send the same character a second time.
                         // Standalone modifier keys (Shift/Ctrl/Alt/Win) must not set this flag,
@@ -3556,7 +3552,7 @@ namespace Iciclecreek.Terminal
                             _win32RecordSentForThisStroke = true;
                         _win32KeysDown.Add(e.PhysicalKey, e.Key);
 
-                        await SendToPtyAsync(toSend).ConfigureAwait(false);
+                        await SendEncodedKeyAsync(e, sequence, erase, release: false).ConfigureAwait(false);
                         return;
                     }
                     // If we couldn't generate a Win32 sequence, fall through to normal handling
@@ -3594,7 +3590,7 @@ namespace Iciclecreek.Terminal
                     if (erase.Length > 0 && e.Key is Key.Back or Key.Delete)
                     {
                         e.Handled = true;
-                        await SendToPtyAsync(erase).ConfigureAwait(false);
+                        await SendToPtyAsync(erase, TerminalInputKind.Edit).ConfigureAwait(false);
                         return;
                     }
 
@@ -3602,7 +3598,7 @@ namespace Iciclecreek.Terminal
                     if (!string.IsNullOrEmpty(sequence))
                     {
                         e.Handled = true;
-                        await SendToPtyAsync(sequence).ConfigureAwait(false);
+                        await SendToPtyAsync(sequence, TerminalInputKind.Key).ConfigureAwait(false);
                     }
                     return;
                 }
@@ -3620,7 +3616,7 @@ namespace Iciclecreek.Terminal
                     // what was pressed.
                     var replacedByAltGr = _pendingReplaceKeys;
                     _pendingReplaceKeys = string.Empty;
-                    await SendToPtyAsync(replacedByAltGr + altGrChar).ConfigureAwait(false);
+                    await SendToPtyAsync(altGrChar.ToString(), TerminalInputKind.Key, edit: replacedByAltGr).ConfigureAwait(false);
                     return;
                 }
 
@@ -3633,7 +3629,7 @@ namespace Iciclecreek.Terminal
                         if (!string.IsNullOrEmpty(sequence))
                         {
                             e.Handled = true;
-                            await SendToPtyAsync(sequence).ConfigureAwait(false);
+                            await SendToPtyAsync(sequence, TerminalInputKind.Key).ConfigureAwait(false);
                         }
                     }
                     return;
@@ -3647,7 +3643,7 @@ namespace Iciclecreek.Terminal
                     // One write: the deletion and the character replacing it, in that order.
                     var replaced = _pendingReplaceKeys;
                     _pendingReplaceKeys = string.Empty;
-                    await SendToPtyAsync(replaced + printableChar).ConfigureAwait(false);
+                    await SendToPtyAsync(printableChar.ToString(), TerminalInputKind.Key, edit: replaced).ConfigureAwait(false);
                     return;
                 }
 
@@ -3884,7 +3880,7 @@ namespace Iciclecreek.Terminal
                 e.Handled = true;
                 if (alreadySent)
                     return;
-                await SendToPtyAsync(Win32TextRecords(e.Text!)).ConfigureAwait(false);
+                await SendToPtyAsync(Win32TextRecords(e.Text!), TerminalInputKind.Key).ConfigureAwait(false);
                 return;
             }
 
@@ -3918,7 +3914,7 @@ namespace Iciclecreek.Terminal
                 // while still marked unhandled. Found by review of that other site and fixed here
                 // too rather than left as its twin.
                 e.Handled = true;
-                await SendToPtyAsync(replaceKeys + e.Text).ConfigureAwait(false);
+                await SendToPtyAsync(e.Text!, TerminalInputKind.Key, edit: replaceKeys).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -4003,7 +3999,7 @@ namespace Iciclecreek.Terminal
         private async void OnTerminalDataReceived(object? sender, XT.Events.TerminalEvents.DataEventArgs e)
         {
             // Terminal wants to send data (typically in response to device status queries, etc.)
-            await SendToPtyAsync(e.Data).ConfigureAwait(false);
+            await SendToPtyAsync(e.Data, TerminalInputKind.Reply).ConfigureAwait(false);
         }
 
         private readonly SemaphoreSlim _semaphore = new SemaphoreSlim(1, 1);
@@ -4033,6 +4029,9 @@ namespace Iciclecreek.Terminal
         /// after copying does not auto-repeat into an interrupt.
         /// </summary>
         private readonly HeldKeySet _hostHeldKeys = new();
+
+        // A Backspace/Delete replaced by a local edit must not broadcast a lone release.
+        private readonly HeldKeySet _selectionEditKeys = new();
 
         /// <summary>Incremented each time a new selection starts so an async copy only clears its own.</summary>
         private int _selectionGeneration;

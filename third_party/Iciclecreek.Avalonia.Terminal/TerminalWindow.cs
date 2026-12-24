@@ -188,6 +188,13 @@ namespace Iciclecreek.Terminal
             remove { if (_terminalControl != null) _terminalControl.InputSent -= value; }
         }
 
+        /// <inheritdoc cref="TerminalView.InputProduced"/>
+        public event EventHandler<TerminalInputEventArgs>? InputProduced
+        {
+            add { EnsureTerminalControl(); if (_terminalControl != null) _terminalControl.InputProduced += value; }
+            remove { if (_terminalControl != null) _terminalControl.InputProduced -= value; }
+        }
+
         /// <inheritdoc cref="TerminalView.UrlClicked"/>
         public event EventHandler<UrlClickedEventArgs>? UrlClicked;
 

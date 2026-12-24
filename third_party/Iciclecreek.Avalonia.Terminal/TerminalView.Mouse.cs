@@ -176,7 +176,7 @@ namespace Iciclecreek.Terminal
                         e.Handled = true;
                         _suppressNextContextRequested = true;
                     }
-                    await SendToPtyAsync(sequence).ConfigureAwait(false);
+                    await SendToPtyAsync(sequence, TerminalInputKind.Mouse).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -253,7 +253,7 @@ namespace Iciclecreek.Terminal
                 var sequence = _terminal.GenerateMouseEvent(button, col, row, PointerPixelX(point.X), PointerPixelY(point.Y), XT.Input.MouseEventType.Up, modifiers);
                 if (!string.IsNullOrEmpty(sequence))
                 {
-                    await SendToPtyAsync(sequence).ConfigureAwait(false);
+                    await SendToPtyAsync(sequence, TerminalInputKind.Mouse).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -361,7 +361,7 @@ namespace Iciclecreek.Terminal
                     // generates nothing; caching it would suppress the first real report if an
                     // application enables tracking before the pointer crosses into another cell.
                     _lastReportedMotion = here;
-                    await SendToPtyAsync(sequence).ConfigureAwait(false);
+                    await SendToPtyAsync(sequence, TerminalInputKind.Mouse).ConfigureAwait(false);
                 }
                 else
                 {
@@ -452,7 +452,7 @@ namespace Iciclecreek.Terminal
                     // Mark handled BEFORE the await — after it the event has already finished bubbling.
                     e.Handled = true;
                     var repeated = string.Concat(Enumerable.Repeat(sequence, Math.Min(Math.Abs(notches), 12)));
-                    await SendToPtyAsync(repeated).ConfigureAwait(false);
+                    await SendToPtyAsync(repeated, TerminalInputKind.Mouse).ConfigureAwait(false);
                     return;
                 }
             }
@@ -486,7 +486,7 @@ namespace Iciclecreek.Terminal
                     ? EncodeSyntheticKey(Key.Up, XT.Input.Key.UpArrow, "ArrowUp")
                     : EncodeSyntheticKey(Key.Down, XT.Input.Key.DownArrow, "ArrowDown");
                 if (arrow.Length > 0)
-                    await SendToPtyAsync(string.Concat(Enumerable.Repeat(arrow, Math.Min(Math.Abs(keys), 12 * keysPerNotch))))
+                    await SendToPtyAsync(string.Concat(Enumerable.Repeat(arrow, Math.Min(Math.Abs(keys), 12 * keysPerNotch))), TerminalInputKind.Mouse)
                         .ConfigureAwait(false);
                 return;
             }

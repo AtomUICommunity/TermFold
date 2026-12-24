@@ -95,15 +95,23 @@ namespace Iciclecreek.Terminal
         /// not enough: detaching and attaching the same object again is a new session behind an unchanged
         /// reference, and a write queued on the semaphore across that would type into it.
         /// </param>
-        private async Task SendToPtyAsync(string data, CancellationToken ct = default, IPtyConnection? to = null,
-                                          long? session = null)
+        /// <param name="edit">Local selection deletion, written atomically with its replacement.</param>
+        private async Task SendToPtyAsync(string data, TerminalInputKind kind, CancellationToken ct = default,
+                                          IPtyConnection? to = null, long? session = null, string edit = "")
         {
-            InputSent?.Invoke(this, data);
+            var payload = edit + data;
+            InputSent?.Invoke(this, payload);
 
             // Capture the connection reference locally to avoid any potential race conditions
             var ptyConnection = to ?? _ptyConnection;
-            if (ptyConnection == null || string.IsNullOrEmpty(data))
+            if (ptyConnection == null || payload.Length == 0)
                 return;
+
+            if (ReferenceEquals(_ptyConnection, ptyConnection) && (session is not { } expected || SessionId == expected))
+            {
+                if (edit.Length > 0) InputProduced?.Invoke(this, new(edit, TerminalInputKind.Edit));
+                if (data.Length > 0) InputProduced?.Invoke(this, new(data, kind));
+            }
 
             await _semaphore.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -122,7 +130,7 @@ namespace Iciclecreek.Terminal
                 if (!ReferenceEquals(_ptyConnection, ptyConnection) || (session is { } s && SessionId != s))
                     return;
 
-                var bytes = Utf8NoBom.GetBytes(data);
+                var bytes = Utf8NoBom.GetBytes(payload);
                 await ptyConnection.WriterStream.WriteAsync(bytes, 0, bytes.Length, ct).ConfigureAwait(false);
                 await ptyConnection.WriterStream.FlushAsync(ct).ConfigureAwait(false);
             }
