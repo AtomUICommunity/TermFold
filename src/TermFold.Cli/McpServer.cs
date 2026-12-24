@@ -285,7 +285,7 @@ internal static class McpServer
     {
         var sessions = await bridge.ListAsync(ct);
         var arr = new JsonArray();
-        foreach (var s in sessions) arr.Add(SessionSummaryJson(s));
+        foreach (var s in sessions) arr.Add((JsonNode)SessionSummaryJson(s));
         return arr.ToJsonString();
     }
 
