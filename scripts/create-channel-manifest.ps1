@@ -10,7 +10,9 @@ param(
   [switch]$RequireSignature
 )
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^\d+\.\d+\.\d+(-preview\.\d+)?$' -or ($Channel -eq 'stable' -and $Version.Contains('-')) -or ($Channel -eq 'preview' -and -not $Version.Contains('-'))) { throw 'Version/channel mismatch.' }
+# The preview channel also carries stable versions: its clients read only preview.json, so without them a
+# preview user would never be offered the release their preview led to.
+if ($Version -notmatch '^\d+\.\d+\.\d+(-preview\.\d+)?$' -or ($Channel -eq 'stable' -and $Version.Contains('-'))) { throw 'Version/channel mismatch.' }
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub repository.' }
 if (-not $ReleaseRepository) { $ReleaseRepository = $Repository }
 if ($ReleaseRepository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub release repository.' }

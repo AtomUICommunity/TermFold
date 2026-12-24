@@ -29,6 +29,6 @@ rpm 与 pacman 包由同一份 linux-x64 发布目录生成，安装到 `/opt/te
 
 更新清单分别固定在 GitHub Releases 的 `channel-stable/stable.json` 与 `channel-preview/preview.json` 资源。实际安装包 URL 始终指向不可混淆的 `vX.Y.Z` 版本发布。发布工作流串行执行，上传前读取现有通道版本，旧 tag 重跑仅发布版本资源，不回退通道。失败的通道读取会终止更新步骤；没有清单的初建通道支持重跑恢复。
 
-客户端从源生成 JSON 读取 schemaVersion=1 清单，验证 channel、SemVer、当前进程架构、GitHub 仓库路径、版本与文件名绑定、声明长度及 SHA256。检查超时 12 秒，下载超时 10 分钟，下载过程可取消。启动检查只提示，用户确认后下载，再次确认才通过系统默认方式打开安装包。切换 stable/preview 不降级；preview 通道只跟踪预览 tag。设置和已验证下载位于 `Program.DataDirectory`，遵从数据目录覆盖和验证模式隔离。
+客户端从源生成 JSON 读取 schemaVersion=1 清单，验证 channel、SemVer、当前进程架构、GitHub 仓库路径、版本与文件名绑定、声明长度及 SHA256。检查超时 12 秒，下载超时 10 分钟，下载过程可取消。启动检查只提示，用户确认后下载，再次确认才通过系统默认方式打开安装包。切换 stable/preview 不降级；发布正式版时，工作流会同时更新 preview 通道（已有更高预览版时保留原清单），预览用户可直接升级到正式版。设置和已验证下载位于 `Program.DataDirectory`，遵从数据目录覆盖和验证模式隔离。
 
 接入：设置中的入口调用 `UpdatesClick`；窗口已显示后的初始化调用 `await CheckForUpdatesAsync()`。`Program.VerifyMode` 时跳过网络。`AppVersion.Current` 提供显示版本。`UpdateJsonContext` 单独管理更新 JSON，支持 NativeAOT，不要求修改数据模型或既有 JSON 上下文。

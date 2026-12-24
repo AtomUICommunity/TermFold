@@ -177,11 +177,16 @@ try {
     # 2. Mirror the channel only if GitHub's channel already points at this version.
     $channelDir = Join-Path $work 'channel'
     New-Item -ItemType Directory $channelDir | Out-Null
-    & curl -fsSL --connect-timeout 30 --retry 3 --retry-all-errors -o (Join-Path $channelDir "$channel.json") `
-        "https://github.com/$GitHubRepository/releases/download/channel-$channel/$channel.json" 2>$null
-    $channelManifest = Join-Path $channelDir "$channel.json"
-    $channelAdvanced = (Test-Path $channelManifest) -and ((Get-Content $channelManifest -Raw | ConvertFrom-Json).version -eq $Version)
-    Write-Host "GitHub channel $channel $(if ($channelAdvanced) { "is at $Version; Gitee channel will follow." } else { "is not at $Version; Gitee channel stays as is." })"
+    # A stable release also moves GitHub's preview channel (release.yml), so both are checked for one.
+    $advancedManifests = [ordered]@{}
+    foreach ($c in $(if ($channel -eq 'stable') { 'stable', 'preview' } else { , 'preview' })) {
+        $channelManifest = Join-Path $channelDir "$c.json"
+        & curl -fsSL --connect-timeout 30 --retry 3 --retry-all-errors -o $channelManifest `
+            "https://github.com/$GitHubRepository/releases/download/channel-$c/$c.json" 2>$null
+        $channelAdvanced = (Test-Path $channelManifest) -and ((Get-Content $channelManifest -Raw | ConvertFrom-Json).version -eq $Version)
+        if ($channelAdvanced) { $advancedManifests[$c] = $channelManifest }
+        Write-Host "GitHub channel $c $(if ($channelAdvanced) { "is at $Version; Gitee channel will follow." } else { "is not at $Version; Gitee channel stays as is." })"
+    }
 
     # 3. Tags on Gitee point at one fixed README-only commit; the Releases API needs them to exist.
     $user = (Invoke-Gitee -Uri 'https://gitee.com/api/v5/user').login
@@ -217,7 +222,7 @@ try {
         $commit = (git -C $mirror commit-tree $tree -m 'Release mirror').Trim()
         $remote = "https://gitee.com/$GiteeRepository.git"
         $refs = @("${commit}:refs/heads/$branch", "${commit}:refs/tags/$tag")
-        if ($channelAdvanced) { $refs += "${commit}:refs/tags/channel-$channel" }
+        foreach ($c in $advancedManifests.Keys) { $refs += "${commit}:refs/tags/channel-$c" }
         git -C $mirror push -q --force $remote @refs
         if ($LASTEXITCODE -ne 0) { throw 'Pushing the mirror tags to Gitee failed.' }
     } finally {
@@ -377,13 +382,13 @@ try {
 
     Remove-OldPackages
 
-    if ($channelAdvanced) {
-        $channelId = Get-GiteeRelease "channel-$channel" "$channel update channel" 'Machine-readable update channel mirrored from GitHub.' $true
-        Send-GiteeFile $channelId (Get-Item $channelManifest)
+    foreach ($c in $advancedManifests.Keys) {
+        $channelId = Get-GiteeRelease "channel-$c" "$c update channel" 'Machine-readable update channel mirrored from GitHub.' $true
+        Send-GiteeFile $channelId (Get-Item $advancedManifests[$c])
         # What clients actually download must be this version; anything else is a failed mirror.
-        $served = (Invoke-RestMethod "https://gitee.com/$GiteeRepository/releases/download/channel-$channel/$channel.json" -TimeoutSec 60).version
-        if ($served -ne $Version) { throw "Gitee channel-$channel serves $served, expected $Version." }
-        Write-Host "Gitee channel-$channel serves $served."
+        $served = (Invoke-RestMethod "https://gitee.com/$GiteeRepository/releases/download/channel-$c/$c.json" -TimeoutSec 60).version
+        if ($served -ne $Version) { throw "Gitee channel-$c serves $served, expected $Version." }
+        Write-Host "Gitee channel-$c serves $served."
     }
     Write-Host "Mirrored $tag to https://gitee.com/$GiteeRepository/releases/tag/$tag"
 } finally {

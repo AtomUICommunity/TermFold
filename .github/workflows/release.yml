@@ -80,7 +80,12 @@ jobs:
           # repository and clients from 0.2.3 accept either slug. The release page link (releaseUrl),
           # which no client checks, names the current repository.
           MANIFEST_REPOSITORY: Barryyue/TermFold
-        run: ./scripts/create-channel-manifest.ps1 -Version $env:RELEASE_VERSION -Channel $env:CHANNEL -Repository $env:MANIFEST_REPOSITORY -ReleaseRepository $env:GITHUB_REPOSITORY -RequireSignature
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $channels = if ($env:CHANNEL -eq 'stable') { 'stable', 'preview' } else { , 'preview' }
+          foreach ($channel in $channels) {
+            ./scripts/create-channel-manifest.ps1 -Version $env:RELEASE_VERSION -Channel $channel -Repository $env:MANIFEST_REPOSITORY -ReleaseRepository $env:GITHUB_REPOSITORY -RequireSignature
+          }
       - name: Publish versioned release and channel
         shell: pwsh
         env:
@@ -113,29 +118,35 @@ jobs:
           }
           gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed.' }
-          $channelTag = "channel-$env:CHANNEL"
-          gh release view $channelTag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $channelTag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "$env:CHANNEL update channel" --notes 'Machine-readable update channel. Install from versioned releases.' --prerelease --latest=false
-            if ($LASTEXITCODE -ne 0) { throw 'Channel release creation failed.' }
-          } else {
-            $previous = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory $previous | Out-Null
-            gh release view $channelTag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name' > "$previous/assets.txt"
-            if ($LASTEXITCODE -ne 0) { throw 'Channel asset listing failed.' }
-            if ("$env:CHANNEL.json" -in (Get-Content "$previous/assets.txt")) {
-              gh release download $channelTag --repo $env:GITHUB_REPOSITORY --pattern "$env:CHANNEL.json" --dir $previous
-              if ($LASTEXITCODE -ne 0) { throw 'Previous channel manifest download failed.' }
-              $old = Get-Content "$previous/$env:CHANNEL.json" -Raw | ConvertFrom-Json
-              if (-not (& ./scripts/test-channel-advance.ps1 -CurrentVersion $old.version -CandidateVersion $env:RELEASE_VERSION)) {
-                Write-Host "Keeping newer channel version $($old.version). Versioned release remains published."
-                exit 0
+          # A stable release moves the preview channel too, unless a newer preview is already there.
+          $channels = if ($env:CHANNEL -eq 'stable') { 'stable', 'preview' } else { , 'preview' }
+          $advanced = @()
+          foreach ($channel in $channels) {
+            $channelTag = "channel-$channel"
+            gh release view $channelTag --repo $env:GITHUB_REPOSITORY *> $null
+            if ($LASTEXITCODE -ne 0) {
+              gh release create $channelTag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "$channel update channel" --notes 'Machine-readable update channel. Install from versioned releases.' --prerelease --latest=false
+              if ($LASTEXITCODE -ne 0) { throw 'Channel release creation failed.' }
+            } else {
+              $previous = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+              New-Item -ItemType Directory $previous | Out-Null
+              gh release view $channelTag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name' > "$previous/assets.txt"
+              if ($LASTEXITCODE -ne 0) { throw 'Channel asset listing failed.' }
+              if ("$channel.json" -in (Get-Content "$previous/assets.txt")) {
+                gh release download $channelTag --repo $env:GITHUB_REPOSITORY --pattern "$channel.json" --dir $previous
+                if ($LASTEXITCODE -ne 0) { throw 'Previous channel manifest download failed.' }
+                $old = Get-Content "$previous/$channel.json" -Raw | ConvertFrom-Json
+                if (-not (& ./scripts/test-channel-advance.ps1 -CurrentVersion $old.version -CandidateVersion $env:RELEASE_VERSION)) {
+                  Write-Host "Keeping newer $channel channel version $($old.version). Versioned release remains published."
+                  continue
+                }
               }
             }
+            gh release upload $channelTag "$packageDirectory/$channel.json" --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Channel manifest upload failed.' }
+            $advanced += $channel
           }
-          gh release upload $channelTag "$packageDirectory/$env:CHANNEL.json" --repo $env:GITHUB_REPOSITORY --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Channel manifest upload failed.' }
-          if ($env:CHANNEL -eq 'stable') {
+          if ('stable' -in $advanced) {
             gh release edit $tag --repo $env:GITHUB_REPOSITORY --latest
             if ($LASTEXITCODE -ne 0) { throw 'Latest stable release update failed.' }
           }
