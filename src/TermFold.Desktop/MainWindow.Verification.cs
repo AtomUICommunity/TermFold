@@ -23,6 +23,15 @@ public sealed partial class MainWindow
     /// <summary>Alpha of a palette brush resource, so opacity assertions read the real rendered value.</summary>
     private static int ResourceAlpha(string key) =>
         Application.Current!.Resources[key] is ISolidColorBrush brush ? brush.Color.A : -1;
+    /// <summary>Alpha of AtomUI's drawn window frame, which lies outside this window's own content; -1 when it is missing.</summary>
+    private int WindowFrameAlpha()
+    {
+        Avalonia.Visual root = this;
+        while (Avalonia.VisualTree.VisualExtensions.GetVisualParent(root) is { } parent) root = parent;
+        var frame = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(root).OfType<Border>().FirstOrDefault(b => b.Name == "PART_WindowFrame");
+        return frame is null ? -1 : frame.Background is ISolidColorBrush brush ? brush.Color.A : 0;
+    }
+
     /// <summary>Alpha of the window background itself: 0 means the backdrop material can show through.</summary>
     private int WindowAlpha() => Background is ISolidColorBrush brush ? brush.Color.A : -1;
     // Runs on a real desktop with an isolated host; invoked only by the verification script.
@@ -715,6 +724,9 @@ public sealed partial class MainWindow
                 await Task.Delay(400);
                 if (WindowAlpha() != 0)
                     throw new Exception("A translucent window did not switch its window background to transparent.");
+                // AtomUI paints this frame under the whole window: an opaque one hides every backdrop (AtomUI#579).
+                if (WindowFrameAlpha() != 0)
+                    throw new Exception($"The window frame still covers the backdrop (alpha {WindowFrameAlpha()}).");
                 if (WindowsBackdrop.LastPath is not ("dwm" or "accent" or "accent-failed"))
                     throw new Exception($"The acrylic material was not requested from DWM (path {WindowsBackdrop.LastPath}).");
                 if (TransparencyLevelHint?.Contains(WindowTransparencyLevel.AcrylicBlur) == true)
@@ -742,6 +754,8 @@ public sealed partial class MainWindow
                     throw new Exception("Turning the backdrop off did not make the chrome panels opaque again.");
                 if (WindowAlpha() != 255)
                     throw new Exception("Turning the backdrop off did not restore an opaque window.");
+                if (WindowFrameAlpha() != 255)
+                    throw new Exception($"Turning the backdrop off left the window frame translucent (alpha {WindowFrameAlpha()}).");
                 if (WindowsBackdrop.LastPath != "none")
                     throw new Exception("Turning the backdrop off left a window material active.");
                 _settings.BackdropMaterial = "transparent";

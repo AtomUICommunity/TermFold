@@ -1945,23 +1945,6 @@ public sealed partial class MainWindow : Window
         material == "off" ? [WindowTransparencyLevel.None] : [WindowTransparencyLevel.Transparent];
 
     /// <summary>
-    /// Avalonia 12 draws WindowDrawnDecorations underneath the window content, and AtomUI's theme paints
-    /// its PART_WindowFrame with the opaque Ant Design background (#141414). That layer sat under every
-    /// transparent surface, so no backdrop material could ever show. It lives in the TopLevelHost, outside
-    /// this window's logical tree, so it is cleared here for this window only (dialogs keep their frame).
-    /// </summary>
-    private void ApplyWindowFrameSurface(bool translucent)
-    {
-        Avalonia.Visual root = this;
-        while (Avalonia.VisualTree.VisualExtensions.GetVisualParent(root) is { } parent) root = parent;
-        foreach (var frame in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(root).OfType<Border>().Where(b => b.Name == "PART_WindowFrame"))
-        {
-            if (translucent) frame.Background = Brushes.Transparent;
-            else frame.ClearValue(Border.BackgroundProperty);
-        }
-    }
-
-    /// <summary>
     /// Applies exactly one window material and keeps it in sync with the theme, the opacity and the window
     /// state. The blur is requested from DWM, so it covers whatever is actually behind the window (other
     /// windows included) instead of the wallpaper-only brush the compositor offers.
@@ -1969,7 +1952,6 @@ public sealed partial class MainWindow : Window
     private void ApplyWindowsBackdrop()
     {
         var translucent = Translucent;
-        ApplyWindowFrameSurface(translucent);
         if (!OperatingSystem.IsWindows()) return;
         var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (handle == IntPtr.Zero) return;
