@@ -548,7 +548,7 @@ public sealed partial class MainWindow : Window
         };
         term.UrlClicked += (_, e) => OpenExternalUrl(e.Url);
         term.PathLinkResolver = text => ResolveTerminalPath(session.Id, text);
-        AttachPasteGuard(term);
+        AttachPasteGuard(term, session.Id);
         term.ClipboardTimed += (_, e) => LogClipboardTime(e.Operation.ToString(), e.Elapsed, e.Failed);
         AttachHoverPreview(term, session.Id);
         // Notification sequences (OSC 9, 99, 777) are read by the host, which reports them as the session's
@@ -833,7 +833,7 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrEmpty(text))
         {
             var sending = System.Diagnostics.Stopwatch.StartNew();
-            var asks = _settings.ConfirmMultiLinePaste && !_suppressPasteConfirmation && TerminalPasteGuard.NeedsConfirmation(text);
+            var asks = NeedsPasteConfirmation(sessionId, text);
             await target.PasteTextAsync(text);
             // Not the time the confirmation waited for an answer.
             if (!asks) LogClipboardTime("Paste send", sending.Elapsed);

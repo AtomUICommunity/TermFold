@@ -6,30 +6,39 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Iciclecreek.Terminal;
 using TermFold.Data;
+using TermFold.Protocol;
 using Serilog;
 
 namespace TermFold.Desktop;
 
 public sealed partial class MainWindow
 {
-    private bool _suppressPasteConfirmation;
+    private static readonly PasteConfirmationMutes PasteMutes = new();
 
-    private void AttachPasteGuard(TerminalControl term)
+    private RunningProcess? ProcessOf(string sessionId) =>
+        PasteConfirmationMutes.ProcessOf(_sessions.FirstOrDefault(s => s.Id == sessionId));
+
+    private bool NeedsPasteConfirmation(string sessionId, string text) =>
+        _settings.ConfirmMultiLinePaste
+        && !PasteMutes.IsMuted(ProcessOf(sessionId))
+        && TerminalPasteGuard.NeedsConfirmation(text);
+
+    private void AttachPasteGuard(TerminalControl term, string sessionId)
     {
-        term.PasteRequested += (_, e) => HandlePasteRequested(e);
+        term.PasteRequested += (_, e) => HandlePasteRequested(sessionId, e);
     }
 
-    private void HandlePasteRequested(PasteRequestedEventArgs e)
+    private void HandlePasteRequested(string sessionId, PasteRequestedEventArgs e)
     {
-        if (!_settings.ConfirmMultiLinePaste || _suppressPasteConfirmation) return;
-        if (!TerminalPasteGuard.NeedsConfirmation(e.Text)) return;
+        if (!NeedsPasteConfirmation(sessionId, e.Text)) return;
         var text = e.Text;
+        var process = ProcessOf(sessionId);
         var deferral = e.GetDeferral();
         Dispatcher.UIThread.Post(async () =>
         {
             try
             {
-                if (!await ConfirmPasteAsync(text)) e.Cancel = true;
+                if (!await ConfirmPasteAsync(text, process)) e.Cancel = true;
             }
             catch (Exception ex)
             {
@@ -44,7 +53,7 @@ public sealed partial class MainWindow
         });
     }
 
-    private async Task<bool> ConfirmPasteAsync(string text)
+    private async Task<bool> ConfirmPasteAsync(string text, RunningProcess? process)
     {
         var total = TerminalPasteGuard.LineCount(text);
         var previewLines = TerminalPasteGuard.PreviewLines(text, 10);
@@ -84,7 +93,7 @@ public sealed partial class MainWindow
         var dontAsk = dialog.Check(Localization.Strings.T("Paste.DontAskAgain"), false);
         dialog.Actions(() =>
         {
-            if (dontAsk.IsChecked == true) _suppressPasteConfirmation = true;
+            if (dontAsk.IsChecked == true) PasteMutes.Mute(process);
             return Task.CompletedTask;
         }, Localization.Strings.T("Paste.PasteBtn"));
         return await dialog.ShowDialog<bool>(this);

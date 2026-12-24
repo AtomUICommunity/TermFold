@@ -158,7 +158,8 @@ namespace Iciclecreek.Terminal
             else
             {
                 text = known ?? await TimeClipboardAsync(ClipboardOperation.Paste, () => clipboard.TryGetTextAsync());
-                if (string.IsNullOrEmpty(text))
+                text = TerminalPasteText.Sanitize(text);
+                if (text.Length == 0)
                     return;
             }
 
@@ -203,7 +204,7 @@ namespace Iciclecreek.Terminal
                 return;
             }
 
-            text = request.Text;
+            text = TerminalPasteText.Sanitize(request.Text);
             if (text.Length == 0)
                 return;
 
