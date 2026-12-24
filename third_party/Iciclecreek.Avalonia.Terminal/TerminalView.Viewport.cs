@@ -437,7 +437,7 @@ namespace Iciclecreek.Terminal
             if (end < start)
                 return false;
 
-            _terminal.Selection.StartSelection(0, start, XT.Selection.SelectionMode.Normal);
+            BeginSelection(0, start, XT.Selection.SelectionMode.Normal);
             _terminal.Selection.UpdateSelection(Math.Max(0, _terminal.Cols - 1), end);
             _terminal.Selection.EndSelection();
             InvalidateVisual();

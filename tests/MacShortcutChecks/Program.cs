@@ -20,9 +20,10 @@ foreach (var windows in mac ? new[] { false } : new[] { false, true })
                 throw new Exception($"{display} is bound to both {gestures[(key, mods)]} and {c.Id}");
         }
     }
-    // Ctrl+C copies only with a selection (the terminal passes it on otherwise); nothing else may take a shell key.
+    // Ctrl+C copies only with a selection on Windows/Linux (macOS keeps Ctrl+C exclusively for the shell).
     foreach (var shellKey in new[] { Key.C, Key.D, Key.Z, Key.L })
-        if (gestures.TryGetValue((shellKey, KeyModifiers.Control), out var taker) && taker != "terminal.copy-or-interrupt")
+        if (gestures.TryGetValue((shellKey, KeyModifiers.Control), out var taker)
+            && (mac || taker != "terminal.copy-or-interrupt"))
             throw new Exception($"Shell control sequence Ctrl+{shellKey} intercepted by {taker}");
     foreach (var (text, id) in mac ? new Dictionary<string, string>
     {

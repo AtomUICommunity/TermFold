@@ -130,6 +130,9 @@ public sealed class ShortcutMapTests
         Assert.Equal([new KeyChord(Key.Q, cmd)], Of(true, false, "window.quit"));
         Assert.Equal([new KeyChord(Key.D4, cmd), new KeyChord(Key.NumPad4, cmd)], Of(true, false, "workspace.go-4"));
         Assert.Equal([new KeyChord(Key.F, cmd | Ctrl)], Of(true, false, "window.fullscreen"));
+        Assert.Empty(Of(true, false, "terminal.copy-or-interrupt"));
+        Assert.Equal([new KeyChord(Key.C, Ctrl)], Of(false, true, "terminal.copy-or-interrupt"));
+        Assert.Equal([new KeyChord(Key.C, Ctrl)], Of(false, false, "terminal.copy-or-interrupt"));
     }
 
     [StandardKeysTheory]

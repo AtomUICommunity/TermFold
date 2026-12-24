@@ -607,7 +607,7 @@ namespace Iciclecreek.Terminal
                 // Boundaries → the inclusive run of cells between them.
                 int first = Math.Min(anchor, _kbSelFocus);
                 int last = Math.Max(anchor, _kbSelFocus) - 1;
-                _terminal.Selection.StartSelection(first % cols, first / cols, XT.Selection.SelectionMode.Normal);
+                BeginSelection(first % cols, first / cols, XT.Selection.SelectionMode.Normal);
                 _terminal.Selection.UpdateSelection(last % cols, last / cols);
                 _terminal.Selection.EndSelection();
             }
@@ -667,7 +667,7 @@ namespace Iciclecreek.Terminal
             _kbSelFocus = start;
             _kbSelWholeInput = true;
 
-            _terminal.Selection.StartSelection(start % cols, start / cols, XT.Selection.SelectionMode.Normal);
+            BeginSelection(start % cols, start / cols, XT.Selection.SelectionMode.Normal);
             _terminal.Selection.UpdateSelection((end - 1) % cols, (end - 1) / cols);
             _terminal.Selection.EndSelection();
             RequestPaint();
@@ -699,6 +699,13 @@ namespace Iciclecreek.Terminal
         {
             RefreshHoverForModifierKey(e, pressed: false);
 
+            if (_hostHeldKeys.Remove(e.PhysicalKey, e.Key))
+            {
+                _win32RecordSentForThisStroke = false;
+                e.Handled = true;
+                return;
+            }
+
             // Only process input if this terminal has focus
             if (!IsFocused)
             {
@@ -719,7 +726,7 @@ namespace Iciclecreek.Terminal
             // saw, not new input. That is KAM's ordinary use -- read a key, lock while acting on it --
             // and dropping the release leaves the application believing the key is still held.
             var key = (e.PhysicalKey, e.Key);
-            if (IsKeyboardLocked && !_keysHeld.Contains(key) && !_win32KeysDown.Contains(key))
+            if (IsKeyboardLocked && !_keysHeld.Contains(key) && !_win32KeysDown.Contains(e.PhysicalKey, e.Key))
             {
                 _win32RecordSentForThisStroke = false;
                 return;
@@ -733,7 +740,11 @@ namespace Iciclecreek.Terminal
 
                 if (useWin32Format)
                 {
-                    _win32KeysDown.Remove(key);
+                    if (!_win32KeysDown.Remove(e.PhysicalKey, e.Key))
+                    {
+                        e.Handled = true;   // the host used the press; the release is the host's too
+                        return;
+                    }
                     var sequence = GenerateWin32InputSequence(e, isKeyDown: false);
                     if (!string.IsNullOrEmpty(sequence))
                     {
@@ -806,6 +817,7 @@ namespace Iciclecreek.Terminal
             // stay in the set for ever -- so the next real press of it would report as a repeat.
             _keysHeld.Clear();
             _win32KeysDown.Clear();
+            _hostHeldKeys.Clear();
 
             Debug.WriteLine($"[TerminalView] OnLostFocus");
 

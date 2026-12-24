@@ -3235,6 +3235,12 @@ namespace Iciclecreek.Terminal
                 return;
             }
 
+            if (_hostHeldKeys.Contains(e.PhysicalKey, e.Key))
+            {
+                e.Handled = true;   // auto-repeat of a press the copy already used
+                return;
+            }
+
             // When the process has exited, stop eating keyboard input so that Avalonia's
             // normal focus navigation (Tab/Shift+Tab etc.) works again.  We still handle
             // the copy shortcut so the user can copy terminal output after a run.
@@ -3312,22 +3318,35 @@ namespace Iciclecreek.Terminal
                         return;
                     }
 
-                    // Copy leaves the selection in place, the way every other application does: copying is
-                    // not a destructive act, and a selection you can no longer see is one you cannot copy
-                    // again, extend, or replace. Without a selection the key is the program's (Ctrl+C: SIGINT).
-                    if ((table.Copy.Matches(e) || table.CopyOrInterrupt.Matches(e)) && _terminal.Selection.HasSelection)
+                    bool interruptKey = table.CopyOrInterrupt.Matches(e);
+                    bool copyKey = table.Copy.Matches(e);
+                    if (interruptKey || copyKey)
                     {
-                        e.Handled = true;
-                        await TryClipboardGestureAsync(ClipboardOperation.Copy, CopyAsync);
-                        RequestPaint();
-                        return;
-                    }
+                        bool has = _terminal.Selection.HasSelection;
+                        bool blank = has && string.IsNullOrWhiteSpace(_terminal.Selection.GetSelectionText());
+                        var action = CopyKeyRouting.Decide(interruptKey, copyKey, has, blank);
+                        if (action != CopyKeyAction.PassThrough)
+                        {
+                            e.Handled = true;   // before any await
+                            if (action is CopyKeyAction.CopyAndClear or CopyKeyAction.ClearOnly
+                                && (e.KeyModifiers & KeyModifiers.Meta) == 0)
+                                _hostHeldKeys.Add(e.PhysicalKey, e.Key);
 
-                    // A Cmd copy without a selection is a no-op, as on macOS everywhere: it must not type a "c".
-                    if (IsMacOS && e.KeyModifiers == KeyModifiers.Meta && table.Copy.Matches(e))
-                    {
-                        e.Handled = true;
-                        return;
+                            if (action == CopyKeyAction.ClearOnly)
+                            {
+                                ClearSelectionAndAnchor();
+                            }
+                            else if (action is CopyKeyAction.CopyAndClear or CopyKeyAction.CopyAndKeep)
+                            {
+                                int generation = _selectionGeneration;
+                                bool copied = false;
+                                await TryClipboardGestureAsync(ClipboardOperation.Copy, async () => copied = await CopyAsync());
+                                if (action == CopyKeyAction.CopyAndClear && copied && generation == _selectionGeneration && !_isSelecting)
+                                    ClearSelectionAndAnchor();
+                                RequestPaint();
+                            }
+                            return;
+                        }
                     }
 
                     // When plain Ctrl+V or Ctrl+X pastes or cuts, Shift carries what the unshifted chord used to
@@ -3535,7 +3554,7 @@ namespace Iciclecreek.Terminal
                         if (e.Key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
                                           or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin))
                             _win32RecordSentForThisStroke = true;
-                        _win32KeysDown.Add((e.PhysicalKey, e.Key));
+                        _win32KeysDown.Add(e.PhysicalKey, e.Key);
 
                         await SendToPtyAsync(toSend).ConfigureAwait(false);
                         return;
@@ -4005,9 +4024,32 @@ namespace Iciclecreek.Terminal
         /// <summary>
         /// The keys whose Win32 key-down record has gone out and whose key-up has not, so a release
         /// arriving under a locked keyboard can tell whether it finishes a keystroke the process
-        /// already saw. Same keying as <see cref="_keysHeld"/>.
+        /// already saw, and a host-consumed press does not emit an orphan release.
         /// </summary>
-        private readonly HashSet<(PhysicalKey Physical, Key Logical)> _win32KeysDown = new();
+        private readonly HeldKeySet _win32KeysDown = new();
+
+        /// <summary>
+        /// Keys consumed by host copy gestures whose release has not arrived yet, so holding Ctrl+C
+        /// after copying does not auto-repeat into an interrupt.
+        /// </summary>
+        private readonly HeldKeySet _hostHeldKeys = new();
+
+        /// <summary>Incremented each time a new selection starts so an async copy only clears its own.</summary>
+        private int _selectionGeneration;
+
+        private void BeginSelection(int col, int row, XT.Selection.SelectionMode mode)
+        {
+            _selectionGeneration++;
+            _terminal.Selection.StartSelection(col, row, mode);
+        }
+
+        private void ClearSelectionAndAnchor()
+        {
+            _terminal.Selection.ClearSelection();
+            _kbSelAnchor = null;
+            _kbSelWholeInput = false;
+            RequestPaint();
+        }
 
         /// <summary>
         /// Whether the Win32 path has already reported the keystroke now in flight.

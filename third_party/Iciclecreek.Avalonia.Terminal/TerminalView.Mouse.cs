@@ -149,7 +149,7 @@ namespace Iciclecreek.Terminal
                     {
                         // Word / line select, or ShowCaretOnClick=true — start immediately.
                         int viewportRow = row;
-                        _terminal.Selection.StartSelection(col, viewportRow, mode);
+                        BeginSelection(col, viewportRow, mode);
                         _isSelecting = true;
                         _pendingSelectionStart = null;
                         RequestPaint();
@@ -301,7 +301,7 @@ namespace Iciclecreek.Terminal
                         // names the same content it named at the press, however far the view has
                         // scrolled since.
                         var anchorRow = _pendingSelectionStart.Value.Row - _terminal.Buffer.ViewportY;
-                        _terminal.Selection.StartSelection(_pendingSelectionStart.Value.Col, anchorRow,
+                        BeginSelection(_pendingSelectionStart.Value.Col, anchorRow,
                                                            XT.Selection.SelectionMode.Normal);
                         _pendingSelectionStart = null;
                     }

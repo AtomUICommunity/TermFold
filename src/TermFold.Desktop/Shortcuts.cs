@@ -141,6 +141,7 @@ internal static class ShortcutMap
             "attention.next" => c with { Key = Key.U, Modifiers = cmd | Shift },
             // The clipboard lives on Cmd; the Ctrl+Shift chords stay as the second key, no shell binds them.
             "terminal.copy" => c with { Modifiers = cmd, Alternates = [C(Key.C, Ctrl | Shift)] },
+            "terminal.copy-or-interrupt" => c with { UnboundByDefault = true },
             "terminal.paste" => c with { Modifiers = cmd, Alternates = [C(Key.V, Ctrl | Shift)] },
             "terminal.cut" => c with { Modifiers = cmd, UnboundByDefault = false },
             "terminal.select-input" => c with { Modifiers = cmd, Alternates = [C(Key.A, Ctrl | Shift)] },

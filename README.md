@@ -97,7 +97,7 @@ termfold new --split . --dir down -- npm run dev
 
 ### Keyboard Shortcuts
 
-Default Windows / Linux bindings. **Every key is rebindable** in Settings → Customize Shortcuts: a command can have several keys or none, including copy / paste / select-input inside the terminal, the workspace jumps, and the Enter / Ctrl+Enter / Esc keys of an exited pane; every key hint in the interface follows your bindings. Plain `Ctrl+V` / `Ctrl+A` / `Ctrl+X` are desktop defaults on Windows only and stand aside for full-screen programs such as vim. On macOS, use `⇧⌘P` for the command palette, `⌘T` for a new terminal, and `⌘D` / `⇧⌘D` for splits while `⌃C` remains available to the shell — see [macOS Keyboard Guide](docs/macos-keyboard.md) and [Terminal Keyboard Comparison](docs/terminal-keyboard-comparison.md).
+Default Windows / Linux bindings. **Every key is rebindable** in Settings → Customize Shortcuts: a command can have several keys or none, including copy / paste / select-input inside the terminal, the workspace jumps, and the Enter / Ctrl+Enter / Esc keys of an exited pane; every key hint in the interface follows your bindings. Plain `Ctrl+V` / `Ctrl+A` / `Ctrl+X` are desktop defaults on Windows only. `Ctrl+A` and `Ctrl+X` stand aside for full-screen programs such as vim; `Ctrl+V` always pastes, so remove that key from Paste if you want vim to receive it (`Ctrl+Shift+V` still pastes). On macOS, use `⇧⌘P` for the command palette, `⌘T` for a new terminal, and `⌘D` / `⇧⌘D` for splits while `⌃C` remains available to the shell — see [macOS Keyboard Guide](docs/macos-keyboard.md) and [Terminal Keyboard Comparison](docs/terminal-keyboard-comparison.md).
 
 | Shortcut | Action |
 | --- | --- |
@@ -231,7 +231,7 @@ termfold new --split . --dir down -- npm run dev
 
 ### 默认快捷键
 
-下表为 Windows / Linux 默认键位。**所有快捷键都可在「设置 → 自定义快捷键」中修改**：一个命令可以绑定多个键，也可以一个都不绑；终端内的复制 / 粘贴 / 选中命令行、工作区跳转、已退出窗格的 Enter / Ctrl+Enter / Esc 都包括在内，界面上所有按键提示都跟随你的设置。单独的 `Ctrl+V` / `Ctrl+A` / `Ctrl+X` 只在 Windows 上默认启用，并在 vim 等全屏程序中让给程序。macOS 默认使用 `⇧⌘P` 命令面板、`⌘T` 新建终端、`⌘D` / `⇧⌘D` 分屏，`⌃C` 完整保留给 Shell，详见 [macOS 键位指南](docs/macos-keyboard.md) 与 [终端键盘对照](docs/terminal-keyboard-comparison.md)。
+下表为 Windows / Linux 默认键位。**所有快捷键都可在「设置 → 自定义快捷键」中修改**：一个命令可以绑定多个键，也可以一个都不绑；终端内的复制 / 粘贴 / 选中命令行、工作区跳转、已退出窗格的 Enter / Ctrl+Enter / Esc 都包括在内，界面上所有按键提示都跟随你的设置。单独的 `Ctrl+V` / `Ctrl+A` / `Ctrl+X` 只在 Windows 上默认启用。`Ctrl+A` / `Ctrl+X` 在 vim 等全屏程序中让给程序；`Ctrl+V` 始终由 TermFold 粘贴，如需让 vim 收到它，可在「粘贴」中移除该键，仍可用 `Ctrl+Shift+V` 粘贴。macOS 默认使用 `⇧⌘P` 命令面板、`⌘T` 新建终端、`⌘D` / `⇧⌘D` 分屏，`⌃C` 完整保留给 Shell，详见 [macOS 键位指南](docs/macos-keyboard.md) 与 [终端键盘对照](docs/terminal-keyboard-comparison.md)。
 
 | 快捷键 | 功能 |
 | --- | --- |
