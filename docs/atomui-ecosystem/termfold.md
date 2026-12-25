@@ -19,6 +19,7 @@
 > 您好，申请收录 TermFold。项目已在 AtomUICommunity 组织下开源，界面使用 AtomUI 6.4.0，当前版本 0.3.4。
 > 建议标签：终端、AI Agent、MCP、SSH、Avalonia、AtomUI、NativeAOT。
 > 封面图（1600×900）：https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/cover.png
+> 繁体中文与英文正文：https://github.com/AtomUICommunity/TermFold/tree/main/docs/atomui-ecosystem（termfold.zh-TW.md、termfold.en.md，均配对应语言截图）
 > 简介中的截图以外链引用，原图在仓库 docs/atomui-ecosystem/images 目录，可直接转存。感谢审核！
 
 ## 项目简介
@@ -49,25 +50,31 @@ TermFold 是一个为并行任务和 AI 编程 Agent 设计的桌面终端工作
 
 *图 1：三个会话并排运行，等待确认的发布脚本出现在侧边栏「需要你」中。*
 
+工作区多了以后，按住 `Ctrl` 再按 `Tab` 会弹出切换卡片，最近用过的排在前面。每张卡片画出该工作区的分屏布局，列出其中的终端，等待处理的会话用橙色标记；松开 `Ctrl` 即切换，按 `↑` / `↓` 还能换到其他项目。
+
+![工作区切换卡片](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/05-workspace-switcher.png)
+
+*图 2：按住 `Ctrl+Tab` 预览每个工作区的布局与状态，不用逐个切过去找。*
+
 点击状态栏的分支名，右侧滑出 Git 审阅抽屉。看完改动可以直接暂存、提交，或把 Diff 发给正在运行的 Agent。
 
 ![Git Diff 审阅](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/02-git-review.png)
 
-*图 2：不离开终端就能查看 Diff、暂存和提交。*
+*图 3：不离开终端就能查看 Diff、暂存和提交。*
 
 常用操作都在命令面板里。输入 `!` 查看待处理会话，`#` 查找命令模板，`>` 搜索历史命令。
 
-键位贴近 Windows Terminal 的习惯：`Ctrl+Shift+P` 打开命令面板，`Alt+Shift++` / `Alt+Shift+-` 分屏，`Ctrl+Tab` 预览并切换工作区，`Ctrl+K` 用自然语言生成命令。所有快捷键都可以自定义，macOS 使用对应的 `⌘` 键位，完整列表见仓库 README。
+键位贴近 Windows Terminal 的习惯：`Ctrl+Shift+P` 打开命令面板，`Alt+Shift++` / `Alt+Shift+-` 分屏，`Ctrl+K` 用自然语言生成命令。所有快捷键都可以自定义，macOS 使用对应的 `⌘` 键位，完整列表见仓库 README。
 
 ![命令面板](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/03-command-palette.png)
 
-*图 3：命令面板集中了分屏、新建终端、搜索和会话操作。*
+*图 4：命令面板集中了分屏、新建终端、搜索和会话操作。*
 
 界面提供 5 套配色，深色与浅色随时切换，终端配色会一起变化。
 
 ![浅色主题](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/04-light-theme.png)
 
-*图 4：同一工作区在浅色主题下的显示。*
+*图 5：同一工作区在浅色主题下的显示。*
 
 ## 工作方式
 
