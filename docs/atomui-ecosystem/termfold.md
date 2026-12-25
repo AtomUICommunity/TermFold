@@ -10,7 +10,7 @@
 | 仓库地址 | https://github.com/AtomUICommunity/TermFold |
 | 官网/演示地址 | 留空 |
 | 公司名称 | 留空 |
-| 申请人 | yuexiaobai |
+| 申请人 | yuechangyue |
 | 联系方式 | 提交时填写，不写入仓库 |
 | 项目简介 | 粘贴下方「项目简介」分隔线之后的全部 Markdown |
 
