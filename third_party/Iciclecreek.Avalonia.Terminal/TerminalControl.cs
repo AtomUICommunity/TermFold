@@ -1053,6 +1053,7 @@ namespace Iciclecreek.Terminal
             if (_scrollBar != null)
             {
                 _scrollBar.Scroll -= OnScrollBarScroll;
+                _scrollBar.SizeChanged -= OnScrollBarSizeChanged;
             }
 
             if (_terminalView != null)
@@ -1086,6 +1087,7 @@ namespace Iciclecreek.Terminal
             if (_scrollBar != null && _terminalView != null)
             {
                 _scrollBar.Scroll += OnScrollBarScroll;
+                _scrollBar.SizeChanged += OnScrollBarSizeChanged;
             }
 
             if (_terminalView != null)
@@ -1296,6 +1298,22 @@ namespace Iciclecreek.Terminal
             _scrollBar.Maximum = 0;
             _scrollBar.Value = 0;
             _scrollBar.IsEnabled = false;
+        }
+
+        /// <summary>
+        /// Hold the scrollbar's column at the widest the bar has been.
+        /// </summary>
+        /// <remarks>
+        /// Keeping the bar in the layout is not enough when its theme takes the width from the thumb alone, as
+        /// AtomUI's does: with nothing to scroll the thumb goes and the column collapses with it. A program that
+        /// erases the scrollback and prints its transcript again whenever the width changes (Antigravity CLI)
+        /// then never settles: the erase widens the terminal, the reprint narrows it, and each is a resize that
+        /// starts the next reprint. The width is read from the bar, so any theme and density keeps its own.
+        /// </remarks>
+        private void OnScrollBarSizeChanged(object? sender, SizeChangedEventArgs e)
+        {
+            if (sender is ScrollBar bar && e.NewSize.Width > bar.MinWidth)
+                bar.MinWidth = e.NewSize.Width;
         }
 
         /// <inheritdoc cref="TerminalView.ShellStateChanged"/>
