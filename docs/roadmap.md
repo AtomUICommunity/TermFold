@@ -1,6 +1,6 @@
 # TermFold 版本与交付规划
 
-当前源码版本：**0.3.4**（基于 .NET 10 / Avalonia 12.2.2 / AtomUI 6.4.0，已完成多窗口拆窗、OSC 133 命令块、Git Diff 抽屉与 Worktree Merge/Rebase/PR 闭环、SSH/SFTP 在线编辑回传与跨平台子进程 SSH 检测、`Ctrl+K` 行内 AI 命令浮条、`OSC 9;4` 窗格进度条、原生 Win32 通知点击直达、`termfold mcp` stdio 服务及 Claude/Codex/Gemini CLI Hook 集成，见 [version.json](../version.json) 与 [CHANGELOG.md](../CHANGELOG.md)）。具体待办与工程质量追踪以 [优化执行清单](optimization-backlog.md) 为准。
+当前源码版本：**0.3.5-preview.1**（基于 .NET 10 / Avalonia 12.2.2 / AtomUI 6.4.0，已完成多窗口拆窗、OSC 133 命令块、Git Diff 抽屉与 Worktree Merge/Rebase/PR 闭环、SSH/SFTP 在线编辑回传与跨平台子进程 SSH 检测、`Ctrl+K` 行内 AI 命令浮条、`OSC 9;4` 窗格进度条、原生 Win32 通知点击直达、`termfold mcp` stdio 服务及 Claude/Codex/Gemini CLI Hook 集成，见 [version.json](../version.json) 与 [CHANGELOG.md](../CHANGELOG.md)）。具体待办与工程质量追踪以 [优化执行清单](optimization-backlog.md) 为准。
 
 ## 版本递增规则
 

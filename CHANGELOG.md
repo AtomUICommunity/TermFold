@@ -4,6 +4,9 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.5-preview.1 - 2026-12-26
+- Fixed the whole conversation being cleared and printed again over and over in Antigravity CLI, for example after closing `/usage` with `Esc`: the scrollbar no longer changes the terminal width when it appears or disappears.
+
 ## 0.3.4 - 2026-12-24
 - Recently used workspaces stay loaded, so switching back shows their terminals at once. Set how many to keep in Settings > Terminal; each one uses more memory.
 - Fixed a terminal that could stop updating for good after a lot of output, and `Ctrl+Enter` / `Shift+Enter` in Claude Code, Codex and Gemini CLI on Windows. Finish your tasks and quit TermFold before upgrading so the background host is replaced.
