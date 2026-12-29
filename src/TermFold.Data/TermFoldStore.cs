@@ -308,6 +308,8 @@ public sealed class TermFoldStore : IProjectStore
     public async Task ExportAsync(string path, CancellationToken cancellationToken = default)
     {
         var snapshot = LoadSnapshot();
+        // The exported file is plain JSON that people move around and share; the key never leaves this machine.
+        snapshot.Settings.AiApiKey = "";
         var fullPath = Path.GetFullPath(path);
         if (StringComparer.OrdinalIgnoreCase.Equals(fullPath, DatabasePath) ||
             StringComparer.OrdinalIgnoreCase.Equals(fullPath, DatabasePath + "-wal") ||
@@ -335,6 +337,8 @@ public sealed class TermFoldStore : IProjectStore
         using var tx = db.BeginTransaction();
         if (replace)
         {
+            // Exports carry no key, so keep the one configured here; one found in an older file is ignored.
+            snapshot.Settings.AiApiKey = ReadOne<AppSettings>(db, tx, "settings")?.AiApiKey ?? "";
             using var clear = db.CreateCommand();
             clear.Transaction = tx;
             clear.CommandText = "DELETE FROM documents;";

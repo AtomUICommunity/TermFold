@@ -120,6 +120,42 @@ public sealed class AiCommandServiceTests
     }
 
     [Fact]
+    public async Task Full_configuration_export_omits_ai_api_key_and_import_keeps_the_local_one()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "termfold-export-key-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var source = new TermFoldStore(Path.Combine(root, "source"));
+            source.SaveSettings(new AppSettings { AiApiKey = "sk-source-secret", AiModel = "deepseek-chat" });
+            var path = Path.Combine(root, "termfold.json");
+            await source.ExportAsync(path);
+            var json = await File.ReadAllTextAsync(path);
+            Assert.DoesNotContain("sk-source-secret", json);
+            Assert.Contains("deepseek-chat", json);
+            Assert.Equal("sk-source-secret", source.LoadSettings().AiApiKey);
+
+            var target = new TermFoldStore(Path.Combine(root, "target"));
+            target.SaveSettings(new AppSettings { AiApiKey = "sk-local-secret" });
+            await target.ImportAsync(path, replace: true);
+            Assert.Equal("sk-local-secret", target.LoadSettings().AiApiKey);
+            Assert.Equal("deepseek-chat", target.LoadSettings().AiModel);
+
+            // Files written by earlier versions still contain a key.
+            var snapshot = source.LoadSnapshot();
+            Assert.Equal("sk-source-secret", snapshot.Settings.AiApiKey);
+            var oldPath = Path.Combine(root, "old.json");
+            await File.WriteAllTextAsync(oldPath, JsonSerializer.Serialize(snapshot, DataJsonContext.Instance.TermFoldSnapshot));
+            await target.ImportAsync(oldPath, replace: true);
+            Assert.Equal("sk-local-secret", target.LoadSettings().AiApiKey);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Ai_chat_dtos_round_trip_through_source_generated_context()
     {
         Assert.NotNull(DataJsonContext.Instance.GetTypeInfo(typeof(AiChatRequest)));
