@@ -10,8 +10,7 @@ internal static class UpdateInstallerVerification
         var install = Path.Combine(workspace, "install");
         Directory.CreateDirectory(install);
         File.WriteAllText(Path.Combine(install, "TermFold.exe"), "old-build");
-        File.WriteAllText(Path.Combine(install, "unins000.exe"), "uninstaller");
-        File.WriteAllText(Path.Combine(install, "unins000.dat"), "uninstaller-data");
+        File.WriteAllText(Path.Combine(install, "uninstall.exe"), "uninstaller");
 
         var payload = Path.Combine(workspace, "payload.zip");
         using (var archive = ZipFile.Open(payload, ZipArchiveMode.Create))
@@ -52,8 +51,8 @@ internal static class UpdateInstallerVerification
         var backup = Path.Combine(workspace, "backup");
         UpdateInstaller.Swap(install, staging, backup);
         check(File.ReadAllText(Path.Combine(install, "TermFold.exe")) == "new-build", "update swap installs the staged build");
-        check(File.Exists(Path.Combine(install, "unins000.exe")) && File.Exists(Path.Combine(install, "unins000.dat")),
-            "update swap preserves the Inno uninstaller files");
+        check(File.ReadAllText(Path.Combine(install, "uninstall.exe")) == "uninstaller",
+            "update swap preserves the uninstaller");
         check(File.ReadAllText(Path.Combine(backup, "TermFold.exe")) == "old-build",
             "update swap keeps the previous build for rollback");
 

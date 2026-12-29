@@ -26,7 +26,6 @@ internal static class SetupEngine
         await WindowsIntegration.WaitForExitAsync(installDir, cancellationToken);
 
         Report(SetupStrings.T("Step.Preparing"), 0.14);
-        WindowsIntegration.CleanupLegacyInnoSetup(installDir);
 
         Report(SetupStrings.T("Step.Extracting"), 0.20);
         PayloadReader.ExtractTarBrotli(

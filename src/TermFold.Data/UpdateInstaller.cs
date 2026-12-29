@@ -137,7 +137,7 @@ public static class UpdateInstaller
 
     /// <summary>
     /// Swaps the staged build into place: the current installation is renamed aside, the staged build
-    /// takes its place, and Inno's uninstaller files are carried over so the entry in "Apps" keeps
+    /// takes its place, and the uninstaller is carried over so the entry in "Apps" keeps
     /// working. Any failure restores the previous installation.
     /// </summary>
     public static void Swap(string installDirectory, string stagingDirectory, string backupDirectory)
@@ -249,17 +249,17 @@ public static class UpdateInstaller
         CopyDirectory(source, destination);
     }
 
-    /// <summary>Copies "unins*" from the previous installation into the new one.</summary>
-    public static int PreserveUninstaller(string backupDirectory, string installDirectory)
+    /// <summary>
+    /// Copies uninstall.exe from the previous installation into the new one: TermFold.Setup writes it at
+    /// install time, so an update payload does not contain it.
+    /// </summary>
+    private static void PreserveUninstaller(string backupDirectory, string installDirectory)
     {
-        var copied = 0;
-        foreach (var file in Directory.EnumerateFiles(backupDirectory, "unins*", SearchOption.TopDirectoryOnly))
+        var uninstaller = Path.Combine(backupDirectory, "uninstall.exe");
+        if (File.Exists(uninstaller))
         {
-            var target = Path.Combine(installDirectory, Path.GetFileName(file));
-            File.Copy(file, target, overwrite: true);
-            copied++;
+            File.Copy(uninstaller, Path.Combine(installDirectory, "uninstall.exe"), overwrite: true);
         }
-        return copied;
     }
 
     /// <summary>Deletes staged/backup directories left behind by earlier updates, keeping the active one.</summary>

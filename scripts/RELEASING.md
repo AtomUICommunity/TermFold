@@ -2,7 +2,7 @@
 
 版本唯一来源为根目录 `version.json`。正式版本使用 `X.Y.Z`，预览版本使用 `X.Y.Z-preview.N`；提交的 tag 必须逐字等于 `v` 加版本号。`Directory.Build.props` 将其写入程序集版本信息，不依赖 git describe。PR 在 Windows、Ubuntu 24.04、macOS（arm64 与 x64）执行构建、Data Verification、Session Smoke 与自包含发布，并在 Arch、Fedora、Debian、AlmaLinux 容器内复用同一份 linux-x64 产物跑 Data Verification 与 Session Smoke。
 
-在审阅并提交版本变更后，维护者自行推送版本 tag，即触发 `release.yml`。工作流构建 Windows x64 Inno Setup 安装器、Linux x64 的 deb/rpm/pacman(`.pkg.tar.zst`)/tar.gz、macOS 的 `.app`+`.dmg`+tar.gz（arm64 与 x64），每个包附带 SHA256；版本发布包含全部安装产物以及 JSON 清单。当前矩阵发布 x64 与 osx-arm64，脚本保留 arm64 参数以供原生 ARM runner 扩展。
+在审阅并提交版本变更后，维护者自行推送版本 tag，即触发 `release.yml`。工作流构建 Windows x64 单文件安装器（`TermFold.Setup`）、Linux x64 的 deb/rpm/pacman(`.pkg.tar.zst`)/tar.gz、macOS 的 `.app`+`.dmg`+tar.gz（arm64 与 x64），每个包附带 SHA256；版本发布包含全部安装产物以及 JSON 清单。当前矩阵发布 x64 与 osx-arm64，脚本保留 arm64 参数以供原生 ARM runner 扩展。
 
 ```powershell
 ./scripts/get-version.ps1
@@ -11,17 +11,15 @@
 ./scripts/package.ps1 -Runtime osx-arm64
 # 已有完整发布目录时，仅打包（须在对应操作系统运行）
 ./scripts/package.ps1 -Runtime linux-x64 -SkipPublish
-# 自定义本机 Inno Setup 编译器
-./scripts/package.ps1 -Runtime win-x64 -InnoCompiler C:/Tools/InnoSetup/ISCC.exe
 ```
 
 最终包统一输出到 `artifacts/releases/<version>/packages/`，不再写入旧的 `artifacts/packages/`。`create-channel-manifest.ps1` 默认读取同一版本目录；GitHub Actions 上传、下载、生成清单和发布步骤均遵循该路径。完整目录约定及每版内容见 [版本规划](../docs/roadmap.md)。
 
-Windows 安装器向导提供英语与简体中文（`en`、`zh-CN`），按系统 UI 语言预选并可在首屏切换，卸载程序沿用安装时选择的语言；英语取自 Inno Setup 自带 `Default.isl`，简体中文因发布的编译器并不内置（干净的 6.7.4 安装里 29 个语言文件没有任何中文）而放在 `scripts/languages/`，来源与刷新方式见该目录 README，发布工作流把编译器固定为 6.7.4。繁体中文暂不提供：jrsoftware 的繁体翻译只存在于未发布的编译器源码里，已发布的 6.7.x 会因消息集不匹配而拒绝编译，所以安装向导暂缺 `zh-TW`（应用界面本身仍完整支持繁中）。`package.ps1` 会依次尝试 `-InnoCompiler`、`Program Files (x86)`、`Program Files` 与 winget 的每用户安装路径（`%LOCALAPPDATA%\Programs\Inno Setup 6`），最后才退回 PATH 上的 choco shim；本地无管理员权限安装 Inno Setup 时也能直接打包。
+Windows 安装器是仓库自带的 `src/TermFold.Setup`（Native AOT）：`package.ps1` 先发布它，再把压缩后的应用目录附加到 exe 末尾，并用 `--verify-payload` 校验，不需要额外的安装器编译工具。界面提供英语、简体中文和繁体中文，按系统语言预选并可随时切换，文案在 `SetupStrings.cs`。安装时会在目录内写入 `uninstall.exe`，应用自更新时会保留它。
 
 当前源码版本为 `0.1.0-preview.8`，打包输出到 `artifacts/releases/0.1.0-preview.8/packages/`；`0.1.0-preview.7` 及更早的交付保留。不要用 `final`、`refresh`、`r2/r3` 代替版本号。
 
-Windows 安装/卸载会检测当前安装路径下的 SessionHost；有运行中后台时先确认结束会话，静默模式停止操作并要求用户先关闭。新版发布目录包含 `host/shutdown-supported`，安装器优先调用 `TermFold.exe --shutdown-host` 等待 PTY 和后台退出；旧预览版仅对匹配安装路径的后台 PID 使用进程树结束。自定义数据目录的后台也受进程路径检测保护；请先关闭其会话再升级。钩子已通过 Inno 编译，干净机器上的安装/升级/卸载仍需发布验收。
+Windows 安装/卸载会检测当前安装路径下仍在运行的 TermFold 与 SessionHost：界面模式提示重试或取消，静默模式（`--silent`）以退出码 1 结束，不会主动终止会话。请先选择「退出 TermFold」或运行 `TermFold.exe --shutdown-host` 再升级。`scripts/verify-installer.ps1` 在离线 Windows Sandbox 中验证安装、升级与卸载。
 
 Linux deb 内版本把 `-preview.N` 转为 `~preview.N`，符合 Debian 预览版早于正式版的排序；rpm 用 `Release: 0.preview.N`、pacman 用 `pkgver: X.Y.Z-0.preview.N`（正式版为 `X.Y.Z-1`）表达同一顺序。Linux portable tar 使用与 deb 相同的已修复执行权限目录。Windows 使用每用户安装路径，不自动运行安装器。
 

@@ -41,6 +41,5 @@ Copy-Item (Join-Path $root 'LICENSE') $output
 Copy-Item (Join-Path $root 'COPYING') $output
 New-Item -ItemType Directory -Force (Join-Path $output 'licenses') | Out-Null
 Copy-Item (Join-Path $root 'licenses/AtomUI-LICENSE.txt') (Join-Path $output 'licenses')
-Set-Content -LiteralPath (Join-Path $output 'host/shutdown-supported') -Value '1' -Encoding ascii
 Write-Host "Published: $output"
 Write-Host "Run the package on the target OS; Linux and macOS NativeAOT must be published on the matching OS."

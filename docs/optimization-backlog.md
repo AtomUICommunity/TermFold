@@ -361,15 +361,15 @@ remediation-plan.md            历史问题清单（P0–P3，部分已并入本
 - **目标**：让用户安装或解压 TermFold Desktop 后即可直接在终端中运行 `termfold list` / `termfold integration install`，无需手动构建 `TermFold.Cli`。
 - **现状与问题**：
   - [TermFold.Desktop.csproj](../src/TermFold.Desktop/TermFold.Desktop.csproj) 的 `CopySessionHost` / `PublishSessionHost` 与 [publish.ps1](../scripts/publish.ps1) 目前仅随主程序打包 `TermFold.SessionHost`，未包含 [TermFold.Cli.csproj](../src/TermFold.Cli/TermFold.Cli.csproj)。
-  - 安装包脚本 [installer.iss](../scripts/installer.iss) 未写入 CLI 到 `PATH` 的选项，非安装版（便携包）用户也没有图形化注册入口。
+  - 安装包脚本 `installer.iss`（已由 [TermFold.Setup](../src/TermFold.Setup) 取代）未写入 CLI 到 `PATH` 的选项，非安装版（便携包）用户也没有图形化注册入口。
 - **改动文件**：
   - [src/TermFold.Desktop/TermFold.Desktop.csproj](../src/TermFold.Desktop/TermFold.Desktop.csproj)
   - [scripts/publish.ps1](../scripts/publish.ps1)
-  - [scripts/installer.iss](../scripts/installer.iss)
+  - [src/TermFold.Setup](../src/TermFold.Setup)
   - [src/TermFold.Desktop/MainWindow.Settings.cs](../src/TermFold.Desktop/MainWindow.Settings.cs) 与 `Strings.cs`
 - **分步实现方案**：
   1. **MSBuild 与发布脚本联动**：在 `TermFold.Desktop.csproj` 参照 `PublishSessionHost` 增加 `PublishCli` Target，并在 `scripts/publish.ps1` 发布 `TermFold.Cli`（生成 `termfold.exe` / `termfold` 到桌面发布根目录或 `cli/` 子目录，注意共享依赖去重以控制包体积）。
-  2. **安装器 PATH 选项**：在 `scripts/installer.iss` 的 `[Tasks]` 增加默认勾选的 `addtopath` 任务，安装时写入 `HKCU\Environment\Path` 并发送 `WM_SETTINGCHANGE` 广播，卸载时精准移除自身目录条目。
+  2. **安装器 PATH 选项**：在安装器增加默认勾选的「加入 PATH」选项，安装时写入 `HKCU\Environment\Path` 并发送 `WM_SETTINGCHANGE` 广播，卸载时精准移除自身目录条目。
   3. **设置页一键集成**：在设置弹窗「工具与更新」区域增加「将 `termfold` CLI 加入用户 PATH」按钮与状态检测（检测当前 `Path` 是否已包含 CLI 所在目录；Windows 修改用户级环境变量并广播，macOS/Linux 提供 `~/.local/bin/termfold` 软链接或复制命令提示）。
 - **验收标准**：
   - 全新安装或运行 `publish.ps1` 产物后，同级目录存在可执行的 `termfold`；

@@ -2,8 +2,7 @@
   [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64','osx-x64','osx-arm64')][string]$Runtime,
   [string]$Version = '',
   [switch]$Aot,
-  [switch]$SkipPublish,
-  [string]$InnoCompiler = ''
+  [switch]$SkipPublish
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Version) { $Version = (& "$PSScriptRoot/get-version.ps1").Version }

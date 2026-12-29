@@ -488,7 +488,7 @@ public sealed partial class MainWindow
             var fixtureInstall = Path.Combine(fixture, "install");
             Directory.CreateDirectory(fixtureInstall);
             File.WriteAllText(Path.Combine(fixtureInstall, "TermFold.exe"), "old-build");
-            File.WriteAllText(Path.Combine(fixtureInstall, "unins000.dat"), "uninstaller");
+            File.WriteAllText(Path.Combine(fixtureInstall, "uninstall.exe"), "uninstaller");
             string BuildZip(string name, string build)
             {
                 var zipPath = Path.Combine(fixture, name);
@@ -513,7 +513,7 @@ public sealed partial class MainWindow
                 throw new Exception("The updater did not apply a verified zip payload.");
             if (File.ReadAllText(Path.Combine(fixtureInstall, "TermFold.exe")) != "v2-build"
                 || !File.Exists(Path.Combine(fixtureInstall, "host", "TermFold.SessionHost.exe"))
-                || !File.Exists(Path.Combine(fixtureInstall, "unins000.dat")))
+                || !File.Exists(Path.Combine(fixtureInstall, "uninstall.exe")))
                 throw new Exception("The updater did not replace the installation or preserve the uninstaller.");
             checks.Add("Updater extracts the payload, swaps it in and keeps the uninstaller");
             var secondZip = BuildZip("v3.zip", "v3-build");

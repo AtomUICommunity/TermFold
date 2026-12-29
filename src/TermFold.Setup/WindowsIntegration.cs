@@ -8,12 +8,11 @@ namespace TermFold.Setup;
 
 /// <summary>
 /// Windows-specific installation tasks: process shutdown, Start Menu / Desktop shortcuts,
-/// user PATH registration, Uninstall registry entries, and legacy Inno Setup cleanup.
+/// user PATH registration, and Uninstall registry entries.
 /// </summary>
 internal static partial class WindowsIntegration
 {
     private const string UninstallKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\TermFold";
-    private const string LegacyInnoUninstallKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{835876BA-1B12-47C3-9B25-CF20D9789251}_is1";
     private const string ExplorerFolderKey = @"Software\Classes\Directory\shell\TermFold";
     private const string ExplorerBackgroundKey = @"Software\Classes\Directory\Background\shell\TermFold";
 
@@ -117,24 +116,6 @@ internal static partial class WindowsIntegration
             }
         }
         return matches;
-    }
-
-    public static void CleanupLegacyInnoSetup(string installDir)
-    {
-        if (!OperatingSystem.IsWindows())
-            return;
-
-        foreach (var name in new[] { "unins000.exe", "unins000.dat", "unins000.msg" })
-        {
-            var path = Path.Combine(installDir, name);
-            if (File.Exists(path))
-            {
-                try { File.Delete(path); } catch { }
-            }
-        }
-
-        try { Registry.CurrentUser.DeleteSubKeyTree(LegacyInnoUninstallKeyPath, throwOnMissingSubKey: false); }
-        catch { }
     }
 
     public static void CreateShortcuts(string installDir, bool createDesktopIcon)
