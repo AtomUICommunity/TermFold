@@ -70,6 +70,7 @@ public sealed partial class MainWindow
                 UpdateSftpToggleButton(HasActiveSftpSpec());
                 FocusActiveTerminal();
             };
+            panel.EditSyncFailed += message => Notice(message, true);
             panel.SyncDirectoryRequested += () => Guard(() => SyncSftpDirectoryAsync(panel));
             if (OperatingSystem.IsWindows())
             {

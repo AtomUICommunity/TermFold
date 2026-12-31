@@ -62,19 +62,30 @@ public static class SftpService
             await process.WaitForExitAsync(cts.Token);
             var output = await stdout;
             var error = await stderr;
-            if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(output))
+            // Batch mode echoes every command, so stdout has text even when the command failed.
+            if (process.ExitCode != 0)
+            {
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"sftp exited with code {process.ExitCode}" : error.Trim());
+            }
             return string.IsNullOrWhiteSpace(output) ? error : output;
         }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch { }
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"sftp did not finish within {timeout.TotalSeconds:0} seconds.");
+            }
             throw;
         }
     }
 
     private static string SanitizeBatchArg(string value) =>
         value.Replace("\"", "").Replace("\n", "").Replace("\r", "").Replace("\0", "");
+
+    // Git for Windows' sftp treats a backslash as an escape; both it and the system client accept C:/.
+    private static string LocalBatchArg(string path) =>
+        SanitizeBatchArg(OperatingSystem.IsWindows() ? path.Replace('\\', '/') : path);
 
     public static async Task<IReadOnlyList<SftpEntry>> ListAsync(string hostSpec, string remotePath, CancellationToken cancellationToken = default)
     {
@@ -91,13 +102,13 @@ public static class SftpService
     {
         var safeDir = SanitizeBatchArg(remoteDirectory);
         var batch = safeDir is "" or "."
-            ? $"put -r \"{SanitizeBatchArg(localPath)}\"\n"
-            : $"cd \"{safeDir}\"\nput -r \"{SanitizeBatchArg(localPath)}\"\n";
+            ? $"put -r \"{LocalBatchArg(localPath)}\"\n"
+            : $"cd \"{safeDir}\"\nput -r \"{LocalBatchArg(localPath)}\"\n";
         return RunBatchAsync(hostSpec, batch, TimeSpan.FromMinutes(5), cancellationToken);
     }
 
     public static Task DownloadAsync(string hostSpec, string remotePath, string localPath, CancellationToken cancellationToken = default)
-        => RunBatchAsync(hostSpec, $"get -r \"{SanitizeBatchArg(remotePath)}\" \"{SanitizeBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
+        => RunBatchAsync(hostSpec, $"get -r \"{SanitizeBatchArg(remotePath)}\" \"{LocalBatchArg(localPath)}\"\n", TimeSpan.FromMinutes(5), cancellationToken);
 
     public static async Task DownloadWithProgressAsync(
         string hostSpec, string remotePath, string localPath,
@@ -185,15 +196,33 @@ public static class SftpService
         ArgumentNullException.ThrowIfNull(openFile);
         if (!SftpTempFileSync.IsEditableSize(fileSize))
             throw new InvalidOperationException("File is too large to edit online; download it instead.");
-        var local = SftpTempFileSync.TempPathFor(hostSpec, remotePath, fileName);
-        Directory.CreateDirectory(Path.GetDirectoryName(local)!);
-        await DownloadAsync(hostSpec, remotePath, local, cancellationToken).ConfigureAwait(false);
-        var sync = new SftpTempFileSync(local, (path, token) =>
-            UploadAsync(hostSpec, path, remoteDirectory, token));
+        var local = SftpTempFileSync.UnusedTempPathFor(hostSpec, remotePath, fileName);
+        var directory = Path.GetDirectoryName(local)!;
+        Directory.CreateDirectory(directory);
+        try { await DownloadAsync(hostSpec, remotePath, local, cancellationToken).ConfigureAwait(false); }
+        catch { SftpTempFileSync.CleanupDirectory(directory); throw; }
+        var sync = new SftpTempFileSync(local,
+            (path, token) => UploadAsync(hostSpec, path, remoteDirectory, token),
+            remoteHashAsync: token => HashRemoteFileAsync(hostSpec, remotePath, directory, token));
         sync.Start();
         try { openFile(local); }
         catch { sync.Stop(); throw; }
         return sync;
+    }
+
+    // Compares content because "ls -l" only reports modification times to the minute.
+    private static async Task<string> HashRemoteFileAsync(string hostSpec, string remotePath, string scratchDirectory, CancellationToken cancellationToken)
+    {
+        var copy = Path.Combine(scratchDirectory, ".remote-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await DownloadAsync(hostSpec, remotePath, copy, cancellationToken).ConfigureAwait(false);
+            return SftpTempFileSync.HashFile(copy);
+        }
+        finally
+        {
+            try { File.Delete(copy); } catch { }
+        }
     }
 
     public static Task<SftpTempFileSync> EditRemoteFileAsync(string hostSpec, string remoteDirectory, SftpEntry entry,

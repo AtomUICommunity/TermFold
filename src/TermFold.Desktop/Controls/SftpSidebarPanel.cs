@@ -31,6 +31,8 @@ internal sealed partial class SftpSidebarPanel : UserControl
     private readonly AtomUI.Desktop.Controls.Button _downloadButton;
     private readonly AtomUI.Desktop.Controls.Button _revealButton;
     private readonly Avalonia.Threading.DispatcherTimer _metricsTimer;
+    private bool _metricsLoading;
+    internal bool MetricsRunning => _metricsTimer.IsEnabled;
     private SftpEntry? _selectedEntry;
     private Border? _selectedBorder;
     private readonly List<(SftpEntry Entry, bool IsParent, Border Row)> _rows = new();
@@ -40,10 +42,13 @@ internal sealed partial class SftpSidebarPanel : UserControl
     private string _hostSpec = "";
     private string _remotePath = ".";
     private bool _loading;
-    private readonly Dictionary<string, SftpTempFileSync> _editSyncs = new(StringComparer.Ordinal);
+    // Edits outlive the visible listing: the panel hides or changes host whenever another pane gets focus.
+    private readonly Dictionary<(string HostSpec, string RemotePath), SftpTempFileSync> _editSyncs = new();
 
     public event Action? Closed;
     public event Func<Task>? SyncDirectoryRequested;
+    /// <summary>Raised with a message for the user, because the panel may be hidden or show another host.</summary>
+    public event Action<string>? EditSyncFailed;
 
     public SftpSidebarPanel()
     {
@@ -116,10 +121,16 @@ internal sealed partial class SftpSidebarPanel : UserControl
 
     public void Open(string hostSpec)
     {
-        if (string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal) && _list.Children.Count > 0) return;
+        // HidePanel stops the timer, so showing the panel again has to start it.
+        var resumeMetrics = _metricsCheck.IsChecked == true && !_metricsTimer.IsEnabled;
+        if (resumeMetrics) _metricsTimer.Start();
+        if (string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal) && _list.Children.Count > 0)
+        {
+            if (resumeMetrics) _ = RefreshMetricsAsync();
+            return;
+        }
         if (!string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal))
         {
-            StopAllEdits();
             _hostSpec = hostSpec;
             _remotePath = ".";
             _cpuValueText.Text = "";
@@ -181,7 +192,8 @@ internal sealed partial class SftpSidebarPanel : UserControl
         var border = new Border { Padding = new Thickness(6, 4), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
         border.Classes.Add("sftp-row");
         var remoteKey = CombineRemote(_remotePath, entry.Name);
-        var isSyncing = !entry.IsDirectory && !parent && _editSyncs.ContainsKey(remoteKey);
+        var editKey = (_hostSpec, remoteKey);
+        var isSyncing = !entry.IsDirectory && !parent && _editSyncs.ContainsKey(editKey);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 6 };
         grid.Children.Add(new PathIcon
         {
@@ -235,13 +247,23 @@ internal sealed partial class SftpSidebarPanel : UserControl
             MenuItem("Sftp.Download", () => _ = DownloadEntryAsync(entry)),
             MenuItem("Sftp.CopyRemotePath", () => _ = CopyRemotePathAsync(entry))
         };
+        MenuItem? forceUpload = null;
         if (!entry.IsDirectory && !parent)
         {
             menuItems.Insert(1, MenuItem("Sftp.EditAndSync", () => _ = EditAndSyncEntryAsync(entry)));
-            if (_editSyncs.ContainsKey(remoteKey))
-                menuItems.Add(MenuItem("Sftp.StopEditSync", () => StopEditSync(remoteKey)));
+            if (isSyncing)
+            {
+                forceUpload = MenuItem("Sftp.ForceUpload", () => _ = ForceUploadAsync(editKey, entry.Name));
+                menuItems.Add(forceUpload);
+                menuItems.Add(MenuItem("Sftp.StopEditSync", () => StopEditSync(editKey)));
+            }
         }
         border.ContextMenu = new ContextMenu { ItemsSource = menuItems.ToArray() };
+        if (forceUpload is not null)
+        {
+            border.ContextMenu.Opening += (_, _) =>
+                forceUpload.IsVisible = _editSyncs.TryGetValue(editKey, out var sync) && sync.LastError is not null;
+        }
         return border;
     }
 
@@ -460,8 +482,8 @@ internal sealed partial class SftpSidebarPanel : UserControl
             _status.Text = Localization.Strings.T("Sftp.EditTooLarge");
             return;
         }
-        var remoteKey = CombineRemote(_remotePath, entry.Name);
-        if (_editSyncs.TryGetValue(remoteKey, out var existing))
+        var editKey = (HostSpec: _hostSpec, RemotePath: CombineRemote(_remotePath, entry.Name));
+        if (_editSyncs.TryGetValue(editKey, out var existing))
         {
             OpenInDefaultEditor(existing.LocalPath);
             return;
@@ -471,10 +493,14 @@ internal sealed partial class SftpSidebarPanel : UserControl
             _status.Text = Localization.Strings.T("Sftp.EditDownloading");
             var sync = await SftpService.EditRemoteFileAsync(_hostSpec, _remotePath, entry, OpenInDefaultEditor);
             sync.Synced += at => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                _status.Text = Localization.Strings.F("Sftp.AutoSynced", at.LocalDateTime.ToString("HH:mm:ss")));
-            sync.Failed += (ex, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                _status.Text = Localization.Strings.F("Sftp.AutoSyncFailed", ex.Message));
-            _editSyncs[remoteKey] = sync;
+            {
+                if (_hostSpec == editKey.HostSpec)
+                {
+                    _status.Text = Localization.Strings.F("Sftp.AutoSynced", at.LocalDateTime.ToString("HH:mm:ss"));
+                }
+            });
+            sync.Failed += (ex, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => ReportEditFailure(editKey.HostSpec, entry.Name, ex));
+            _editSyncs[editKey] = sync;
             _status.Text = Localization.Strings.F("Sftp.EditingNotice", entry.Name);
             await LoadAsync(_remotePath);
         }
@@ -484,20 +510,39 @@ internal sealed partial class SftpSidebarPanel : UserControl
         }
     }
 
-    private void StopEditSync(string remoteKey)
+    private void ReportEditFailure(string hostSpec, string name, Exception ex)
     {
-        if (_editSyncs.Remove(remoteKey, out var sync))
-        {
-            sync.Stop(cleanup: true);
-            _status.Text = Localization.Strings.T("Sftp.EditSyncStopped");
-            if (IsVisible && !string.IsNullOrWhiteSpace(_hostSpec))
-                _ = LoadAsync(_remotePath);
-        }
+        var reason = ex is SftpConflictException ? Localization.Strings.T("Sftp.RemoteChanged") : ex.Message;
+        var message = Localization.Strings.F("Sftp.AutoSyncFailed", name, reason);
+        if (_hostSpec == hostSpec) _status.Text = message;
+        EditSyncFailed?.Invoke(message);
+    }
+
+    private async Task ForceUploadAsync((string HostSpec, string RemotePath) editKey, string name)
+    {
+        if (!_editSyncs.TryGetValue(editKey, out var sync)) return;
+        // A successful upload reports itself through Synced.
+        try { await sync.SyncNowAsync(overwriteRemote: true); }
+        catch (Exception ex) { ReportEditFailure(editKey.HostSpec, name, ex); }
+    }
+
+    private async void StopEditSync((string HostSpec, string RemotePath) editKey)
+    {
+        if (!_editSyncs.Remove(editKey, out var sync)) return;
+        var removed = sync.Stop(cleanup: true);
+        if (IsVisible && !string.IsNullOrWhiteSpace(_hostSpec)) await LoadAsync(_remotePath);
+        // After the reload, which clears the status line.
+        _status.Text = removed
+            ? Localization.Strings.T("Sftp.EditSyncStopped")
+            : Localization.Strings.F("Sftp.EditSyncStoppedKept", sync.LocalPath);
     }
 
     private void StopAllEdits()
     {
-        foreach (var sync in _editSyncs.Values) sync.Stop(cleanup: true);
+        foreach (var sync in _editSyncs.Values)
+        {
+            if (!sync.Stop(cleanup: true)) Log.Warning("Kept an SFTP edit that was never uploaded: {Path}", sync.LocalPath);
+        }
         _editSyncs.Clear();
     }
 
@@ -505,7 +550,6 @@ internal sealed partial class SftpSidebarPanel : UserControl
     public void HidePanel()
     {
         _metricsTimer.Stop();
-        StopAllEdits();
         IsVisible = false;
     }
 
@@ -541,10 +585,14 @@ internal sealed partial class SftpSidebarPanel : UserControl
 
     private async Task RefreshMetricsAsync()
     {
-        if (!IsVisible || _metricsCheck.IsChecked != true || string.IsNullOrWhiteSpace(_hostSpec)) return;
+        // ssh can take longer than the timer interval; without this, slow hosts would collect ssh processes.
+        if (_metricsLoading || !IsVisible || _metricsCheck.IsChecked != true || string.IsNullOrWhiteSpace(_hostSpec)) return;
+        _metricsLoading = true;
+        var hostSpec = _hostSpec;
         try
         {
-            var output = await SftpService.RunRemoteAsync(_hostSpec, "nproc; cat /proc/loadavg; free -m");
+            var output = await SftpService.RunRemoteAsync(hostSpec, "nproc; cat /proc/loadavg; free -m");
+            if (_hostSpec != hostSpec) return;
             var (cpuPct, loadText, memUsed, memTotal) = SftpService.ParseMetrics(output);
             var barMaxWidth = _cpuBarFill.Parent is Border track && track.Bounds.Width > 20 ? track.Bounds.Width : 120.0;
             _cpuBarFill.Width = Math.Max(4, barMaxWidth * cpuPct / 100.0);
@@ -558,7 +606,8 @@ internal sealed partial class SftpSidebarPanel : UserControl
         }
         catch (Exception ex)
         {
-            _cpuValueText.Text = ex.Message;
+            if (_hostSpec == hostSpec) _cpuValueText.Text = ex.Message;
         }
+        finally { _metricsLoading = false; }
     }
 }
