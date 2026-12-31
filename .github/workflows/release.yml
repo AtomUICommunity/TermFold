@@ -27,10 +27,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: ./scripts/get-version.ps1 -Tag $env:RELEASE_TAG -GithubOutput
-  # A tag is only released when everything that guards the main branch passes on it.
+  # A tag is only released when the checks that guard the main branch pass on it. macOS is checked on the
+  # main branch only: its runners can take long to arrive and must not hold up the Windows/Linux release.
   checks:
     needs: version
     uses: ./.github/workflows/ci.yml
+    with:
+      macos: false
   # Windows and Linux are what the release and the update channel wait for.
   package:
     needs: [version, checks]
