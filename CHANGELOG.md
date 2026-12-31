@@ -4,6 +4,13 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.5-preview.3 - 2026-12-31
+- SFTP online editing no longer overwrites a remote file that someone else changed: it tells you, and you can choose Force Upload from the file's right-click menu. Switching panes keeps the edit in sync, and changes that were not uploaded stay in the local copy.
+- Failed SFTP transfers are reported as failures instead of successes, and host metrics resume when the SFTP panel is shown again.
+- "Fill Terminal" in error diagnosis fills in only the suggested command and never runs it. Keys and passwords in common formats are masked before terminal output goes to the diagnosis tool.
+- Sending a Git diff to a terminal now follows the multi-line paste confirmation, so a shell cannot run its lines unasked.
+- Fixed the last output and the exit of a terminal getting lost when it is restarted from elsewhere, for example with `termfold restart`. Finish your tasks and quit TermFold before upgrading so the background host is replaced.
+
 ## 0.3.5-preview.2 - 2026-12-31
 - Upgraded to AtomUI 6.4.2: text, caret and selection stay vertically centered in single-line inputs, and drop-down lists fit the space available instead of covering the input.
 - Full configuration exports no longer contain the AI API key, and importing one keeps the key already set on this computer. Files exported by earlier versions may contain the key in plain text: delete them or keep them private.
