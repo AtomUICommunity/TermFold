@@ -102,7 +102,8 @@ namespace TermFold.Desktop
             await loading;
             Project = alpha;
             await CommitGitAsync("visible beta");
-            if (_git.CommitDirectory is { } actual && !PathEquals(actual, b))
+            // By name: Git reports the real path, and the temp folder on macOS is behind a link.
+            if (_git.CommitDirectory is { } actual && Path.GetFileName(actual) != Path.GetFileName(b))
             {
                 throw new Exception("N01 commit crossed repositories");
             }

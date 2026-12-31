@@ -2090,6 +2090,7 @@ public sealed partial class MainWindow
                     throw new Exception("Empty window did not preserve the secondary process.");
                 checks.Add("Empty primary confirms quit-all and Escape preserves the secondary process");
 
+                Notice("与错误同时出现的消息"); // The bar shows it below the error, which must stay readable.
                 var staleQuit = QuitAllAsync();
                 var prompt = await RunningPromptAsync();
                 var late = await _client.CreateAsync(new LaunchSpec
@@ -2102,9 +2103,11 @@ public sealed partial class MainWindow
                 var approve = prompt.GetVisualDescendants().OfType<AtomUI.Desktop.Controls.Button>().Single(b => b.IsDefault);
                 approve.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
                 await staleQuit.WaitAsync(TimeSpan.FromSeconds(8));
-                if (_quitting || !remaining.SetEquals(RunningProcess.Capture(await _client.ListAsync())) ||
-                    C<AtomUI.Desktop.Controls.Alert>("NoticeAlert").Message?.ToString() != Localization.Strings.T("Recovery.TasksChanged"))
-                    throw new Exception("A stale approval did not preserve both processes and explain the change.");
+                if (_quitting || !remaining.SetEquals(RunningProcess.Capture(await _client.ListAsync())))
+                    throw new Exception("A stale approval did not preserve both processes.");
+                var explained = C<AtomUI.Desktop.Controls.Alert>("NoticeAlert").Message?.ToString() ?? "";
+                if (explained.Split('\n')[0] != Localization.Strings.T("Recovery.TasksChanged"))
+                    throw new Exception($"A stale approval did not explain the change. Shown: {explained}");
                 var retryQuit = QuitAllAsync();
                 var retryPrompt = await RunningPromptAsync();
                 if (!retryPrompt.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>()
