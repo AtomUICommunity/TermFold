@@ -132,6 +132,21 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// Pastes a diff instead of typing it, so a shell cannot run its lines unasked: it gets the multi-line
+    /// confirmation and arrives as one bracketed paste where the program supports that. It is never broadcast.
+    /// </summary>
+    private async Task PasteDiffIntoActivePaneAsync(string diff)
+    {
+        if (Session is not { } active || CapturePasteTarget(active.Id) is null)
+        {
+            Notice(Strings.T("Notice.NoActiveSession"));
+            return;
+        }
+        await PasteIntoSessionAsync(active.Id, PasteSource.Api,
+            _ => Task.FromResult(new PasteContent(diff.TrimEnd('\r', '\n'), LocalOnly: true)));
+    }
+
     private async Task<PasteContent> ReadClipboardAsync(bool announce)
     {
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard ?? throw new InvalidOperationException();

@@ -30,6 +30,7 @@ namespace TermFold.Desktop
         private static class PaneLayout { public static string[] SessionIds(object[] panes) => []; }
         private T? FindControl<T>(string name) where T : class => null;
         private T C<T>(string name) => throw new NotSupportedException();
+        private static Task PasteDiffIntoActivePaneAsync(string diff) => Task.CompletedTask;
 
         public async Task<bool> CheckSwitches(string a, string b)
         {

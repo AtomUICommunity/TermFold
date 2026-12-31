@@ -1,6 +1,7 @@
 #if TERMFOLD_VERIFY
 using System.Text;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Iciclecreek.Terminal;
@@ -57,10 +58,13 @@ public sealed partial class MainWindow
         var second = _terminals[sibling];
         var confirm = _settings.ConfirmMultiLinePaste;
         var allowKam = second.Terminal.Options.KeyboardActionModeAllowed;
-        void Expect(string scenario, string source = "", string other = "")
+        void Expect(string scenario, string source = "", string other = "", bool ignoreFocus = false)
         {
-            if (probes[origin].Take() != source || probes[sibling].Take() != other || probes[excluded].Take() != "")
-                throw new Exception($"Unexpected paste bytes for {scenario}.");
+            string[] actual = [probes[origin].Take(), probes[sibling].Take(), probes[excluded].Take()];
+            // A dialog takes the focus, which the terminal reports to programs that asked for it.
+            if (ignoreFocus) actual = [.. actual.Select(sent => sent.Replace("\x1b[I", "").Replace("\x1b[O", ""))];
+            if (actual[0] != source || actual[1] != other || actual[2] != "")
+                throw new Exception($"Unexpected paste bytes for {scenario}: {string.Join(" | ", actual).Replace("\u001b", "<ESC>")}");
         }
         Task Paste(PasteContent value) =>
             PasteIntoSessionAsync(origin, PasteSource.RightClick, _ => Task.FromResult(value));
@@ -150,6 +154,26 @@ public sealed partial class MainWindow
             Expect("local rich paste");
             first.Terminal.Write("\x1b[?5522l");
             checks.Add("A bitmap with text becomes one local 5522 announcement offering PNG and text without fallback");
+
+            _settings.ConfirmMultiLinePaste = true;
+            var drawer = C<Controls.GitDiffDrawer>("GitDiffDrawerControl");
+            async Task SendDiff(bool approve)
+            {
+                drawer.SetDiff("a.txt", false, new(true, "-old\n rm -rf x\n+new\n", 0, false, false, null));
+                drawer.FindControl<AtomUI.Desktop.Controls.Button>("CopyDiffButton")!
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+                await UntilAsync(() => Task.FromResult(OwnedWindows.OfType<FormDialog>().Any()));
+                Expect("diff before confirmation", ignoreFocus: true);
+                OwnedWindows.OfType<FormDialog>().Single().Close(approve);
+                await UntilAsync(() => Task.FromResult(!OwnedWindows.OfType<FormDialog>().Any()));
+                await Task.Delay(300);
+            }
+            await SendDiff(approve: false);
+            Expect("declined diff", ignoreFocus: true);
+            await SendDiff(approve: true);
+            Expect("approved diff", "\x1b[200~-old\n rm -rf x\n+new\x1b[201~", ignoreFocus: true);
+            drawer.ClearDiff();
+            checks.Add("Sending a diff asks first, then pastes it as one block into the active pane only");
         }
         finally
         {

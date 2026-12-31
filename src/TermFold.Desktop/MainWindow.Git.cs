@@ -163,7 +163,7 @@ public sealed partial class MainWindow
         drawer.UnstageRequested += path => Guard(() => UnstageGitFileAsync(path));
         drawer.CommitRequested += message => Guard(() => CommitGitAsync(message));
         drawer.SendPathRequested += text => Guard(() => SendTextToActivePaneAsync(text));
-        drawer.SendDiffRequested += text => Guard(() => SendTextToActivePaneAsync(text));
+        drawer.SendDiffRequested += text => Guard(() => PasteDiffIntoActivePaneAsync(text));
         drawer.Closed += () => { _gitDrawerDirectoryOverride = null; _gitDrawerPath = null; FocusActiveTerminal(); };
     }
 
