@@ -92,7 +92,7 @@ internal sealed class TerminalPaneView : Border
         if (state is <= ProgressStates.None or > ProgressStates.Paused)
         {
             _progressTrack.IsVisible = false;
-            Motion.Pulse(_progressFill, false);
+            Motion.PulseBriefly(_progressFill, false);
             return;
         }
         _progressTrack.IsVisible = true;
@@ -103,7 +103,7 @@ internal sealed class TerminalPaneView : Border
             _ => Color.Parse("#3B82F6")
         };
         _progressFill.Background = new SolidColorBrush(color);
-        Motion.Pulse(_progressFill, state == ProgressStates.Indeterminate);
+        Motion.PulseBriefly(_progressFill, state == ProgressStates.Indeterminate);
         UpdateProgressWidth();
     }
 
@@ -134,7 +134,7 @@ internal sealed class TerminalPaneView : Border
         _marker.Background = new SolidColorBrush(markerColor);
         ToolTip.SetTip(_markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
         // The pane's dot breathes while a command runs in it, so a busy pane stands out among several.
-        Motion.Pulse(_marker, session.AgentState == AgentStates.Working);
+        Motion.PulseBriefly(_marker, session.AgentState == AgentStates.Working);
     }
 
     public TerminalPaneView(
@@ -209,6 +209,7 @@ internal sealed class TerminalPaneView : Border
         ToolTip.SetTip(TitleEditor, session.TitleSource == "manual"
             ? Localization.Strings.T("Pane.EditorTipManual")
             : Localization.Strings.T("Pane.EditorTipAuto"));
+        Avalonia.Automation.AutomationProperties.SetName(TitleEditor, Localization.Strings.T("A11y.TerminalTitle"));
         TitleEditor.KeyDown += async (_, e) =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; await actions.CommitTitleAsync(TitleEditor.Text ?? ""); }
@@ -222,6 +223,7 @@ internal sealed class TerminalPaneView : Border
         static void SetHeaderTip(Control target, string tip, PlacementMode placement = PlacementMode.BottomEdgeAlignedRight)
         {
             ToolTip.SetTip(target, tip);
+            Avalonia.Automation.AutomationProperties.SetName(target, tip);
             ToolTip.SetPlacement(target, placement);
             ToolTip.SetIsPointAtCenter(target, true);
         }
@@ -310,7 +312,6 @@ internal sealed class TerminalPaneView : Border
             Spacing = 1,
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = showHeaderActions,
-            Opacity = 0.25,
             Children = { findButton, splitRightButton, splitDownButton, zoomButton, closeButton }
         };
 
@@ -321,8 +322,10 @@ internal sealed class TerminalPaneView : Border
             VerticalAlignment = VerticalAlignment.Center,
             Children = { _diagnoseButton, quickButtons, menuButton }
         };
-        headerChrome.PointerEntered += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 1.0; };
-        headerChrome.PointerExited += (_, _) => { if (showHeaderActions) quickButtons.Opacity = 0.25; };
+        foreach (var button in new[] { findButton, splitRightButton, splitDownButton, zoomButton, closeButton, menuButton })
+        {
+            button.Classes.Add("pane-action");
+        }
 
         Grid.SetColumn(_activity, 2);
         header.Children.Add(_activity);

@@ -34,6 +34,8 @@ internal sealed class AiCommandBar : Border
     private CancellationTokenSource? _cts;
     private bool _generating;
     private AiCommandSuggestion? _suggestion;
+    private readonly TextBlock _targetLabel = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+    private string _targetName = "";
     private Action? _onClosed;
     private string? _statusMode;
     private string? _statusDetail;
@@ -46,7 +48,7 @@ internal sealed class AiCommandBar : Border
     public AiCommandBar()
     {
         Classes.Add("card");
-        Width = 480;
+        MaxWidth = 480;
         Padding = new Thickness(12, 10);
         CornerRadius = new CornerRadius(8);
         HorizontalAlignment = HorizontalAlignment.Right;
@@ -176,14 +178,17 @@ internal sealed class AiCommandBar : Border
         {
             Orientation = Orientation.Vertical,
             Spacing = 8,
-            Children = { _inputBox, _statusText, _commandFrame, _explanationText, _dangerText, actions }
+            Children = { _targetLabel, _inputBox, _statusText, _commandFrame, _explanationText, _dangerText, actions }
         };
         RefreshLocalization();
     }
 
     public void RefreshLocalization()
     {
+        _targetLabel.Text = Localization.Strings.F("AiCommand.Target", _targetName);
         _inputBox.PlaceholderText = Localization.Strings.T("AiCommand.Placeholder");
+        Avalonia.Automation.AutomationProperties.SetName(_inputBox, _inputBox.PlaceholderText);
+        Avalonia.Automation.AutomationProperties.SetName(_commandBox, _targetLabel.Text);
         _dangerText.Text = Localization.Strings.T("AiCommand.DangerWarning");
         _fillButton.Content = Localization.Strings.T("AiCommand.Fill");
         _regenerateButton.Content = Localization.Strings.T("AiCommand.Regenerate");
@@ -192,12 +197,13 @@ internal sealed class AiCommandBar : Border
         if (_statusMode is not null) SetStatus(_statusMode, _statusDetail);
     }
 
-    public void Open(TerminalControl target, Action? onClosed = null)
+    public void Open(TerminalControl target, Action? onClosed = null, string targetName = "")
     {
         CancelRequest();
         if (!ReferenceEquals(_target, target) && _target is not null)
             _target.LayoutUpdated -= OnTargetLayoutUpdated;
         _target = target;
+        _targetName = targetName;
         _target.LayoutUpdated -= OnTargetLayoutUpdated;
         _target.LayoutUpdated += OnTargetLayoutUpdated;
         _onClosed = onClosed;
@@ -231,6 +237,7 @@ internal sealed class AiCommandBar : Border
     {
         if (_target is { } target && Parent is Visual container && container.Bounds.Width > 0)
         {
+            Width = Math.Max(1, Math.Min(480, container.Bounds.Width - 24));
             var topRight = target.TranslatePoint(new Point(target.Bounds.Width, 0), container);
             if (topRight is { } p)
             {

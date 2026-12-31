@@ -482,7 +482,35 @@ static async Task<int> SmokeAsync(string[] args)
             Check(!(await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"))).Contains("termfold"), "codex integration uninstalls cleanly");
             await File.WriteAllTextAsync(Path.Combine(codexHome, "config.toml"), "notify = [\"other-tool\"]\n");
             var clash = await RunCliAsync(cli, ["integration", "install", "codex"], codexEnv, null);
-            Check(clash.Code != 0 && (await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"))).Contains("other-tool"), "codex integration never replaces another notify program");
+            Check(clash.Code == 0 && (await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"))) == "notify = [\"termfold\", \"hook\", \"codex-chain\", \"--\", \"other-tool\"]\n",
+                "codex integration keeps calling another notify program");
+            await RunCliAsync(cli, ["integration", "install", "codex", "--uninstall"], codexEnv, null);
+            Check(await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml")) == "notify = [\"other-tool\"]\n", "codex integration gives the notify program back unchanged");
+
+            Directory.CreateDirectory(Path.Combine(temp, "caller", "sub dir"));
+            foreach (var (typed, expected) in new[] { ("sub dir", "caller/sub dir"), (".", "caller"), ("..", "") })
+            {
+                var opened = await RunCliAsync(cli, ["new", "--name", "Cwd", "--cwd", typed, "--", Environment.ProcessPath!, "--child", "--token=FAKE-ARG"], hookEnv, null, Path.Combine(temp, "caller"));
+                var there = (await client.ListAsync()).SingleOrDefault(s => s.Id == opened.Output.Trim());
+                Check(there is not null && Path.TrimEndingDirectorySeparator(there.WorkingDirectory) == Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(temp, expected))),
+                    $"termfold new --cwd '{typed}' starts from the caller's folder");
+                if (typed != "..")
+                {
+                    await client.StopAsync(there!.Id);
+                    await client.DeleteAsync(there.Id);
+                    continue;
+                }
+                var summary = await RunCliAsync(cli, ["list", "--json"], hookEnv, null);
+                var full = await RunCliAsync(cli, ["list", "--json", "--full"], hookEnv, null);
+                Check(summary.Output.Contains(there!.Id) && !summary.Output.Contains("FAKE-ARG") && full.Output.Contains("FAKE-ARG"), "termfold list --json leaves out arguments unless --full is given");
+                async Task<int> Wait(string id, string state) => (await RunCliAsync(cli, ["wait", id, "--state", state, "--timeout", "2"], hookEnv, null)).Code;
+                Check(await Wait(there.Id, "idel") == 2, "termfold wait: a misspelled state is an error");
+                Check(await Wait(there.Id, "blocked") == 124, "termfold wait: 124 on timeout");
+                await client.StopAsync(there.Id);
+                Check(await Wait(there.Id, "blocked") == 3 && await Wait(there.Id, "exited") == 0, "termfold wait: an early end is not success");
+                await client.DeleteAsync(there.Id);
+                Check(await Wait(there.Id, "blocked") == 4, "termfold wait: a removed session ends the wait at once");
+            }
             await client.StopAsync(hooked.Id);
             await client.DeleteAsync(hooked.Id);
         }
@@ -757,9 +785,9 @@ static async Task CheckProtocolAsync()
             : fitted.Length <= 104 - Path.Combine(Path.GetTempPath(), "CoreFxPipe_").Length && fitted == Wire.FitPipeName(longName) && fitted != longName,
         "oversized pipe names are shortened deterministically for unix sockets");
 }
-static async Task<(int Code, string Output)> RunCliAsync(string cli, string[] args, Dictionary<string, string> environment, string? stdin)
+static async Task<(int Code, string Output)> RunCliAsync(string cli, string[] args, Dictionary<string, string> environment, string? stdin, string? directory = null)
 {
-    var start = new ProcessStartInfo(cli) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    var start = new ProcessStartInfo(cli) { WorkingDirectory = directory ?? "", RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     foreach (var arg in args) start.ArgumentList.Add(arg);
     foreach (var (key, value) in environment) start.Environment[key] = value;
     using var process = Process.Start(start)!;

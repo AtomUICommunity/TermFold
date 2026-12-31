@@ -44,7 +44,7 @@ internal static class DiagnosticsExporter
                             writer.WriteLine($"PendingUpdateFile: {updateState.FileName ?? "none"}");
                             writer.WriteLine($"PendingUpdateKind: {updateState.Kind ?? "none"}");
                             writer.WriteLine($"PendingUpdateDownloadedAt: {updateState.DownloadedAt?.ToString("O") ?? "none"}");
-                            writer.WriteLine($"UpdateLastError: {updateState.LastError ?? "none"}");
+                            writer.WriteLine($"UpdateLastError: {TermFold.Data.AddressRedactor.Redact(updateState.LastError ?? "none")}");
                         }
                         writer.WriteLine("Excluded: workbench.db, session-host-state.json, *.invalid-* backups, environment variables");
                     }
@@ -58,8 +58,13 @@ internal static class DiagnosticsExporter
                             var name = Path.GetFileName(logFile);
                             var entry = archive.CreateEntry($"logs/{name}", CompressionLevel.Optimal);
                             using var source = new FileStream(logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                            using var dest = entry.Open();
-                            source.CopyTo(dest);
+                            using var reader = new StreamReader(source, Encoding.UTF8);
+                            using var dest = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                            // Logs written before credentials were hidden at the source are cleaned here.
+                            while (reader.ReadLine() is { } line)
+                            {
+                                dest.WriteLine(TermFold.Data.SecretRedactor.Redact(TermFold.Data.AddressRedactor.Redact(line)));
+                            }
                             logCount++;
                         }
                     }

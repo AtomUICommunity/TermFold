@@ -4,7 +4,7 @@ using AtomUI.Desktop.Controls;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using TermFold.Data;
+using TermFold.Data;
 using TermFold.Protocol;
 
 namespace TermFold.Desktop;
@@ -20,10 +20,24 @@ public sealed partial class MainWindow
 
     private void InitializeUpdates()
     {
-        _updates.Restore();
         _updates.Changed += () => Dispatcher.UIThread.Post(() => { UpdateUpdateChip(); _downloadWindow?.Refresh(); });
         CleanupStaleUpdateFolders();
         UpdateUpdateChip();
+        // The payload is hashed again before it is offered, off the UI thread.
+        _ = Guard(async () => { await _updates.RestoreAsync(); UpdateUpdateChip(); });
+    }
+
+    /// <summary>Tells a waiting updater that this build works, and prunes the backup of the one before.</summary>
+    private static async Task ReportUpdateReadyAsync()
+    {
+        try
+        {
+            await Task.Run(() => UpdateRunner.SignalReady(UpdatesRoot));
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Reporting update readiness failed");
+        }
     }
 
     /// <summary>Deletes updater copies and installers from earlier runs; a verified payload is kept.</summary>
@@ -36,9 +50,20 @@ public sealed partial class MainWindow
             foreach (var directory in Directory.EnumerateDirectories(UpdatesRoot))
             {
                 if (keep is not null && UpdatePathEquals(directory, keep)) continue;
-                if (Directory.GetLastWriteTimeUtc(directory) > DateTime.UtcNow.AddMinutes(-10)) continue;
-                try { Directory.Delete(directory, true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Serilog.Log.Debug(ex, "A stale update directory stayed in place"); }
+                // Install folders of the current format hold the only backup of the previous build. They are
+                // pruned after a later successful start; this limit catches the ones an aborted update left.
+                var name = Path.GetFileName(directory);
+                var holdsBackup = name.Length == 40 && name.StartsWith("install-", StringComparison.Ordinal);
+                if (Directory.GetLastWriteTimeUtc(directory) > DateTime.UtcNow - (holdsBackup ? TimeSpan.FromDays(14) : TimeSpan.FromMinutes(10)))
+                {
+                    continue;
+                }
+                try
+                {
+                    InstallFiles.RequireUnlinked(directory);
+                    Directory.Delete(directory, true);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { Serilog.Log.Debug(ex, "A stale update directory stayed in place"); }
             }
         }
         catch (Exception ex) { Serilog.Log.Warning(ex, "Cleaning update directories failed"); }
@@ -61,6 +86,10 @@ public sealed partial class MainWindow
             case UpdateStage.Available:
                 chip.Content = Localization.Strings.F("Updates.ChipAvailable", version ?? ""); chip.ButtonType = ButtonType.Primary;
                 ToolTip.SetTip(chip, Localization.Strings.F("Updates.ChipAvailableTip", version ?? "", UpdateDownloadWindow.Size(_updates.State.Size)));
+                break;
+            case UpdateStage.ManualDownload:
+                chip.Content = Localization.Strings.F("Updates.ChipAvailable", version ?? ""); chip.ButtonType = ButtonType.Primary;
+                ToolTip.SetTip(chip, Localization.Strings.F("Updates.ManualNotice", version ?? ""));
                 break;
             case UpdateStage.Downloading:
                 var percent = (_updates.Progress?.Fraction ?? 0) * 100;
@@ -102,6 +131,9 @@ public sealed partial class MainWindow
             case UpdateStage.Available:
                 StartBackgroundDownload();
                 break;
+            case UpdateStage.ManualDownload:
+                await OpenReleasePageAsync();
+                break;
             case UpdateStage.Failed:
                 if (_updates.State.Version is not null && _updates.State.HasVerifiedPayload(AppVersion.Current)) await OfferInstallAsync();
                 else if (await ConfirmAsync(Localization.Strings.T("Updates.ChipFailed"), Localization.Strings.F("Updates.RetryPrompt", _updates.Error ?? Localization.Strings.T("Updates.DownloadIncomplete")))) BeginDownload();
@@ -127,6 +159,11 @@ public sealed partial class MainWindow
                 if (stage == UpdateStage.Idle) Notice(Localization.Strings.F("Updates.NoUpdates", AppVersion.Current));
                 else if (stage == UpdateStage.Failed) await ConfirmAsync(Localization.Strings.T("Updates.VersionTitle"), Localization.Strings.F("Updates.CheckFailed", _updates.Error ?? Localization.Strings.T("Updates.UnknownError")));
                 else if (stage == UpdateStage.Available) StartBackgroundDownload();
+                else if (stage == UpdateStage.ManualDownload)
+                {
+                    Notice(() => Localization.Strings.F("Updates.ManualNotice", _updates.State.Version ?? ""),
+                        () => Localization.Strings.T("Updates.OpenReleasePage"), OpenReleasePageAsync, persist: true);
+                }
                 return;
             }
             if (stage == UpdateStage.Available)
@@ -148,8 +185,17 @@ public sealed partial class MainWindow
     {
         if (_updates.State.Version is not { } version) return;
         BeginDownload(showWindow: false);
-        Notice(Localization.Strings.F("Updates.DownloadingNotice", version, UpdateDownloadWindow.Size(_updates.State.Size)),
-            Localization.Strings.T("Updates.ViewProgressBtn"), () => { ShowDownloadWindow(); return Task.CompletedTask; });
+        Notice(() => Localization.Strings.F("Updates.DownloadingNotice", version, UpdateDownloadWindow.Size(_updates.State.Size)),
+            () => Localization.Strings.T("Updates.ViewProgressBtn"), () => { ShowDownloadWindow(); return Task.CompletedTask; });
+    }
+
+    /// <summary>A newer version exists, but this copy cannot install it by itself (macOS, portable Linux).</summary>
+    private async Task OpenReleasePageAsync()
+    {
+        if (_updates.Available is { } update)
+        {
+            await Launcher.LaunchUriAsync(new Uri(update.ReleasePage));
+        }
     }
 
     private void BeginDownload(bool showWindow = true)
@@ -175,7 +221,7 @@ public sealed partial class MainWindow
             return;
         }
         if (_updates.State.Version is not { } version) return;
-        Notice(Localization.Strings.F("Updates.VerifiedNotice", version), Localization.Strings.T("Updates.InstallBtn"), OfferInstallAsync);
+        Notice(() => Localization.Strings.F("Updates.VerifiedNotice", version), () => Localization.Strings.T("Updates.InstallBtn"), OfferInstallAsync, persist: true);
     }
 
     private void ShowDownloadWindow()
@@ -279,20 +325,25 @@ public sealed partial class MainWindow
         {
             if (_updates.State.Path is not { } package || !File.Exists(package))
                 throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
-            if (OperatingSystem.IsLinux())
-            {
-                await InstallLinuxPackageAsync(package, confirmed);
-                return;
-            }
-            await RequireHostShutdownAsync(confirmed);
-            Process.Start(new ProcessStartInfo(package) { UseShellExecute = true });
-            _quitting = true;
-            Close();
+            var channel = UpdateSettings.Load().Channel;
+            await Task.Run(() => _updates.State.VerifyForInstall(AppVersion.Current, channel));
+            await InstallLinuxPackageAsync(package, confirmed);
             return;
         }
         Notice(Localization.Strings.T("Updates.PreparingInstall"));
+        // Everything that can fail is done while the terminals still run.
         var prepared = await PrepareInstallAsync();
-        await RequireHostShutdownAsync(confirmed);
+        try
+        {
+            var ownHost = (await _client.GetHostInfoAsync()).ProcessId;
+            await Task.Run(() => UpdateRunner.RequireNoOccupants(prepared.Plan.InstallDirectory, ownHost));
+            await RequireHostShutdownAsync(confirmed);
+        }
+        catch
+        {
+            DiscardInstallFolder(prepared);
+            throw;
+        }
         Process.Start(new ProcessStartInfo(prepared.RunnerPath)
         {
             WorkingDirectory = Path.GetDirectoryName(prepared.RunnerPath), UseShellExecute = false, CreateNoWindow = true,
@@ -316,7 +367,6 @@ public sealed partial class MainWindow
         string? errorDetail = null;
         try
         {
-            await RequireHostShutdownAsync(confirmed);
             var pkexecPath = File.Exists("/usr/bin/pkexec") ? "/usr/bin/pkexec" : "pkexec";
             var start = new ProcessStartInfo(pkexecPath)
             {
@@ -338,15 +388,23 @@ public sealed partial class MainWindow
             if (process.ExitCode == 0)
             {
                 progressDialog.Close(true);
+                // Asked for only now: declining the password prompt must not cost any running task.
+                if (await TryShutdownHostAsync(confirmed) is { } blocked)
+                {
+                    Notice(() => Localization.Strings.T("Updates.RestartLater") + " " + Localization.Strings.T(blocked), true);
+                    return;
+                }
                 var relaunchPath = File.Exists("/opt/termfold/TermFold")
                     ? "/opt/termfold/TermFold"
                     : Environment.ProcessPath;
+                _quitting = true;
+                Close();
+                // The new process exits at once if this one still holds the single-instance lock.
+                SingleInstance.Release();
                 if (!string.IsNullOrWhiteSpace(relaunchPath) && File.Exists(relaunchPath))
                 {
                     Process.Start(new ProcessStartInfo(relaunchPath) { UseShellExecute = false });
                 }
-                _quitting = true;
-                Close();
                 if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime lifetime)
                     lifetime.Shutdown();
                 return;
@@ -418,8 +476,8 @@ public sealed partial class MainWindow
         var version = _updates.State.Version ?? throw new InvalidOperationException(Localization.Strings.T("Updates.NoInstallable"));
         var kind = _updates.State.Kind ?? "zip";
         var payload = _updates.State.Path;
-        if (kind == "zip" && (payload is null || !File.Exists(payload))) throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
-        var workRoot = Path.Combine(UpdatesRoot, $"install-{version}-{Guid.NewGuid().ToString("N")[..8]}");
+        if (payload is null || !File.Exists(payload)) throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
+        var workRoot = Path.Combine(UpdatesRoot, $"install-{Guid.NewGuid():N}");
         var runnerDirectory = Path.Combine(workRoot, "runner");
         Directory.CreateDirectory(runnerDirectory);
         var plan = new UpdateInstallPlan
@@ -439,24 +497,37 @@ public sealed partial class MainWindow
         var planFile = Path.Combine(workRoot, "plan.json");
         var runnerPath = Path.Combine(runnerDirectory, plan.ExecutableName);
         if (dryRun) { Directory.Delete(workRoot, true); return new(plan, planFile, runnerPath); }
-        await CopyRunnerAsync(AppContext.BaseDirectory, runnerDirectory);
-        File.WriteAllText(planFile, System.Text.Json.JsonSerializer.Serialize(plan, DesktopJsonContext.Instance.UpdateInstallPlan));
-        return new(plan, planFile, runnerPath);
+        var prepared = new PreparedUpdate(plan, planFile, runnerPath);
+        try
+        {
+            var channel = UpdateSettings.Load().Channel;
+            await Task.Run(() =>
+            {
+                _updates.State.VerifyForInstall(AppVersion.Current, channel);
+                UpdateRunner.PreparePayload(plan);
+                InstallFiles.CopyOwned(plan.InstallDirectory, runnerDirectory);
+                File.WriteAllText(planFile, System.Text.Json.JsonSerializer.Serialize(plan, DesktopJsonContext.Instance.UpdateInstallPlan));
+            });
+            return prepared;
+        }
+        catch (Exception ex)
+        {
+            DiscardInstallFolder(prepared);
+            throw new InvalidOperationException(UpdateRunner.FormatError(ex), ex);
+        }
     }
 
-    private static async Task CopyRunnerAsync(string source, string destination)
+    /// <summary>Removes a prepared folder that was never handed to the updater. It holds copies only.</summary>
+    private static void DiscardInstallFolder(PreparedUpdate prepared)
     {
-        await Task.Run(() =>
+        try
         {
-            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
-            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-            {
-                var relative = Path.GetRelativePath(root, file);
-                var target = Path.Combine(destination, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target, overwrite: true);
-            }
-        });
+            Directory.Delete(Path.GetDirectoryName(prepared.PlanFile)!, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Serilog.Log.Warning(ex, "A prepared update folder stayed in place");
+        }
     }
 
     // ---------------------------------------------------------------- settings dialog
@@ -479,6 +550,7 @@ public sealed partial class MainWindow
         var channel = dialog.Select(Localization.Strings.T("Updates.ChannelLabel"), new[] { Localization.Strings.T("Updates.ChannelStable"), Localization.Strings.T("Updates.ChannelPreview") }, settings.Channel == "preview" ? 1 : 0);
         var startup = dialog.Check(Localization.Strings.T("Updates.CheckOnStartup"), settings.CheckOnStartup);
         var auto = dialog.Check(Localization.Strings.T("Updates.AutoDownload"), settings.AutoDownload);
+        dialog.Note(Localization.Strings.T("Updates.DownloadPolicy"));
         dialog.Note(Localization.Strings.T("Updates.ChannelNote"));
         var check = new Button { Content = Localization.Strings.T("Updates.CheckNow"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         check.Click += async (_, _) => await Guard(async () =>
@@ -514,7 +586,7 @@ public sealed partial class MainWindow
         {
             Runtime = "win-x64", FileName = $"TermFold-{version}-win-x64.zip", Size = size,
             Url = $"https://github.com/{UpdateService.Repository}/releases/download/v{version}/TermFold-{version}-win-x64.zip",
-            Sha256 = new string('a', 64)
+            Sha256 = payloadPath is null ? new string('a', 64) : InstallFiles.Digest(payloadPath)
         };
         var update = new AvailableUpdate(new ChannelManifest { SchemaVersion = 1, Channel = "preview", Version = version }, asset);
         _updates.State.Channel = "preview";

@@ -200,6 +200,116 @@ public sealed class TermFoldStore : IProjectStore
     }
     public AppSettings LoadSettings() => Load<AppSettings>("settings").SingleOrDefault() ?? new();
     public void SaveSettings(AppSettings settings) { Validate(settings); Save("settings", "default", settings); }
+
+    /// <summary>
+    /// Stores only what changed between <paramref name="before"/> and <paramref name="edited"/> and returns the
+    /// settings as they are now, with everything other windows saved in the meantime.
+    /// </summary>
+    public AppSettings SaveSettingsChanges(AppSettings before, AppSettings edited)
+    {
+        Validate(edited);
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        var merged = SettingsMerge.Apply(before, edited, ReadOne<AppSettings>(db, tx, "settings") ?? new());
+        Validate(merged);
+        Put(db, tx, "settings", "default", merged);
+        tx.Commit();
+        return merged;
+    }
+
+    /// <summary>Replaces the settings and keeps the previous ones for <see cref="RestoreImportBackup"/>.</summary>
+    internal void ReplaceSettingsWithBackup(AppSettings settings)
+    {
+        Validate(settings);
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        BeginBackup(db, tx);
+        Backup(db, tx, "settings", "default");
+        Put(db, tx, "settings", "default", settings);
+        tx.Commit();
+    }
+
+    /// <summary>Puts back every document the last import wrote, and removes the ones it added.</summary>
+    public bool RestoreImportBackup()
+    {
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        using var command = db.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='import_backup';";
+        if (Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0)
+        {
+            return false;
+        }
+        command.CommandText = """
+            DELETE FROM documents WHERE EXISTS (SELECT 1 FROM import_backup b WHERE b.kind=documents.kind AND b.id=documents.id AND b.json IS NULL);
+            UPDATE documents SET json=(SELECT b.json FROM import_backup b WHERE b.kind=documents.kind AND b.id=documents.id)
+                WHERE EXISTS (SELECT 1 FROM import_backup b WHERE b.kind=documents.kind AND b.id=documents.id);
+            INSERT INTO documents(kind,id,json) SELECT kind,id,json FROM import_backup b WHERE json IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.kind=b.kind AND d.id=b.id);
+            DROP TABLE import_backup;
+            """;
+        command.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    private static void BeginBackup(SqliteConnection db, SqliteTransaction tx)
+    {
+        using var command = db.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "DROP TABLE IF EXISTS import_backup; CREATE TABLE import_backup(kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT);";
+        command.ExecuteNonQuery();
+    }
+
+    private static void Backup(SqliteConnection db, SqliteTransaction tx, string kind, string id)
+    {
+        using var command = db.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "INSERT INTO import_backup(kind,id,json) VALUES($kind,$id,(SELECT json FROM documents WHERE kind=$kind AND id=$id));";
+        command.Parameters.AddWithValue("$kind", kind);
+        command.Parameters.AddWithValue("$id", id);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Reads a full export and counts what a merge import would add or overwrite, without writing.</summary>
+    public async Task<ImportPreview> PreviewImportAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var incoming = await ReadSnapshotAsync(path, cancellationToken).ConfigureAwait(false);
+        var local = LoadSnapshot();
+        var added = 0;
+        var updated = 0;
+        void Count<TItem>(IEnumerable<TItem> now, IEnumerable<TItem> next, Func<TItem, string> id)
+        {
+            var known = now.ToDictionary(id, item => JsonSerializer.Serialize(item, TypeInfo<TItem>()), StringComparer.Ordinal);
+            foreach (var item in next)
+            {
+                if (!known.TryGetValue(id(item), out var old))
+                {
+                    added++;
+                }
+                else if (old != JsonSerializer.Serialize(item, TypeInfo<TItem>()))
+                {
+                    updated++;
+                }
+            }
+        }
+        Count(local.Projects, incoming.Projects, p => p.Id);
+        Count(local.Tools, incoming.Tools, t => t.Id);
+        Count(local.LaunchPlans, incoming.LaunchPlans, p => p.Id);
+        Count(local.Sessions, incoming.Sessions, s => s.Id);
+        return new(added, updated, 0, []);
+    }
+
+    private static async Task<TermFoldSnapshot> ReadSnapshotAsync(string path, CancellationToken cancellationToken)
+    {
+        await TransferFiles.RequireAsync(path, TransferKind.Full, cancellationToken).ConfigureAwait(false);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
+        var snapshot = await JsonSerializer.DeserializeAsync(stream, TypeInfo<TermFoldSnapshot>(), cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Snapshot is empty.");
+        ValidateSnapshot(snapshot);
+        return snapshot;
+    }
     public SavedLayout LoadLayout() { var layout = Load<SavedLayout>("layout").SingleOrDefault() ?? new(); WorkspaceLayout.Migrate(layout); return layout; }
     public void SaveLayout(SavedLayout layout) { Validate(layout); Save("layout", "default", layout); }
     public IReadOnlyList<ProjectLaunchPlan> LoadLaunchPlans(string? projectId = null) => Load<ProjectLaunchPlan>("plan").Where(p => projectId is null || p.ProjectId == projectId).ToList();
@@ -310,6 +420,8 @@ public sealed class TermFoldStore : IProjectStore
         var snapshot = LoadSnapshot();
         // The exported file is plain JSON that people move around and share; the key never leaves this machine.
         snapshot.Settings.AiApiKey = "";
+        snapshot.Settings.AiApiEndpoint = AddressRedactor.WithoutCredentials(snapshot.Settings.AiApiEndpoint);
+        snapshot.Settings.GlobalProxy = AddressRedactor.WithoutCredentials(snapshot.Settings.GlobalProxy);
         var fullPath = Path.GetFullPath(path);
         if (StringComparer.OrdinalIgnoreCase.Equals(fullPath, DatabasePath) ||
             StringComparer.OrdinalIgnoreCase.Equals(fullPath, DatabasePath + "-wal") ||
@@ -328,17 +440,20 @@ public sealed class TermFoldStore : IProjectStore
 
     public async Task<ImportResult> ImportAsync(string path, bool replace = false, CancellationToken cancellationToken = default)
     {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
-        var snapshot = await JsonSerializer.DeserializeAsync(stream, TypeInfo<TermFoldSnapshot>(), cancellationToken)
-            ?? throw new InvalidDataException("Snapshot is empty.");
-        ValidateSnapshot(snapshot);
+        var snapshot = await ReadSnapshotAsync(path, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         using var db = Open();
         using var tx = db.BeginTransaction();
+        BeginBackup(db, tx);
+        foreach (var (kind, id) in snapshot.Projects.Select(p => ("project", p.Id)).Concat(snapshot.Tools.Select(t => ("tool", t.Id)))
+            .Concat(snapshot.LaunchPlans.Select(p => ("plan", p.Id))).Concat(snapshot.Sessions.Select(x => ("session", x.Id))))
+        {
+            Backup(db, tx, kind, id);
+        }
         if (replace)
         {
-            // Exports carry no key, so keep the one configured here; one found in an older file is ignored.
-            snapshot.Settings.AiApiKey = ReadOne<AppSettings>(db, tx, "settings")?.AiApiKey ?? "";
+            snapshot.Settings.AiApiKey = AiCommandService.KeyForImport(
+                ReadOne<AppSettings>(db, tx, "settings"), snapshot.Settings.AiApiEndpoint);
             using var clear = db.CreateCommand();
             clear.Transaction = tx;
             clear.CommandText = "DELETE FROM documents;";

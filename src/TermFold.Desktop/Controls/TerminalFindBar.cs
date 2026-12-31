@@ -31,6 +31,7 @@ internal sealed class TerminalFindBar : Border
     private bool _useRegex;
     private bool _wholeWord;
     private CancellationTokenSource? _searchCts;
+    private RegexSearchStatus _regexStatus;
     private IReadOnlyList<TerminalRegexMatch> _regexMatches = [];
     private int _regexCurrentIndex = -1;
     private Action? _onClosed;
@@ -80,9 +81,8 @@ internal sealed class TerminalFindBar : Border
             Margin = new Thickness(4, 0)
         };
 
-        static void SetEdgeTip(Control button, string tip)
+        static void SetEdgeTip(Control button)
         {
-            ToolTip.SetTip(button, tip);
             ToolTip.SetPlacement(button, PlacementMode.BottomEdgeAlignedRight);
             ToolTip.SetIsPointAtCenter(button, true);
         }
@@ -93,7 +93,7 @@ internal sealed class TerminalFindBar : Border
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small
         };
-        SetEdgeTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
+        SetEdgeTip(_caseButton);
         _caseButton.Click += (_, _) =>
         {
             _caseSensitive = !_caseSensitive;
@@ -108,7 +108,7 @@ internal sealed class TerminalFindBar : Border
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small
         };
-        SetEdgeTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
+        SetEdgeTip(_regexButton);
         _regexButton.Click += (_, _) =>
         {
             _useRegex = !_useRegex;
@@ -124,7 +124,7 @@ internal sealed class TerminalFindBar : Border
             ButtonType = ButtonType.Text,
             SizeType = CustomizableSizeType.Small
         };
-        SetEdgeTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
+        SetEdgeTip(_wholeWordButton);
         _wholeWordButton.Click += (_, _) =>
         {
             _wholeWord = !_wholeWord;
@@ -139,7 +139,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.UpOutlined)
         };
-        SetEdgeTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
+        SetEdgeTip(_prevButton);
         _prevButton.Click += (_, _) => FindPrevious();
 
         _nextButton = new Button
@@ -148,7 +148,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.DownOutlined)
         };
-        SetEdgeTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
+        SetEdgeTip(_nextButton);
         _nextButton.Click += (_, _) => FindNext();
 
         _closeButton = new Button
@@ -157,7 +157,7 @@ internal sealed class TerminalFindBar : Border
             SizeType = CustomizableSizeType.Small,
             Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined)
         };
-        SetEdgeTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
+        SetEdgeTip(_closeButton);
         _closeButton.Click += (_, _) => Close();
 
         Child = new StackPanel
@@ -166,17 +166,25 @@ internal sealed class TerminalFindBar : Border
             Spacing = 4,
             Children = { _queryBox, _countLabel, _caseButton, _regexButton, _wholeWordButton, _prevButton, _nextButton, _closeButton }
         };
+        RefreshLocalization();
+    }
+
+    private static void SetTip(Control button, string tip)
+    {
+        ToolTip.SetTip(button, tip);
+        Avalonia.Automation.AutomationProperties.SetName(button, tip);
     }
 
     public void RefreshLocalization()
     {
+        Avalonia.Automation.AutomationProperties.SetName(_queryBox, Localization.Strings.T("TerminalFind.Placeholder"));
         _queryBox.PlaceholderText = Localization.Strings.T("TerminalFind.Placeholder");
-        ToolTip.SetTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
-        ToolTip.SetTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
-        ToolTip.SetTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
-        ToolTip.SetTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
-        ToolTip.SetTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
-        ToolTip.SetTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
+        SetTip(_caseButton, Localization.Strings.T("TerminalFind.CaseSensitive"));
+        SetTip(_regexButton, Localization.Strings.T("TerminalFind.Regex"));
+        SetTip(_wholeWordButton, Localization.Strings.T("TerminalFind.WholeWord"));
+        SetTip(_prevButton, Localization.Strings.T("TerminalFind.Previous"));
+        SetTip(_nextButton, Localization.Strings.T("TerminalFind.Next"));
+        SetTip(_closeButton, Localization.Strings.T("TerminalFind.Close"));
     }
 
     public void Open(TerminalControl target, Action? onClosed = null)
@@ -285,14 +293,18 @@ internal sealed class TerminalFindBar : Border
         {
             target.ClearSearch();
             var lines = SnapshotLines(target);
-            IReadOnlyList<TerminalRegexMatch> matches;
+            RegexSearchResult result;
             try
             {
-                matches = await Task.Run(
-                    () => TerminalSearchPattern.FindRegex(lines, query, _caseSensitive, _wholeWord), token);
+                var caseSensitive = _caseSensitive;
+                var wholeWord = _wholeWord;
+                result = await Task.Run(() => TerminalSearchPattern.Search(lines, query, caseSensitive,
+                    wholeWord, cancellationToken: token), token);
             }
             catch (OperationCanceledException) { return; }
             if (token.IsCancellationRequested || !ReferenceEquals(_target, target)) return;
+            _regexStatus = result.Status;
+            var matches = result.Matches;
             _regexMatches = matches;
             _regexCurrentIndex = matches.Count > 0 ? 0 : -1;
             if (matches.Count > 0) ScrollToMatch(target, matches[0]);
@@ -374,12 +386,21 @@ internal sealed class TerminalFindBar : Border
         if (_useRegex)
         {
             var totalRegex = _regexMatches.Count;
-            _countLabel.Text = totalRegex == 0 ? "0 / 0" : $"{Math.Max(1, _regexCurrentIndex + 1)} / {totalRegex}";
+            var count = $"{Math.Max(1, _regexCurrentIndex + 1)} / {totalRegex}";
+            _countLabel.Text = _regexStatus switch
+            {
+                RegexSearchStatus.Invalid => Localization.Strings.T("TerminalFind.Invalid"),
+                RegexSearchStatus.TimedOut => Localization.Strings.T("TerminalFind.TimedOut")
+                    + (totalRegex > 0 ? $" · {count}" : ""),
+                RegexSearchStatus.LimitReached => count + "+",
+                _ when totalRegex == 0 => Localization.Strings.T("TerminalFind.NoMatches"),
+                _ => count
+            };
             return;
         }
         var total = _target.SearchHitCount;
         var current = total > 0 ? Math.Max(1, _target.SearchCurrentIndex + 1) : 0;
         var suffix = _target.SearchTruncated ? "+" : "";
-        _countLabel.Text = $"{current} / {total}{suffix}";
+        _countLabel.Text = total == 0 ? Localization.Strings.T("TerminalFind.NoMatches") : $"{current} / {total}{suffix}";
     }
 }

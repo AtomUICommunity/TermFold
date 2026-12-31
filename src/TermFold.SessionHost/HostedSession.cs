@@ -51,6 +51,7 @@ internal sealed class HostedSession
     private int _ptyDisposed;
     private readonly OscDirectoryTracker _directories;
     private readonly AgentHeuristicTracker _heuristic = new();
+    private readonly bool _startsAgent;
     private readonly CancellationTokenSource _heuristicStop = new();
     private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
     public LaunchSpec Launch { get; private set; }
@@ -69,6 +70,8 @@ internal sealed class HostedSession
         _agentSessionId = carried?.AgentSessionId;
         _agentKind = carried?.AgentKind;
         if (previousOutput is { Length: > 0 } && replayLimit > 0) SeedReplay(previousOutput, replayLimit, launch.Rows);
+        _startsAgent = KnownAgents.Starts(launch);
+        _heuristic.Enabled = _startsAgent;
         _name = launch.Name;
         _columns = launch.Columns;
         _rows = launch.Rows;
@@ -431,6 +434,10 @@ internal sealed class HostedSession
                 var reported = _directories.FeedAll(buffer.AsSpan(0, read));
                 var limit = FindUsageLimit(buffer.AsSpan(0, read));
                 var now = DateTimeOffset.UtcNow;
+                if (reported.AgentKind is not null || KnownAgents.InTitle(reported.Title))
+                {
+                    _heuristic.Enabled = true;
+                }
                 var heuristicState = _heuristic.OnOutput(buffer.AsSpan(0, read), now);
                 var triggerEvents = _triggerMatcher?.Observe(buffer.AsSpan(0, read), now);
                 lock (_gate)
@@ -491,12 +498,22 @@ internal sealed class HostedSession
                         _agentState = reported.AgentState;
                         _stateSource = "osc";
                         if (reported.AgentState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
-                        if (reported.AgentState == AgentStates.Idle) _heuristic.OnPrompt(now);
+                        if (reported.AgentState == AgentStates.Idle)
+                        {
+                            _heuristic.OnPrompt(now);
+                            // Back at the shell: an agent that was started from it has ended.
+                            if (reported.AgentKind is null)
+                            {
+                                _heuristic.Enabled = _startsAgent;
+                            }
+                        }
                     }
-                    else if (heuristicState is not null && _stateSource != "hook" && heuristicState != _agentState)
+                    var heuristicChanged = false;
+                    if (reported.AgentState is null && heuristicState is not null && _stateSource != "hook" && heuristicState != _agentState)
                     {
                         _agentState = heuristicState;
                         _stateSource = "heuristic";
+                        heuristicChanged = true;
                         if (heuristicState == AgentStates.Working) { _lastCommandExitCode = null; _usageLimit = null; }
                     }
                     if (reported.CommandExitCode.HasValue) _lastCommandExitCode = reported.CommandExitCode;
@@ -529,7 +546,7 @@ internal sealed class HostedSession
                         _progressValue = 0;
                         progressChanged = true;
                     }
-                    if (dirChanged || remoteDirChanged || reported.HasAny || limitChanged || triggerChanged || progressChanged)
+                    if (dirChanged || remoteDirChanged || reported.HasAny || limitChanged || triggerChanged || progressChanged || heuristicChanged)
                         _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }

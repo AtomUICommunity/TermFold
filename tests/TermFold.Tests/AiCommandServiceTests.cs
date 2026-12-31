@@ -89,6 +89,76 @@ public sealed class AiCommandServiceTests
         Assert.Equal("SSH remote", AiCommandService.DescribeShell("/bin/bash", isRemote: true));
     }
 
+    [Theory]
+    [InlineData("https://other.invalid/v1", false)]
+    [InlineData("https://api.invalid:8443/v1", false)]
+    [InlineData("http://api.invalid/v1", false)]
+    [InlineData("https://API.invalid:443/another", true)]
+    public async Task Imports_only_keep_the_local_key_for_the_same_origin(string endpoint, bool sameOrigin)
+    {
+        var root = Directory.CreateTempSubdirectory("tf-ai-import-");
+        try
+        {
+            var source = new TermFoldStore(Path.Combine(root.FullName, "source"));
+            var target = new TermFoldStore(Path.Combine(root.FullName, "target"));
+            source.SaveSettings(new AppSettings { AiApiEndpoint = endpoint, AiApiKey = "fake-source", AiModel = "test" });
+            var path = Path.Combine(root.FullName, "settings.json");
+            foreach (var portable in new[] { true, false })
+            {
+                target.SaveSettings(new AppSettings { AiApiEndpoint = "https://api.invalid/v1", AiApiKey = "fake-local" });
+                if (portable)
+                {
+                    await new SettingsSyncService(source).ExportToFileAsync(path);
+                    await new SettingsSyncService(target).ImportFromFileAsync(path, true);
+                }
+                else
+                {
+                    await source.ExportAsync(path);
+                    await target.ImportAsync(path, replace: true);
+                }
+                var handler = new StubHandler("{}");
+                using var client = new HttpClient(handler);
+                var settings = target.LoadSettings();
+                await new AiCommandService(client, _ => null).GenerateAsync(settings, new("list", "Linux", "bash", "/tmp"));
+                Assert.Equal(new Uri(endpoint), handler.Target);
+                Assert.Equal(sameOrigin ? "Bearer fake-local" : null, handler.Authorization);
+                Assert.Equal(sameOrigin ? "fake-local" : "", settings.AiApiKey);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("http://other.invalid/v1", false)]
+    [InlineData("http://localhost.invalid/v1", false)]
+    [InlineData("http://localhost:11434/v1", true)]
+    [InlineData("http://127.0.0.1/v1", true)]
+    [InlineData("http://[::1]/v1", true)]
+    [InlineData("https://other.invalid/v1", true)]
+    public async Task Plain_http_only_sends_keys_to_loopback(string endpoint, bool authorized)
+    {
+        var handler = new StubHandler("{}");
+        using var client = new HttpClient(handler);
+        await new AiCommandService(client, _ => null).GenerateWithOpenAiAsync(endpoint, "fake-local", "test", "list");
+        Assert.Equal(new Uri(endpoint), handler.Target);
+        Assert.Equal(authorized ? "Bearer fake-local" : null, handler.Authorization);
+    }
+
+    [Fact]
+    public async Task Provider_environment_key_does_not_follow_a_changed_port()
+    {
+        var handler = new StubHandler("{}");
+        using var client = new HttpClient(handler);
+        var settings = new AppSettings { AiApiEndpoint = "https://api.openai.com:8443/v1", AiModel = "test" };
+        await new AiCommandService(client, _ => "fake-env").GenerateAsync(settings, new("list", "Linux", "bash", "/tmp"));
+        Assert.NotNull(handler.Target);
+        Assert.Null(handler.Authorization);
+    }
+
     [Fact]
     public void Settings_sync_bundle_never_exports_or_imports_ai_api_key()
     {
@@ -114,7 +184,7 @@ public sealed class AiCommandServiceTests
             AiModel = "old-model"
         };
         var imported = SettingsSyncService.MergeBundle(local, bundle, overwriteKeybindings: true);
-        Assert.Equal("sk-local-secret", imported.AiApiKey);
+        Assert.Equal("", imported.AiApiKey);
         Assert.Equal("https://api.deepseek.com/v1/chat/completions", imported.AiApiEndpoint);
         Assert.Equal("deepseek-chat", imported.AiModel);
     }
@@ -228,6 +298,7 @@ public sealed class AiCommandServiceTests
     {
         private readonly string _responseJson;
         public string? RequestBody { get; private set; }
+        public Uri? Target { get; private set; }
         public string? Authorization { get; private set; }
 
         public StubHandler(string responseJson) => _responseJson = responseJson;
@@ -236,6 +307,7 @@ public sealed class AiCommandServiceTests
         {
             if (request.Content is not null)
                 RequestBody = await request.Content.ReadAsStringAsync(cancellationToken);
+            Target = request.RequestUri;
             Authorization = request.Headers.Authorization?.ToString();
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

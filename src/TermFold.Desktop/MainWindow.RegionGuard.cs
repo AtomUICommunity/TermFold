@@ -12,17 +12,103 @@ using TermFold.Data;
 
 namespace TermFold.Desktop;
 
+internal sealed class RegionLaunchCancelledException : OperationCanceledException { }
+
 public partial class MainWindow
 {
-    private sealed class ToolRegionDraft
+    internal sealed class ToolRegionDraft(ToolProfile tool, bool isDiscovered)
     {
-        public required ToolProfile Tool { get; init; }
-        public bool IsDiscovered { get; init; }
-        public bool Enabled { get; set; }
-        public List<string> AllowedRegions { get; } = [];
+        public ToolProfile Tool { get; } = tool;
+        public bool IsDiscovered { get; } = isDiscovered;
+        public bool Enabled { get; set; } = RegionGuard.IsCheckEnabled(tool);
+        public List<string> AllowedRegions { get; } = [.. RegionGuard.GetAllowedRegions(tool)];
+
+        public ToolProfile? GetUpdate()
+        {
+            var regions = AllowedRegions.Where(r => !string.IsNullOrWhiteSpace(r))
+                .Select(r => r.Trim().ToUpperInvariant()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var toggleChanged = Enabled != RegionGuard.IsCheckEnabled(Tool);
+            var regionsChanged = !regions.SequenceEqual(RegionGuard.GetAllowedRegions(Tool));
+            if (!toggleChanged && !regionsChanged)
+            {
+                return null;
+            }
+
+            // Leave untouched overrides null so they still follow the preset.
+            var updated = Tool.Clone();
+            if (toggleChanged)
+            {
+                updated.RegionCheckEnabled = Enabled;
+            }
+            if (regionsChanged)
+            {
+                updated.AllowedRegions = regions;
+            }
+            return updated;
+        }
     }
 
-    private async void RegionGuardClick(object? s, RoutedEventArgs e) => await Guard(async () =>
+    private Task VerifyRegionForLaunchAsync(TermFold.Protocol.LaunchSpec spec) =>
+        VerifyRegionForLaunchAsync(RegionGuard.ResolveTool(_tools, spec.ToolId, spec.Executable), spec.Environment);
+
+    private async Task VerifyRegionForLaunchAsync(ToolProfile? tool, IReadOnlyDictionary<string, string> environment)
+    {
+        try
+        {
+            await RegionGuard.VerifyLaunchAsync(tool, environment, _windowClosedCts.Token);
+        }
+        catch (RegionCheckException error)
+        {
+            // A launch can originate in a modal tool, layout or worktree dialog.
+            Window owner = OwnedWindows.OfType<FormDialog>().LastOrDefault(w => w.IsVisible) ?? (Window)this;
+            var dialog = new FormDialog(Localization.Strings.T("RegionGuard.BlockedTitle"), 520);
+            var reason = error.Failure switch
+            {
+                RegionCheckFailure.EmptyAllowlist => Localization.Strings.T("RegionGuard.EmptyAllowlist"),
+                RegionCheckFailure.InvalidProxy => Localization.Strings.T("RegionGuard.InvalidProxy"),
+                RegionCheckFailure.Timeout => Localization.Strings.T("RegionGuard.Timeout"),
+                RegionCheckFailure.NotAllowed => Localization.Strings.F("RegionGuard.NotAllowed",
+                    error.DetectedRegion, string.Join(", ", error.AllowedRegions)),
+                _ => Localization.Strings.T("RegionGuard.ProbeFailed")
+            };
+            dialog.Note(Localization.Strings.F("RegionGuard.Blocked", error.ToolName, reason));
+
+            var cancel = new Button { Content = Localization.Strings.T("Dialog.Cancel") };
+            var skip = new Button { Content = Localization.Strings.T("RegionGuard.SkipOnce") };
+            var settings = new Button
+            {
+                Content = Localization.Strings.T("RegionGuard.OpenSettings"), ButtonType = ButtonType.Primary
+            };
+            var openSettings = false;
+            cancel.Click += (_, _) => dialog.Close(false);
+            skip.Click += (_, _) => dialog.Close(true);
+            settings.Click += (_, _) =>
+            {
+                openSettings = true;
+                dialog.Close(false);
+            };
+            dialog.Add(new StackPanel
+            {
+                Spacing = 8, Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                Children = { cancel, skip, settings }
+            });
+
+            if (await dialog.ShowDialog<bool>(owner))
+            {
+                return;
+            }
+            if (openSettings)
+            {
+                await ShowRegionSettingsAsync(owner);
+            }
+            // Unwind multi-pane launches through their existing partial-session cleanup.
+            throw new RegionLaunchCancelledException();
+        }
+    }
+
+    private async void RegionGuardClick(object? s, RoutedEventArgs e) => await Guard(() => ShowRegionSettingsAsync(this));
+
+    private async Task ShowRegionSettingsAsync(Window owner)
     {
         var d = new FormDialog(Localization.Strings.T("RegionGuard.Title"), 620);
         var expBadge = new Border
@@ -46,21 +132,8 @@ public partial class MainWindow
 
         var english = string.Equals(_settings.Language, "en-US", StringComparison.OrdinalIgnoreCase);
         var discoveredTools = RegionGuard.DiscoverMissingAiClis(_tools);
-        var drafts = _tools.Select(t => new ToolRegionDraft
-        {
-            Tool = t,
-            IsDiscovered = false,
-            Enabled = RegionGuard.IsCheckEnabled(t)
-        }).Concat(discoveredTools.Select(t => new ToolRegionDraft
-        {
-            Tool = t,
-            IsDiscovered = true,
-            Enabled = RegionGuard.IsCheckEnabled(t)
-        })).ToList();
-        foreach (var draft in drafts)
-        {
-            draft.AllowedRegions.AddRange(RegionGuard.GetAllowedRegions(draft.Tool));
-        }
+        var drafts = _tools.Select(t => new ToolRegionDraft(t, false))
+            .Concat(discoveredTools.Select(t => new ToolRegionDraft(t, true))).ToList();
 
         if (drafts.Count == 0)
         {
@@ -83,37 +156,38 @@ public partial class MainWindow
 
         d.Actions(() =>
         {
+            var added = false;
             foreach (var draft in drafts)
             {
-                var t = draft.Tool;
-                var updated = new ToolProfile
+                if (draft.GetUpdate() is not { } updated)
                 {
-                    Id = t.Id,
-                    Name = t.Name,
-                    Executable = t.Executable,
-                    Arguments = t.Arguments.ToList(),
-                    ResumeArguments = t.ResumeArguments.ToList(),
-                    Environment = new Dictionary<string, string>(t.Environment),
-                    Color = t.Color,
-                    RegionCheckEnabled = draft.Enabled,
-                    AllowedRegions = draft.AllowedRegions
-                        .Where(r => !string.IsNullOrWhiteSpace(r))
-                        .Select(r => r.Trim().ToUpperInvariant())
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToList()
-                };
+                    continue;
+                }
                 _store.SaveTool(updated);
                 var idx = _tools.FindIndex(x => x.Id == updated.Id);
-                if (idx >= 0) _tools[idx] = updated;
-                else _tools.Add(updated);
+                if (idx >= 0)
+                {
+                    _tools[idx] = updated;
+                }
+                else
+                {
+                    _tools.Add(updated);
+                    added = true;
+                }
             }
-            if (drafts.Any(x => x.IsDiscovered)) RenderNavigation();
-            if (drafts.Count > 0) Notice(Localization.Strings.T("RegionGuard.Saved"));
+            if (added)
+            {
+                RenderNavigation();
+            }
+            if (drafts.Count > 0)
+            {
+                Notice(Localization.Strings.T("RegionGuard.Saved"));
+            }
             return Task.CompletedTask;
         }, Localization.Strings.T("Dialog.Save"));
 
-        await d.ShowDialog<bool>(this);
-    });
+        await d.ShowDialog<bool>(owner);
+    }
 
     private static Control BuildRegionGuardCard(ToolRegionDraft draft, bool english)
     {
@@ -183,12 +257,19 @@ public partial class MainWindow
             InnerLeftContent = ThemeTokens.Icon(AntDesignIconKind.SearchOutlined)
         };
 
+        var disclosure = new TextBlock
+        {
+            Text = Localization.Strings.T("RegionGuard.Providers"),
+            TextWrapping = TextWrapping.Wrap,
+            Classes = { "secondary", "status" },
+            IsVisible = draft.Enabled
+        };
         var bodyStack = new StackPanel
         {
             Spacing = 8,
             IsEnabled = draft.Enabled,
             Opacity = draft.Enabled ? 1.0 : 0.55,
-            Children = { chipsPanel, searchBox, suggestionsPanel }
+            Children = { disclosure, chipsPanel, searchBox, suggestionsPanel }
         };
 
         void RefreshChips()
@@ -282,6 +363,7 @@ public partial class MainWindow
         toggle.IsCheckedChanged += (_, _) =>
         {
             draft.Enabled = toggle.IsChecked == true;
+            disclosure.IsVisible = draft.Enabled;
             bodyStack.IsEnabled = draft.Enabled;
             bodyStack.Opacity = draft.Enabled ? 1.0 : 0.55;
         };

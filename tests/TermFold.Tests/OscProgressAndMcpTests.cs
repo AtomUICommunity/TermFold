@@ -202,7 +202,7 @@ public sealed class OscProgressAndMcpTests
         public Task<SessionInfo> NotifyAsync(string sessionId, string message, bool attention, CancellationToken ct) =>
             Task.FromResult(_sample with { Notice = message, AgentState = attention ? AgentStates.Blocked : _sample.AgentState });
 
-        public Task<SessionInfo?> WaitStateAsync(string sessionId, string targetState, TimeSpan timeout, CancellationToken ct) =>
-            Task.FromResult<SessionInfo?>(_sample with { AgentState = targetState });
+        public Task<WaitResult> WaitStateAsync(string sessionId, string targetState, TimeSpan timeout, CancellationToken ct) =>
+            Task.FromResult(new WaitResult(WaitOutcome.Reached, _sample with { AgentState = targetState }));
     }
 }

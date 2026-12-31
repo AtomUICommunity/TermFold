@@ -66,23 +66,41 @@ public sealed partial class MainWindow
         ValidateBroadcast();
         var targets = _broadcastTargets;
         if (!targets.Contains(activeId)) return written;
-        var failed = 0;
+        var failed = new List<string>();
+        // A paste or a command is worth a round trip: the host then says when a terminal refused it.
+        var confirm = bytes.Length > 32 || bytes.Span.IndexOf((byte)'\r') > 0;
         foreach (var id in targets)
         {
             if (id == activeId) continue;
             if (targets != _broadcastTargets || _broadcastWorkspace != _layout.SelectedWorkspaceId) return written;
-            if (!_connections.TryGetValue(id, out var conn)) { failed++; continue; }
+            if (!_connections.TryGetValue(id, out var conn)) { failed.Add(id); continue; }
             try
             {
-                await conn.WriterStream.WriteAsync(bytes);
+                await WriteToPaneAsync(conn, bytes, confirm);
                 written += bytes.Length;
-                await conn.WriterStream.FlushAsync();
             }
-            catch (Exception ex) { failed++; Log.Warning(ex, "Broadcast failed for {SessionId}", id); }
+            catch (Exception ex) { failed.Add(id); Log.Warning(ex, "Broadcast failed for {SessionId}", id); }
         }
-        if (failed == 0 || targets != _broadcastTargets) return written;
+        if (failed.Count == 0 || targets != _broadcastTargets) return written;
         ToggleBroadcastInput();
-        Notice(Localization.Strings.F("Broadcast.Failed", failed), true);
+        NoticeWriteFailed("Broadcast.Failed", failed);
         return written;
+    }
+
+    private static async Task WriteToPaneAsync(Porta.Pty.IPtyConnection connection, ReadOnlyMemory<byte> bytes, bool confirm)
+    {
+        if (confirm && connection is TermFold.Sessions.PipePtyConnection pipe)
+        {
+            await pipe.WriteConfirmedAsync(bytes);
+            return;
+        }
+        await connection.WriterStream.WriteAsync(bytes);
+        await connection.WriterStream.FlushAsync();
+    }
+
+    private void NoticeWriteFailed(string key, IReadOnlyList<string> ids)
+    {
+        var names = string.Join(", ", ids.Select(id => _sessions.FirstOrDefault(s => s.Id == id) is { } session ? DisplayPaneTitle(session) : id));
+        Notice(() => Localization.Strings.F(key, names), true);
     }
 }

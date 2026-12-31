@@ -92,7 +92,7 @@ public sealed partial class MainWindow
             // Saving under an existing name replaces that template, so re-saving after a change does not duplicate it.
             _settings.LayoutTemplates.RemoveAll(t => string.Equals(t.Name, template.Name, StringComparison.CurrentCultureIgnoreCase));
             _settings.LayoutTemplates.Add(template);
-            _store.SaveSettings(_settings);
+            SaveSettings();
             Notice(Localization.Strings.F("Layout.SavedNotice", template.Name));
             return Task.CompletedTask;
         });
@@ -120,7 +120,7 @@ public sealed partial class MainWindow
     {
         if (Project is not { } project) { Notice(Localization.Strings.T("Notice.SelectProjectFirst")); return; }
         var d = new FormDialog(Localization.Strings.T("Layout.ApplyTitle"), 560);
-        var templates = _settings.LayoutTemplates;
+        var templates = _settings.LayoutTemplates.ToList();
         ChoiceField? picker = null;
         TextBlock? preview = null;
         if (templates.Count > 0)
@@ -148,8 +148,8 @@ public sealed partial class MainWindow
             {
                 var idx = Math.Clamp(picker!.SelectedIndex, 0, templates.Count - 1);
                 var removed = templates[idx];
-                templates.RemoveAt(idx);
-                _store.SaveSettings(_settings);
+                _settings.LayoutTemplates.RemoveAll(t => t.Id == removed.Id);
+                SaveSettings();
                 Notice(Localization.Strings.F("Layout.DeletedNotice", removed.Name));
                 d.Close(false);
             };
@@ -181,11 +181,11 @@ public sealed partial class MainWindow
             try { imported = await LayoutTemplates.ImportAsync(path); }
             catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
             {
-                Notice(Localization.Strings.F("Layout.ImportFailed", ex.Message), true);
+                Notice(() => Localization.Strings.F("Layout.ImportFailed", ex.Message), true);
                 return;
             }
-            templates.AddRange(imported);
-            _store.SaveSettings(_settings);
+            _settings.LayoutTemplates.AddRange(imported);
+            SaveSettings();
             Notice(Localization.Strings.F("Layout.ImportedNotice", imported.Count));
             d.Close(false);
         });
@@ -196,26 +196,30 @@ public sealed partial class MainWindow
             d.Actions(async () =>
             {
                 var tpl = templates[Math.Clamp(picker!.SelectedIndex, 0, templates.Count - 1)];
-                if (tpl.Tree is not null) { await ApplyLayoutTreeAsync(tpl, project); return; }
-                await CreateShellAsync(newWorkspace: true);
-                for (var i = 1; i < tpl.PaneCount; i++) await CreateShellAsync("vertical");
-                if (tpl.PaneCount > 1) await ApplyTilingPresetAsync(tpl.Preset);
+                await ApplyLayoutTemplateAsync(tpl, project);
             }, Localization.Strings.T("Layout.ApplyBtn"));
         else d.Actions(() => Task.CompletedTask, Localization.Strings.T("Dialog.Close"));
         await d.ShowDialog<bool>(this);
     }
 
     /// <summary>Opens a new workspace laid out as <paramref name="template"/>, starting every pane's program.</summary>
-    private async Task ApplyLayoutTreeAsync(LayoutTemplate template, ProjectProfile project)
+    private async Task ApplyLayoutTemplateAsync(LayoutTemplate template, ProjectProfile project)
     {
-        var created = new List<string>();
+        LayoutTemplates.Validate(template);
+        var panes = LayoutTemplates.Panes(template.Tree).ToList();
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
         {
             NormalizePanes();
             SaveWorkspaceSnapshot();
-            var root = await StartAsync(template.Tree!);
+            var ids = await LayoutTemplates.StartAllAsync(template.PaneCount,
+                index => StartAsync(template.Tree is null ? null : panes[index]), RemoveAsync);
+            var next = 0;
+            PaneNode Place(LayoutTemplateNode node) => node.IsSplit
+                ? new PaneNode { First = Place(node.First!), Second = Place(node.Second!), Orientation = node.Orientation ?? "vertical", Ratio = node.Ratio }
+                : PaneLayout.Single(ids[next++]);
+            var root = template.Tree is null ? BuildTiledTree(ids, template.Preset) : Place(template.Tree);
             var first = PaneLayout.SessionIds(root).First();
             BeginWorkspace(project.Id, first, template.Name);
             _layout.Panes = root;
@@ -223,33 +227,25 @@ public sealed partial class MainWindow
             _sessions = await ListWindowSessionsAsync(); NormalizePanes();
             SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         }
-        catch
-        {
-            // A pane that could not start leaves no half-built workspace and no orphan terminals behind.
-            foreach (var id in created)
-            {
-                try { await _client.StopAsync(id); await _client.DeleteAsync(id); }
-                catch (Exception ex) { Log.Debug(ex, "Cleaning up template pane {SessionId} failed", id); }
-            }
-            throw;
-        }
         finally { _refreshGate.Release(); _createLock.Release(); }
 
-        async Task<PaneNode> StartAsync(LayoutTemplateNode node)
+        async Task RemoveAsync(string id)
         {
-            if (node.IsSplit)
-                return new PaneNode
-                {
-                    First = await StartAsync(node.First!), Second = await StartAsync(node.Second!),
-                    Orientation = node.Orientation ?? "vertical", Ratio = node.Ratio
-                };
-            var directory = LayoutTemplates.ResolveDirectory(project.Directory, node.RelativeDirectory);
-            var tool = _tools.FirstOrDefault(t => t.Id == node.ToolId)
-                ?? new ToolProfile { Id = "template", Name = node.Name ?? Path.GetFileNameWithoutExtension(node.Executable ?? "terminal"), Executable = node.Executable ?? "" };
-            var spec = await BuildLaunchSpecAsync(tool, project, directory, node.Arguments, node.Name);
-            var session = await _client.CreateAsync(spec);
-            created.Add(session.Id);
-            return PaneLayout.Single(session.Id);
+            try { await _client.StopAsync(id); await _client.DeleteAsync(id); }
+            catch (Exception ex) { Log.Debug(ex, "Cleaning up template pane {SessionId} failed", id); }
+        }
+
+        // A template from before the tree was stored has no pane descriptions: every pane is the default shell.
+        async Task<string> StartAsync(LayoutTemplateNode? pane)
+        {
+            if (pane is null)
+            {
+                return (await _client.CreateAsync(await BuildLaunchSpecAsync(ResolveDefaultToolProfile(), project))).Id;
+            }
+            var directory = LayoutTemplates.ResolveDirectory(project.Directory, pane.RelativeDirectory);
+            var tool = _tools.FirstOrDefault(t => t.Id == pane.ToolId)
+                ?? new ToolProfile { Id = "template", Name = pane.Name ?? Path.GetFileNameWithoutExtension(pane.Executable ?? "terminal"), Executable = pane.Executable ?? "" };
+            return (await _client.CreateAsync(await BuildLaunchSpecAsync(tool, project, directory, pane.Arguments, pane.Name))).Id;
         }
     }
 
@@ -421,7 +417,7 @@ public sealed partial class MainWindow
             var shown = DisplayPaneTitle(session);
             if (name is { Length: > DisplayNames.MaxLength })
             {
-                Notice(Localization.Strings.F("Name.TooLongErr", DisplayNames.MaxLength), true);
+                Notice(() => Localization.Strings.F("Name.TooLongErr", DisplayNames.MaxLength), true);
                 editor.Text = shown;
                 return;
             }
@@ -433,7 +429,22 @@ public sealed partial class MainWindow
             await Guard(async () => { await _client.RenameAsync(sessionId, name, "manual"); await RefreshAsync(); });
         }
         finally { _committingTitles.Remove(sessionId); }
-    }    private void FocusActiveTerminal()
+    }
+
+    private async Task FocusPaneAsync(string id)
+    {
+        ActivatePane(id);
+        if (_zoomedSessionId is { } zoomed && zoomed != id)
+        {
+            await RenderWorkspaceAsync();
+        }
+        if (_layout.SelectedSessionId == id)
+        {
+            FocusActiveTerminal();
+        }
+    }
+
+    private void FocusActiveTerminal()
     {
         if (_layout.SelectedSessionId is not {} id) return;
         if (_terminals.TryGetValue(id, out var terminal)) terminal.Focus();
@@ -474,8 +485,11 @@ public sealed partial class MainWindow
         NormalizePanes();
         C<StackPanel>("Welcome").IsVisible = _layout.Panes is null;
         var visibleIds = PaneLayout.SessionIds(_layout.Panes).ToHashSet();
-        if (_zoomedSessionId is { } z && (!visibleIds.Contains(z) || visibleIds.Count <= 1))
+        if (_zoomedSessionId is { } z && (z != _layout.SelectedSessionId || !visibleIds.Contains(z) || visibleIds.Count <= 1))
+        {
             _zoomedSessionId = null;
+            UpdateZoomBroadcastBadges();
+        }
         var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + $"|z:{_zoomedSessionId}|h:{_settings.ShowPaneHeaderActions}|hs:{_settings.HideSinglePaneHeader}|" + string.Join('|', visibleIds
             .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid == 0}:{(s.State == SessionStates.Exited ? SessionStates.Exited : "live")}:{s.RestoredFromState}"; }));
         if (_workspaceKey == key) { UpdatePaneHighlights(); UpdatePaneHeaders(); return; }
@@ -660,6 +674,6 @@ public sealed partial class MainWindow
                 Key.Up => p.Center.Y < origin.Y - 1, _ => p.Center.Y > origin.Y + 1
             })
             .OrderBy(p => Math.Pow(p.Center.X - origin.X, 2) + Math.Pow(p.Center.Y - origin.Y, 2)).FirstOrDefault();
-        if (target.Key is not null) { ActivatePane(target.Key); FocusActiveTerminal(); }
+        if (target.Key is not null) { _ = Guard(() => FocusPaneAsync(target.Key)); }
     }
 }

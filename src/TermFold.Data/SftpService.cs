@@ -20,13 +20,13 @@ public static class SftpService
         var result = new List<SftpEntry>();
         foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
         {
-            var line = raw.Trim();
+            var line = raw.TrimStart();
             if (line.Length == 0 || line.StartsWith("sftp>", StringComparison.Ordinal)) continue;
             // ls -la: drwxr-xr-x    2 user group   4096 Jan 01 12:00 name
-            var match = Regex.Match(line, @"^([\-dl])([rwxstST\-\*]{9})[+@.]?\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(?:\d{1,2}:\d{2}|\d{4})\s+(.+)$");
-            if (!match.Success) match = Regex.Match(line, @"^([\-dl])([rwxstST\-\*]{9})[+@.]?\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$");
+            var match = Regex.Match(line, @"^([\-dl])([rwxstST\-\*]{9})[+@.]?\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(?:\d{1,2}:\d{2}|\d{4})\s(.+)$");
+            if (!match.Success) match = Regex.Match(line, @"^([\-dl])([rwxstST\-\*]{9})[+@.]?\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s(.+)$");
             if (!match.Success) continue;
-            var name = match.Groups[4].Value.Trim();
+            var name = match.Groups[4].Value;
             if (name is "." or "..") continue;
             var isDir = match.Groups[1].Value == "d" || name.EndsWith("/", StringComparison.Ordinal);
             long.TryParse(match.Groups[3].Value, out var size);
@@ -80,8 +80,16 @@ public static class SftpService
         }
     }
 
-    private static string SanitizeBatchArg(string value) =>
-        value.Replace("\"", "").Replace("\n", "").Replace("\r", "").Replace("\0", "");
+    // OpenSSH's batch parser accepts \" and \\ inside double quotes. Dropping characters here
+    // would silently select a different remote file.
+    private static string SanitizeBatchArg(string value)
+    {
+        if (value.IndexOfAny(['\r', '\n', '\0']) >= 0)
+        {
+            throw new ArgumentException("Invalid character in SFTP path.", nameof(value));
+        }
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    }
 
     // Git for Windows' sftp treats a backslash as an escape; both it and the system client accept C:/.
     private static string LocalBatchArg(string path) =>
@@ -96,6 +104,21 @@ public static class SftpService
         if (entries.Count == 0 && output.Contains("Permission denied", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(output.Trim());
         return entries;
+    }
+
+    internal static string UploadFileBatch(string localPath, string remotePath) =>
+        $"put \"{LocalBatchArg(localPath)}\" \"{SanitizeBatchArg(remotePath)}\"\n";
+
+    public static Task UploadFileAsync(string hostSpec, string localPath, string remotePath, CancellationToken cancellationToken = default)
+        => RunBatchAsync(hostSpec, UploadFileBatch(localPath, remotePath), TimeSpan.FromMinutes(5), cancellationToken);
+
+    // A short listing includes dotfiles and names whose owner/date format the long-list parser cannot read.
+    public static async Task<IReadOnlySet<string>> ListNamesAsync(string hostSpec, string directory)
+    {
+        var cd = directory is "" or "." ? "" : $"@cd \"{SanitizeBatchArg(directory)}\"\n";
+        var output = await RunBatchAsync(hostSpec, cd + "@ls -1a\n", TimeSpan.FromSeconds(15));
+        return output.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(name => name.TrimEnd('/')).ToHashSet(StringComparer.Ordinal);
     }
 
     public static Task UploadAsync(string hostSpec, string localPath, string remoteDirectory, CancellationToken cancellationToken = default)
@@ -154,8 +177,12 @@ public static class SftpService
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
+        start.ArgumentList.Add("-o");
+        start.ArgumentList.Add("BatchMode=yes");
         foreach (var part in CommandLineParser.Split(hostSpec))
+        {
             start.ArgumentList.Add(part == "-P" ? "-p" : part);
+        }
         start.ArgumentList.Add(command);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("ssh could not start.");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -167,8 +194,10 @@ public static class SftpService
             await process.WaitForExitAsync(cts.Token);
             var output = await stdout;
             var error = await stderr;
-            if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(output))
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"sftp exited with code {process.ExitCode}" : error.Trim());
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? $"ssh exited with code {process.ExitCode}" : error.Trim());
+            }
             return string.IsNullOrWhiteSpace(output) ? error : output;
         }
         catch (OperationCanceledException)
@@ -202,7 +231,7 @@ public static class SftpService
         try { await DownloadAsync(hostSpec, remotePath, local, cancellationToken).ConfigureAwait(false); }
         catch { SftpTempFileSync.CleanupDirectory(directory); throw; }
         var sync = new SftpTempFileSync(local,
-            (path, token) => UploadAsync(hostSpec, path, remoteDirectory, token),
+            (path, token) => UploadFileAsync(hostSpec, path, remotePath, token),
             remoteHashAsync: token => HashRemoteFileAsync(hostSpec, remotePath, directory, token));
         sync.Start();
         try { openFile(local); }

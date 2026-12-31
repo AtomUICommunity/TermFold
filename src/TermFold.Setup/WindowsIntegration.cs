@@ -76,6 +76,16 @@ internal static partial class WindowsIntegration
     public static string DefaultInstallDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "TermFold");
 
+    internal static string? RegisteredDirectory()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+        using var key = Registry.CurrentUser.OpenSubKey(UninstallKeyPath);
+        return key?.GetValue("InstallLocation") as string;
+    }
+
     public static bool IsInUse(string installDir)
     {
         var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir)) + Path.DirectorySeparatorChar;
@@ -143,13 +153,18 @@ internal static partial class WindowsIntegration
         var startMenuDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "TermFold");
         if (Directory.Exists(startMenuDir))
         {
-            try { Directory.Delete(startMenuDir, recursive: true); } catch { }
+            TermFold.Data.InstallFiles.RequireUnlinked(startMenuDir);
+            File.Delete(Path.Combine(startMenuDir, "TermFold.lnk"));
+            if (!Directory.EnumerateFileSystemEntries(startMenuDir).Any())
+            {
+                Directory.Delete(startMenuDir);
+            }
         }
 
         var desktopShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "TermFold.lnk");
         if (File.Exists(desktopShortcut))
         {
-            try { File.Delete(desktopShortcut); } catch { }
+            File.Delete(desktopShortcut);
         }
     }
 

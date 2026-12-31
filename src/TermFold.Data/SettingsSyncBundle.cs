@@ -5,6 +5,8 @@ namespace TermFold.Data;
 /// <summary>A portable settings package: no local paths, secrets or session history.</summary>
 public sealed class SettingsSyncBundle
 {
+    /// <summary>Tells this file from a full export, which the other import reads.</summary>
+    public string Kind { get; set; } = TransferFiles.SettingsMarker;
     public int SchemaVersion { get; set; } = 1;
     public DateTimeOffset ExportedAt { get; set; } = DateTimeOffset.UtcNow;
     public AppSettings? Settings { get; set; }
@@ -21,8 +23,9 @@ public sealed class SettingsSyncService
 
     private readonly Func<AppSettings> _load;
     private readonly Action<AppSettings> _save;
+    private readonly TermFoldStore? _store;
 
-    public SettingsSyncService(TermFoldStore store) : this(store.LoadSettings, store.SaveSettings) { }
+    public SettingsSyncService(TermFoldStore store) : this(store.LoadSettings, store.SaveSettings) => _store = store;
 
     public SettingsSyncService(Func<AppSettings> load, Action<AppSettings> save)
     {
@@ -57,6 +60,7 @@ public sealed class SettingsSyncService
         copy.GlobalEnvironment = new();
         copy.ErrorExplainCommand = "";
         copy.AiApiKey = "";
+        copy.AiApiEndpoint = AddressRedactor.WithoutCredentials(copy.AiApiEndpoint);
         copy.GlobalHotkey = "";
         copy.Worktrees = new();
         copy.SshHosts = new();
@@ -95,14 +99,13 @@ public sealed class SettingsSyncService
         imported.GlobalProxy = local.GlobalProxy;
         imported.GlobalEnvironment = new Dictionary<string, string>(local.GlobalEnvironment);
         imported.ErrorExplainCommand = local.ErrorExplainCommand;
-        imported.AiApiKey = local.AiApiKey;
+        imported.AiApiKey = AiCommandService.KeyForImport(local, imported.AiApiEndpoint);
         imported.GlobalHotkey = local.GlobalHotkey;
         imported.Worktrees = local.Worktrees.ToList();
         imported.SshHosts = local.SshHosts.ToList();
 
-        var shortcuts = overwriteKeybindings
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
-            : new Dictionary<string, string>(local.Shortcuts, StringComparer.Ordinal);
+        // Merging adds and updates: a shortcut or template only this computer has is never taken away.
+        var shortcuts = new Dictionary<string, string>(local.Shortcuts, StringComparer.Ordinal);
         foreach (var pair in bundle.Keybindings ?? [])
         {
             if (overwriteKeybindings || !shortcuts.ContainsKey(pair.Key))
@@ -110,7 +113,7 @@ public sealed class SettingsSyncService
         }
         imported.Shortcuts = shortcuts;
 
-        var templates = local.CommandTemplates.Where(t => !string.Equals(t.Scope, "global", StringComparison.OrdinalIgnoreCase)).ToList();
+        var templates = local.CommandTemplates.ToList();
         foreach (var template in bundle.GlobalTemplates ?? [])
         {
             if (template is null || string.IsNullOrWhiteSpace(template.Name) || template.Command is null) continue;
@@ -165,12 +168,59 @@ public sealed class SettingsSyncService
         }
     }
 
+    /// <summary>Reads the file and says what importing it would change, without writing anything.</summary>
+    public async Task<ImportPreview> PreviewAsync(string path, bool overwriteKeybindings, CancellationToken cancellationToken = default)
+    {
+        var local = _load();
+        return Compare(local, MergeBundle(local, await ReadAsync(path, cancellationToken).ConfigureAwait(false), overwriteKeybindings));
+    }
+
     public async Task<AppSettings> ImportFromFileAsync(string path, bool overwriteKeybindings, CancellationToken cancellationToken = default)
+    {
+        var bundle = await ReadAsync(path, cancellationToken).ConfigureAwait(false);
+        var merged = MergeBundle(_load(), bundle, overwriteKeybindings);
+        if (_store is not null)
+        {
+            _store.ReplaceSettingsWithBackup(merged);
+        }
+        else
+        {
+            _save(merged);
+        }
+        return merged;
+    }
+
+    internal static ImportPreview Compare(AppSettings local, AppSettings merged)
+    {
+        var added = 0;
+        var updated = 0;
+        var removed = 0;
+        void Count(Dictionary<string, string> before, Dictionary<string, string> after)
+        {
+            added += after.Keys.Count(key => !before.ContainsKey(key));
+            updated += after.Count(pair => before.TryGetValue(pair.Key, out var old) && old != pair.Value);
+            removed += before.Keys.Count(key => !after.ContainsKey(key));
+        }
+        Count(local.Shortcuts, merged.Shortcuts);
+        Count(local.CommandTemplates.ToDictionary(t => t.Id, t => JsonSerializer.Serialize(t, DataJsonContext.Instance.CommandTemplate)),
+            merged.CommandTemplates.ToDictionary(t => t.Id, t => JsonSerializer.Serialize(t, DataJsonContext.Instance.CommandTemplate)));
+        Count(local.LayoutTemplates.ToDictionary(t => t.Id, t => JsonSerializer.Serialize(t, DataJsonContext.Instance.LayoutTemplate)),
+            merged.LayoutTemplates.ToDictionary(t => t.Id, t => JsonSerializer.Serialize(t, DataJsonContext.Instance.LayoutTemplate)));
+        string[] counted = [nameof(AppSettings.Shortcuts), nameof(AppSettings.CommandTemplates), nameof(AppSettings.LayoutTemplates)];
+        var before = JsonSerializer.SerializeToNode(local, DataJsonContext.Instance.AppSettings)!.AsObject();
+        var after = JsonSerializer.SerializeToNode(merged, DataJsonContext.Instance.AppSettings)!.AsObject();
+        var changes = after.Where(pair => !counted.Contains(pair.Key)
+            && !System.Text.Json.Nodes.JsonNode.DeepEquals(pair.Value, before[pair.Key])).Select(pair => pair.Key).ToList();
+        return new(added, updated, removed, changes);
+    }
+
+    private static async Task<SettingsSyncBundle> ReadAsync(string path, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var info = new FileInfo(path);
         if (!info.Exists) throw new FileNotFoundException("Settings bundle not found.", path);
         if (info.Length > MaxFileBytes) throw new InvalidDataException("The settings bundle is larger than 1 MB.");
+        await TransferFiles.RequireAsync(path, TransferKind.Settings, cancellationToken).ConfigureAwait(false);
         SettingsSyncBundle? bundle;
         try
         {
@@ -188,8 +238,6 @@ public sealed class SettingsSyncService
         bundle.GlobalTemplates ??= new();
         bundle.LayoutTemplates ??= new();
         bundle.Keybindings ??= new();
-        var merged = MergeBundle(_load(), bundle, overwriteKeybindings);
-        _save(merged);
-        return merged;
+        return bundle;
     }
 }

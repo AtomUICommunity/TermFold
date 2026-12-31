@@ -224,7 +224,7 @@ public sealed partial class MainWindow
     private async Task<bool> CanCloseConfirmedAsync()
     {
         if ((await _client.GetHostInfoAsync()).SupportsConfirmedClose) return true;
-        Notice(Localization.Strings.T("Recovery.LegacyShutdown"), true);
+        Notice(() => Localization.Strings.T("Recovery.LegacyShutdown"), true);
         return false;
     }
 
@@ -235,7 +235,7 @@ public sealed partial class MainWindow
     {
         if (!((App)Application.Current!).Windows.Any(w => w != this &&
             w._layout.WorkspaceTabs.Any(tab => tab.ProjectId == projectId))) return true;
-        Notice(Localization.Strings.T("Project.OtherWindow"), true);
+        Notice(() => Localization.Strings.T("Project.OtherWindow"), true);
         return false;
     }
 
@@ -266,7 +266,7 @@ public sealed partial class MainWindow
                     !PaneLayout.SessionIds(pair.Key.Panes).ToHashSet().SetEquals(pair.Value)) ||
                 (projectId != null && _layout.WorkspaceTabs.Any(w => w.ProjectId == projectId && !panes.ContainsKey(w))))
             {
-                Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+                Notice(() => Localization.Strings.T("Recovery.TasksChanged"), true);
                 return false;
             }
             foreach (var (tab, ids) in panes)
@@ -275,7 +275,7 @@ public sealed partial class MainWindow
                 if (!_layout.WorkspaceTabs.Contains(tab) || !PaneLayout.SessionIds(tab.Panes).Contains(id) ||
                     SessionWindowClaimTable.IsClaimedByOther(id, this))
                 {
-                    Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+                    Notice(() => Localization.Strings.T("Recovery.TasksChanged"), true);
                     return false;
                 }
                 var session = approved[id];
@@ -291,7 +291,7 @@ public sealed partial class MainWindow
         }
         catch (TermFold.Sessions.SessionException ex) when (ex.Code == ErrorCodes.SessionChanged)
         {
-            Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+            Notice(() => Localization.Strings.T("Recovery.TasksChanged"), true);
             return false;
         }
         finally
@@ -359,7 +359,7 @@ public sealed partial class MainWindow
         if (_layout.WorkspaceTabs.Any(w => w.ProjectId == project.Id) ||
             ((App)Application.Current!).Windows.Any(w => w._createLock.CurrentCount == 0))
         {
-            Notice(Localization.Strings.T("Recovery.TasksChanged"), true);
+            Notice(() => Localization.Strings.T("Recovery.TasksChanged"), true);
             return;
         }
         _catalog.Remove(project.Id);

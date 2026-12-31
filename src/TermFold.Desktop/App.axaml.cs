@@ -9,6 +9,13 @@ public sealed partial class App : Application
     public IReadOnlyList<MainWindow> Windows => _windows;
     public MainWindow? PrimaryWindow => _windows.FirstOrDefault(w => w.IsPrimaryWindow);
 
+    private readonly ApplicationShutdown _shutdown = new();
+
+    internal async Task QuitAllAsync(Sessions.SessionClient client, Func<Task<string?>> stopHost, Action<string> failed)
+    {
+        await _shutdown.RunAsync(client, stopHost, () => PrimaryWindow?.Quit(), failed);
+    }
+
     internal void RegisterWindow(MainWindow window)
     {
         if (!_windows.Contains(window)) _windows.Add(window);
@@ -27,6 +34,10 @@ public sealed partial class App : Application
     /// </summary>
     internal MainWindow? OpenSecondaryWindow(MainWindow owner, string? projectId = null, string? workspaceId = null)
     {
+        if (_shutdown.Pending)
+        {
+            return null;
+        }
         var primary = owner.IsPrimaryWindow ? owner : (owner.PrimaryOwner ?? PrimaryWindow ?? owner);
         WorkspacePaneState? transferred = null;
         if (!string.IsNullOrWhiteSpace(workspaceId))

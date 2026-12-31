@@ -44,13 +44,34 @@ public sealed class SessionClient : IDisposable
         if (persistScrollback.HasValue) _options.PersistScrollback = persistScrollback.Value;
     }
 
+    private volatile bool _startupSuspended;
+
+    public async Task SuspendStartupAsync()
+    {
+        _startupSuspended = true;
+        await _startup.WaitAsync().ConfigureAwait(false);
+        _startup.Release();
+    }
+
+    public void ResumeStartup() => _startupSuspended = false;
+
+    private void CheckStartup()
+    {
+        if (_startupSuspended)
+        {
+            throw new SessionException("Host shutdown in progress.", ErrorCodes.HostStopping);
+        }
+    }
+
     public async Task EnsureHostAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _startup.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            CheckStartup();
             if (await ProbeAsync(cancellationToken).ConfigureAwait(false)) return;
+            CheckStartup();
             var executable = _options.HostExecutablePath ?? Path.Combine(AppContext.BaseDirectory, "host",
                 OperatingSystem.IsWindows() ? "TermFold.SessionHost.exe" : "TermFold.SessionHost");
             executable = Path.GetFullPath(executable);
@@ -179,7 +200,7 @@ public sealed class SessionClient : IDisposable
         RequestAsync<SessionInfo>("restart-exited", new RestartRequest(exited.Id,
             ExpectedExit: new RunningProcess(exited.Id, exited.Pid, exited.CreatedAt)), cancellationToken);
 
-    public Task<SessionInfo> RestartAsync(string id, string? mode = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("restart", new RestartRequest(id, mode), cancellationToken);
+    public Task<SessionInfo> RestartAsync(string id, string? mode = null, CancellationToken cancellationToken = default, RunningProcess? expected = null) => RequestAsync<SessionInfo>("restart", new RestartRequest(id, mode, expected), cancellationToken);
     public Task<SessionInfo> RenameAsync(string id, string name, string? titleSource = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("rename", new RenameRequest(id, name, titleSource), cancellationToken);
     public Task<SessionInfo> SetStateAsync(string id, string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("set-state", new SetStateRequest(id, agentState, stateSource, attentionAt), cancellationToken);
     /// <summary>Reports an agent's state together with its own session id and an optional message.</summary>
@@ -233,10 +254,10 @@ public sealed class SessionClient : IDisposable
         catch { pipe.Dispose(); throw; }
     }
 
-    public async Task SubscribeEventsAsync(Func<SessionEvent, Task> onEvent, CancellationToken cancellationToken = default)
+    public async Task SubscribeEventsAsync(Func<SessionEvent, Task> onEvent, CancellationToken cancellationToken = default, bool summarySnapshot = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var (pipe, reader, writer) = await OpenEventSubscriptionAsync(cancellationToken).ConfigureAwait(false);
+        var (pipe, reader, writer) = await OpenEventSubscriptionAsync(summarySnapshot, cancellationToken).ConfigureAwait(false);
         using (pipe)
         using (reader)
         using (writer)
@@ -249,17 +270,45 @@ public sealed class SessionClient : IDisposable
         }
     }
 
-    private async Task<(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer)> OpenEventSubscriptionAsync(CancellationToken cancellationToken)
+    /// <summary>Waits until the session reaches <paramref name="target"/>, ends, is removed, or the time is up.</summary>
+    public async Task<WaitResult> WaitAsync(string id, string target, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
-        try { return await OpenEventSubscriptionOnceAsync(cancellationToken).ConfigureAwait(false); }
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (timeout is { } limit)
+        {
+            stop.CancelAfter(limit);
+        }
+        WaitResult? result = null;
+        try
+        {
+            await SubscribeEventsAsync(ev =>
+            {
+                result ??= SessionWait.Evaluate(ev, id, target);
+                if (result is not null)
+                {
+                    stop.Cancel();
+                }
+                return Task.CompletedTask;
+            }, stop.Token, summarySnapshot: true).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return result ?? new(WaitOutcome.TimedOut);
+        }
+        return result ?? new(WaitOutcome.Disconnected);
+    }
+
+    private async Task<(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer)> OpenEventSubscriptionAsync(bool summarySnapshot, CancellationToken cancellationToken)
+    {
+        try { return await OpenEventSubscriptionOnceAsync(summarySnapshot, cancellationToken).ConfigureAwait(false); }
         catch (Exception ex) when (IsConnectionLoss(ex) && !cancellationToken.IsCancellationRequested)
         {
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
-            return await OpenEventSubscriptionOnceAsync(cancellationToken).ConfigureAwait(false);
+            return await OpenEventSubscriptionOnceAsync(summarySnapshot, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private async Task<(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer)> OpenEventSubscriptionOnceAsync(CancellationToken cancellationToken)
+    private async Task<(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer)> OpenEventSubscriptionOnceAsync(bool summarySnapshot, CancellationToken cancellationToken)
     {
         var pipe = NewPipe();
         try
@@ -270,7 +319,7 @@ public sealed class SessionClient : IDisposable
             var reader = Wire.Reader(pipe);
             var writer = Wire.Writer(pipe);
             var id = Guid.NewGuid().ToString("N");
-            await Wire.WriteAsync(writer, Message.Create(id, "subscribe-events"), connectTimeout.Token).ConfigureAwait(false);
+            await Wire.WriteAsync(writer, Message.Create(id, "subscribe-events", new EventsRequest(summarySnapshot)), connectTimeout.Token).ConfigureAwait(false);
             var reply = await Wire.ReadAsync(reader, connectTimeout.Token).ConfigureAwait(false) ?? throw new SessionException($"Host disconnected during subscribe-events{HostState()}", ErrorCodes.HostDisconnected);
             CheckReply(reply, id);
             return (pipe, reader, writer);
@@ -279,18 +328,6 @@ public sealed class SessionClient : IDisposable
     }
 
     private NamedPipeClientStream NewPipe() => new(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-    /// <summary>
-    /// Read-only calls retry once on a reset connection: the host replaces its listener for every accepted
-    /// connection, and on Unix a connect can land in the short window where the previous socket is being
-    /// replaced (ECONNRESET). Repeating a read is always safe.
-    /// </summary>
-    /// <summary>
-    /// A dropped connection is not a coded failure: on Unix a management connect can land in the window
-    /// where the host has just accepted and closed the previous socket (the host replaces its listener for
-    /// every accept), and on any platform the host can go away mid-request. Callers recover by re-reading
-    /// (reads) or by looking the id up before resending (create), so these are worth one more attempt.
-    /// Coded errors - a real "already exists", a protocol mismatch - must never be retried.
-    /// </summary>
     /// <summary>Liveness of the host this client started, appended to connection failures as evidence.</summary>
     private string HostState()
     {
@@ -303,14 +340,30 @@ public sealed class SessionClient : IDisposable
         }
         catch (Exception) { return ""; }
     }
+    /// <summary>
+    /// A dropped connection is not a coded failure: on Unix a management connect can land in the window
+    /// where the host has just accepted and closed the previous socket (the host replaces its listener for
+    /// every accept), and on any platform the host can go away mid-request. Callers recover by re-reading
+    /// (reads) or by looking the id up before resending (create), so these are worth one more attempt.
+    /// Coded errors - a real "already exists", a protocol mismatch - must never be retried.
+    /// </summary>
     private static bool IsConnectionLoss(Exception ex) => ex switch
     {
         SessionException coded => coded.Code == ErrorCodes.HostDisconnected,
         IOException => true,
         _ => false
     };
+    /// <summary>
+    /// Read-only calls retry once on a reset connection: the host replaces its listener for every accepted
+    /// connection, and on Unix a connect can land in the short window where the previous socket is being
+    /// replaced (ECONNRESET). Repeating a read is always safe.
+    /// </summary>
     private async Task<T> RequestAsync<T>(string action, object? payload, CancellationToken cancellationToken)
     {
+        if (action is "create" or "restart" or "restart-exited")
+        {
+            CheckStartup();
+        }
         try { return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false); }
         // A confirmed close is idempotent. The host accepts an absent ID and refuses a replacement
         // process under its management lock. Replay the original identity once after a lost reply.

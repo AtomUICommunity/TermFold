@@ -63,6 +63,16 @@
         </Animation>
       </Style.Animations>
     </Style>
+    <!-- For a state that can last for hours: a few beats when it begins, then the colour alone. An animation
+         without an end redraws the window at the display's rate and kept one core about a tenth busy. -->
+    <Style Selector=":is(Window):not(.no-motion) :is(Control).pulsing-briefly">
+      <Style.Animations>
+        <Animation Duration="0:0:1.1" IterationCount="4" PlaybackDirection="Alternate" Easing="SineEaseInOut">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1"/></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.35"/></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
     <Style Selector=":is(Window):not(.no-motion) :is(Control).attention-flash">
       <Style.Animations>
         <Animation Duration="0:0:0.6" IterationCount="3" Easing="SineEaseInOut">
@@ -133,7 +143,7 @@
       <Setter Property="Background" Value="{atom:SharedTokenResource ColorPrimaryBg}"/>
     </Style>
     <Style Selector="Border.nav-row.active atom|Button.nav">
-      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorPrimary}"/>
+      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorText}"/>
     </Style>
     <Style Selector="Border.nav-row atom|Button.nav">
       <Setter Property="Background" Value="Transparent"/>
@@ -201,6 +211,16 @@
       <Setter Property="Height" Value="16"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Background" Value="{atom:SharedTokenResource ColorFillTertiary}"/>
+    </Style>
+    <!-- Quiet but readable: the secondary text colour, not a faded button that looks disabled. -->
+    <Style Selector="atom|Button.pane-action">
+      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorTextSecondary}"/>
+    </Style>
+    <Style Selector="atom|Button.pane-action:pointerover">
+      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorText}"/>
+    </Style>
+    <Style Selector="atom|Button.pane-action:focus-visible">
+      <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorText}"/>
     </Style>
     <Style Selector="atom|Button.nav">
       <Setter Property="HorizontalAlignment" Value="Stretch"/>

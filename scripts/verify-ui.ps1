@@ -21,7 +21,7 @@ try {
         $cycles = [Math]::Clamp($cycles, 1, 5000)
     }
     $sshTimeout = if ($env:TERMFOLD_VERIFY_SSH_PORT) { 90000 } else { 0 }
-    if (-not $process.WaitForExit(90000 + $sshTimeout + 5000 * $cycles)) {
+    if (-not $process.WaitForExit(110000 + $sshTimeout + 5000 * $cycles)) {
         # This isolated verification process owns its dedicated host and test shells.
         $process.Kill($true)
         # A failed run writes its result and can then stay open: report that failure, not a bare timeout.

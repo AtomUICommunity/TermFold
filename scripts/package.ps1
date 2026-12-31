@@ -24,12 +24,6 @@ $icon = Join-Path $root 'src/TermFold.Desktop/Assets/app.png'
 $numericVersion = $Version.Split('-')[0]
 if ($Runtime.StartsWith('win-')) {
   if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { throw 'Build Windows installers on Windows.' }
-  # Self-update payload: the published tree as a zip. The app swaps this into its install directory
-  # itself, so setup.exe is only needed for the first install and for uninstall.
-  $zipPath = Join-Path $dist "TermFold-$Version-$Runtime.zip"
-  if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-  Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zipPath -CompressionLevel Optimal
-
   # Custom Win32 Native AOT single-file installer: compress published tree into a solid tar.br
   # stream, publish TermFold.Setup.exe (Native AOT), and append payload + trailer ("TFSETUP2").
   $setupOut = Join-Path $root "artifacts/TermFold.Setup-$Runtime"
@@ -40,6 +34,14 @@ if ($Runtime.StartsWith('win-')) {
 
   $stubExe = Join-Path $setupOut 'TermFold.Setup.exe'
   if (-not (Test-Path $stubExe)) { throw "Missing setup stub: $stubExe" }
+  # Ship the current, manifest-aware uninstaller with in-app updates too.
+  $zipPath = Join-Path $dist "TermFold-$Version-$Runtime.zip"
+  if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+  Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zipPath -CompressionLevel Optimal
+  $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Update)
+  try { [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $stubExe, 'uninstall.exe') | Out-Null }
+  finally { $zip.Dispose() }
+
   $tarBrPath = Join-Path $setupOut 'payload.tar.br'
   if (Test-Path $tarBrPath) { Remove-Item $tarBrPath -Force }
 

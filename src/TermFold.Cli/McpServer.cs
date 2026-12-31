@@ -18,7 +18,7 @@ internal interface IMcpSessionBridge
     Task<string> ReadAsync(string sessionId, int lines, CancellationToken ct);
     Task WriteInputAsync(string sessionId, byte[] data, CancellationToken ct);
     Task<SessionInfo> NotifyAsync(string sessionId, string message, bool attention, CancellationToken ct);
-    Task<SessionInfo?> WaitStateAsync(string sessionId, string targetState, TimeSpan timeout, CancellationToken ct);
+    Task<WaitResult> WaitStateAsync(string sessionId, string targetState, TimeSpan timeout, CancellationToken ct);
 }
 
 internal sealed class SessionClientMcpBridge(SessionClient client) : IMcpSessionBridge
@@ -44,38 +44,8 @@ internal sealed class SessionClientMcpBridge(SessionClient client) : IMcpSession
     public Task<SessionInfo> NotifyAsync(string sessionId, string message, bool attention, CancellationToken ct) =>
         client.NotifyAsync(sessionId, message, attention, ct);
 
-    public async Task<SessionInfo?> WaitStateAsync(string sessionId, string targetState, TimeSpan timeout, CancellationToken ct)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
-        SessionInfo? matched = null;
-        try
-        {
-            await client.SubscribeEventsAsync(ev =>
-            {
-                IEnumerable<SessionInfo> candidates = ev.Kind == "snapshot" && ev.Sessions is not null
-                    ? ev.Sessions
-                    : ev.Session is not null ? [ev.Session] : [];
-                var s = candidates.FirstOrDefault(x => x.Id == sessionId);
-                if (s is not null && MatchesState(s, targetState))
-                {
-                    matched = s;
-                    cts.Cancel();
-                }
-                return Task.CompletedTask;
-            }, cts.Token);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-        }
-        return matched;
-    }
-
-    internal static bool MatchesState(SessionInfo s, string target) => target switch
-    {
-        "exited" => s.State == SessionStates.Exited,
-        _ => string.Equals(s.AgentState, target, StringComparison.OrdinalIgnoreCase)
-    };
+    public Task<WaitResult> WaitStateAsync(string sessionId, string targetState, TimeSpan timeout, CancellationToken ct) =>
+        client.WaitAsync(sessionId, targetState, timeout, ct);
 }
 
 internal static class McpServer
@@ -84,21 +54,102 @@ internal static class McpServer
 
     public static async Task<int> RunAsync(SessionClient client, CancellationToken ct = default)
     {
-        var bridge = new SessionClientMcpBridge(client);
-        var stdout = Console.Out;
-        while (!ct.IsCancellationRequested)
+        await ServeAsync(Console.In, Console.Out, new SessionClientMcpBridge(client), ct);
+        return 0;
+    }
+
+    /// <summary>
+    /// Reads on while calls run, so a long wait can be cancelled and a ping is answered at once. Calls that act on
+    /// terminals keep the order they were sent in; only waits run beside them.
+    /// </summary>
+    internal static async Task ServeAsync(TextReader input, TextWriter output, IMcpSessionBridge bridge, CancellationToken ct = default)
+    {
+        using var writing = new SemaphoreSlim(1);
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var running = new System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
+        var tasks = new List<Task>();
+        var queue = Task.CompletedTask;
+
+        async Task AnswerAsync(string line, string? key, Task after)
         {
-            var line = await Console.In.ReadLineAsync(ct);
-            if (line is null) break;
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var response = await HandleLineAsync(line, bridge, ct);
-            if (response is not null)
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(ended.Token);
+            if (key is not null)
             {
-                await stdout.WriteLineAsync(response);
-                await stdout.FlushAsync(ct);
+                running[key] = cancel;
+            }
+            try
+            {
+                await after.WaitAsync(cancel.Token);
+                var response = await HandleLineAsync(line, bridge, cancel.Token);
+                // A cancelled request gets no answer.
+                if (response is null || cancel.IsCancellationRequested)
+                {
+                    return;
+                }
+                await writing.WaitAsync(ct);
+                try
+                {
+                    await output.WriteLineAsync(response);
+                    await output.FlushAsync(ct);
+                }
+                finally { writing.Release(); }
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                if (key is not null)
+                {
+                    running.TryRemove(new(key, cancel));
+                }
+                cancel.Dispose();
             }
         }
-        return 0;
+
+        while (!ct.IsCancellationRequested && await input.ReadLineAsync(ct) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+            var (method, key, tool, cancelled) = Peek(line);
+            if (method == "notifications/cancelled")
+            {
+                if (cancelled is not null && running.TryGetValue(cancelled, out var target))
+                {
+                    try { target.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                }
+                continue;
+            }
+            tasks.RemoveAll(task => task.IsCompleted);
+            var answer = method != "tools/call" ? AnswerAsync(line, null, Task.CompletedTask) : AnswerAsync(line, key, queue);
+            tasks.Add(answer);
+            if (method == "tools/call" && tool != "wait_state")
+            {
+                queue = answer;
+            }
+        }
+        // The client has gone. Finish what it asked for, but do not keep waiting for a terminal on its behalf.
+        await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None));
+        ended.Cancel();
+        await Task.WhenAll(tasks);
+    }
+
+    private static (string? Method, string? Id, string? Tool, string? Cancelled) Peek(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return default;
+            }
+            var parameters = root.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object ? p : default;
+            return (GetString(root, "method"), root.TryGetProperty("id", out var id) ? id.GetRawText() : null, GetString(parameters, "name"),
+                parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("requestId", out var target) ? target.GetRawText() : null);
+        }
+        catch (JsonException) { return default; }
     }
 
     internal static async Task<string?> HandleLineAsync(string line, IMcpSessionBridge bridge, CancellationToken ct = default)
@@ -136,6 +187,7 @@ internal static class McpServer
         {
             return ErrorResponse(id, -32700, $"Parse error: {ex.Message}");
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return id is null ? null : ErrorResponse(id, -32603, ex.Message);
@@ -275,6 +327,7 @@ internal static class McpServer
             };
             return OkResponse(id, ToolResult(text, isError: false));
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return OkResponse(id, ToolResult(ex.Message, isError: true));
@@ -284,9 +337,7 @@ internal static class McpServer
     private static async Task<string> CallListAsync(IMcpSessionBridge bridge, CancellationToken ct)
     {
         var sessions = await bridge.ListAsync(ct);
-        var arr = new JsonArray();
-        foreach (var s in sessions) arr.Add((JsonNode)SessionSummaryJson(s));
-        return arr.ToJsonString();
+        return SessionSummary.Json(sessions).ToJsonString();
     }
 
     private static async Task<string> CallNewAsync(IMcpSessionBridge bridge, JsonElement args, CancellationToken ct)
@@ -321,7 +372,7 @@ internal static class McpServer
             PlaceNear = anchor?.Id,
             PlaceDirection = anchor is null ? null : direction
         }, ct);
-        return SessionSummaryJson(session).ToJsonString();
+        return SessionSummary.Json(session).ToJsonString();
     }
 
     private static async Task<string> CallReadAsync(IMcpSessionBridge bridge, JsonElement args, CancellationToken ct)
@@ -345,11 +396,14 @@ internal static class McpServer
     {
         var sessionId = ResolveSessionId(GetString(args, "session_id"));
         var state = (GetString(args, "state") ?? AgentStates.Idle).Trim().ToLowerInvariant();
+        if (!SessionWait.States.Contains(state))
+        {
+            throw new ArgumentException($"Unknown state '{state}'. Use one of: {string.Join(", ", SessionWait.States)}.");
+        }
         var timeoutSec = Math.Clamp(GetInt(args, "timeout_seconds") ?? 60, 1, 600);
-        var matched = await bridge.WaitStateAsync(sessionId, state, TimeSpan.FromSeconds(timeoutSec), ct);
-        if (matched is null)
-            throw new TimeoutException($"Timed out after {timeoutSec}s waiting for session '{sessionId}' to reach '{state}'.");
-        return SessionSummaryJson(matched).ToJsonString();
+        var result = await bridge.WaitStateAsync(sessionId, state, TimeSpan.FromSeconds(timeoutSec), ct);
+        return result is { Outcome: WaitOutcome.Reached, Session: { } session } ? SessionSummary.Json(session).ToJsonString()
+            : throw new InvalidOperationException(SessionSummary.Describe(result, sessionId, state));
     }
 
     private static async Task<string> CallNotifyAsync(IMcpSessionBridge bridge, JsonElement args, CancellationToken ct)
@@ -359,7 +413,7 @@ internal static class McpServer
         if (string.IsNullOrWhiteSpace(message)) throw new ArgumentException("message is required.");
         var attention = GetBool(args, "attention") ?? false;
         var updated = await bridge.NotifyAsync(sessionId, message, attention, ct);
-        return SessionSummaryJson(updated).ToJsonString();
+        return SessionSummary.Json(updated).ToJsonString();
     }
 
     private static async Task<string> CallExplainAsync(IMcpSessionBridge bridge, JsonElement args, CancellationToken ct)
@@ -367,7 +421,7 @@ internal static class McpServer
         var sessionId = ResolveSessionId(GetString(args, "session_id"));
         var session = (await bridge.ListAsync(ct)).FirstOrDefault(s => s.Id == sessionId)
             ?? throw new InvalidOperationException($"Session '{sessionId}' was not found.");
-        return SessionSummaryJson(session).ToJsonString();
+        return SessionSummary.Json(session).ToJsonString();
     }
 
     private static string ResolveSessionId(string? explicitId)
@@ -379,27 +433,6 @@ internal static class McpServer
             throw new ArgumentException("session_id is required when TERMFOLD_SESSION_ID is not set.");
         return id;
     }
-
-    private static JsonObject SessionSummaryJson(SessionInfo s) => new()
-    {
-        ["id"] = s.Id,
-        ["name"] = s.Name,
-        ["projectId"] = s.ProjectId,
-        ["state"] = s.State,
-        ["agentState"] = s.AgentState,
-        ["stateSource"] = s.StateSource,
-        ["agentKind"] = s.AgentKind,
-        ["agentSessionId"] = s.AgentSessionId,
-        ["oscTitle"] = s.OscTitle,
-        ["cwd"] = s.WorkingDirectory,
-        ["remoteDirectory"] = s.RemoteDirectory,
-        ["notice"] = s.Notice,
-        ["usageLimit"] = s.UsageLimit,
-        ["lastCommandExitCode"] = s.LastCommandExitCode,
-        ["exitCode"] = s.ExitCode,
-        ["progressState"] = s.ProgressState,
-        ["progressValue"] = s.ProgressValue
-    };
 
     private static JsonObject ToolResult(string text, bool isError) => new()
     {

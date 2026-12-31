@@ -146,8 +146,9 @@ internal sealed class OscDirectoryTracker
             if (parts.Length == 0 || parts[0].Length == 0) return null;
             return parts[0] switch
             {
-                "A" => new OscObservation(AgentState: AgentStates.Idle),
-                "B" or "C" => new OscObservation(AgentState: AgentStates.Working),
+                // B ends the prompt: the shell waits for a command. Only C says that one runs.
+                "A" or "B" => new OscObservation(AgentState: AgentStates.Idle),
+                "C" => new OscObservation(AgentState: AgentStates.Working),
                 "D" => new OscObservation(AgentState: AgentStates.Idle, CommandExitCode: parts.Length > 1 && int.TryParse(parts[1], out var code) ? code : 0),
                 _ => null
             };

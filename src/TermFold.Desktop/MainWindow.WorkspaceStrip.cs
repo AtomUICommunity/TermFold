@@ -60,6 +60,20 @@ public sealed partial class MainWindow
         _ => Color.Parse("#6B7280")
     };
 
+    private static double WorkspaceStripWidth(double window) => Math.Max(150, window - 720);
+
+    /// <summary>All entries when they fit, else the current one first and then the ones with news, in their order.</summary>
+    internal static List<T> VisibleChips<T>(IReadOnlyList<T> entries, int limit, Func<T, bool> current, Func<T, bool> news)
+    {
+        if (entries.Count <= limit)
+        {
+            return entries.ToList();
+        }
+        var kept = entries.Select((entry, index) => (entry, index)).Where(e => current(e.entry) || news(e.entry))
+            .OrderByDescending(e => current(e.entry)).ThenBy(e => e.index).Take(limit);
+        return kept.OrderBy(e => e.index).Select(e => e.entry).ToList();
+    }
+
     private void RenderWorkspaceStrip()
     {
         if (TryFind<StackPanel>("WorkspaceStrip") is not { } strip)
@@ -75,9 +89,9 @@ public sealed partial class MainWindow
             return;
         }
         var entries = workspaces.Select((w, i) => (Workspace: w, Index: i, Activity: ActivityOf(w), Current: w.Id == _layout.SelectedWorkspaceId)).ToList();
-        var shown = entries.Count <= MaxWorkspaceChips
-            ? entries
-            : entries.Where(e => e.Current || e.Activity != WorkspaceActivity.Idle).Take(MaxWorkspaceChips).ToList();
+        // A chip needs about 100 px; one that would be cut off is folded instead.
+        var limit = Math.Clamp((int)(strip.MaxWidth / 100), 1, MaxWorkspaceChips);
+        var shown = VisibleChips(entries, limit, e => e.Current, e => e.Activity != WorkspaceActivity.Idle);
         var hidden = entries.Count - shown.Count;
         // Rebuilt only when something it shows changed: refreshes run on every session update.
         var key = string.Join("|", shown.Select(e => $"{e.Workspace.Id}:{e.Workspace.Name}:{e.Activity}:{e.Current}")) + "|" + hidden;
@@ -112,7 +126,7 @@ public sealed partial class MainWindow
         var dot = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(ActivityColor(activity)), VerticalAlignment = VerticalAlignment.Center };
         if (activity is WorkspaceActivity.Blocked or WorkspaceActivity.Done or WorkspaceActivity.Message or WorkspaceActivity.Failed)
         {
-            dot.Classes.Add("pulsing");
+            Motion.PulseBriefly(dot, true);
         }
         var name = new TextBlock
         {
@@ -169,7 +183,7 @@ public sealed partial class MainWindow
         {
             message += "  ·  " + detail;
         }
-        Notice(message, Localization.Strings.T("Strip.NoticeGo"), async () =>
+        Notice(() => message, () => Localization.Strings.T("Strip.NoticeGo"), async () =>
         {
             if (_layout.WorkspaceTabs.Contains(workspace))
             {

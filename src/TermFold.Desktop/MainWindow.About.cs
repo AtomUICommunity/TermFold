@@ -110,6 +110,6 @@ public sealed partial class MainWindow
         if (previous == AppVersion.Current) return;
         try { File.WriteAllText(marker, AppVersion.Current); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
         if (string.IsNullOrEmpty(previous)) return;
-        Notice(T.F("About.UpdatedTo", AppVersion.Current), T.T("About.ShowChanges"), ShowAboutAsync);
+        Notice(() => T.F("About.UpdatedTo", AppVersion.Current), () => T.T("About.ShowChanges"), ShowAboutAsync);
     }
 }

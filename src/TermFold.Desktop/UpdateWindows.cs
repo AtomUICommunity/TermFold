@@ -53,7 +53,7 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
     private readonly UpdateCoordinator _coordinator;
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Value = 0, IsProgressInfoVisible = false };
     private readonly TextBlock _percent = new() { FontSize = 12.5, FontWeight = FontWeight.SemiBold };
-    private readonly TextBlock _detail = new() { FontSize = 11, Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _detail = new() { Margin = new Thickness(10, 0, 0, 0), FontSize = 11, Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _note = new()
     {
         Text = Localization.Strings.T("Updates.DownloadNote"),
@@ -136,7 +136,7 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
         {
             _bar.Value = 1;
             _percent.Text = "100%";
-            _detail.Text = $"  ·  {Size(_coordinator.State.Size)}";
+            _detail.Text = Size(_coordinator.State.Size);
             if (IsVisible && _readyVersion != version)
             {
                 _readyVersion = version;

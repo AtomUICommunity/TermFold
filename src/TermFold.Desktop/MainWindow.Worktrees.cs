@@ -17,7 +17,7 @@ public partial class MainWindow
     internal async Task NewWorktreeSessionAsync()
     {
         if (Project is not { } project) { Notice(Localization.Strings.T("Notice.AddProjectFirst")); return; }
-        if (await _worktrees.FindRepositoryAsync(project.Directory) is null) { Notice(Localization.Strings.T("Worktree.NotARepo"), true); return; }
+        if (await _worktrees.FindRepositoryAsync(project.Directory) is null) { Notice(() => Localization.Strings.T("Worktree.NotARepo"), true); return; }
         var dialog = new FormDialog(Localization.Strings.T("Worktree.NewTitle"), 520);
         var name = dialog.Text(Localization.Strings.T("Worktree.NameLabel"), "", Localization.Strings.T("Worktree.NameHint"));
         var baseRef = dialog.Text(Localization.Strings.T("Worktree.BaseRef"), "HEAD", Localization.Strings.T("Worktree.BaseRefHint"));
@@ -55,7 +55,7 @@ public partial class MainWindow
             baseRef: baseRef, attachExistingBranch: attachExistingBranch);
         _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, worktree.Path));
         _settings.Worktrees.Add(worktree);
-        _store.SaveSettings(_settings);
+        SaveSettings();
         Notice(Localization.Strings.F("Worktree.CreatedNotice", worktree.Branch, worktree.Path));
         return worktree;
     }
@@ -98,7 +98,7 @@ public partial class MainWindow
     internal async Task ShowWorktreeManagerAsync()
     {
         if (Project is not { } project) { Notice(Localization.Strings.T("Notice.AddProjectFirst")); return; }
-        if (await _worktrees.FindRepositoryAsync(project.Directory) is null) { Notice(Localization.Strings.T("Worktree.NotARepo"), true); return; }
+        if (await _worktrees.FindRepositoryAsync(project.Directory) is null) { Notice(() => Localization.Strings.T("Worktree.NotARepo"), true); return; }
         var dialog = new Controls.WorktreeManagerDialog();
         async Task ReloadAsync()
         {
@@ -174,7 +174,7 @@ public partial class MainWindow
             {
                 var branchDeleted = await _worktrees.RemoveAsync(worktree, force: !state.IsClean, _windowClosedCts.Token);
                 _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, info.Path));
-                _store.SaveSettings(_settings);
+                SaveSettings();
                 dialog.SetStatusMessage(Localization.Strings.F(branchDeleted
                     ? "Worktree.RemovedNotice" : "Worktree.RemovedKeptBranchNotice", info.Path, info.Branch));
                 await ReloadAsync();
@@ -266,7 +266,7 @@ public partial class MainWindow
             {
                 var branchDeleted = await _worktrees.RemoveAsync(worktree, force: !state.IsClean, _windowClosedCts.Token);
                 _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, info.Path));
-                _store.SaveSettings(_settings);
+                SaveSettings();
                 dialog.SetStatusMessage(Localization.Strings.F(branchDeleted
                     ? "Worktree.RemovedNotice" : "Worktree.RemovedKeptBranchNotice", info.Path, info.Branch));
                 await ReloadAsync();
@@ -305,8 +305,8 @@ public partial class MainWindow
         catch (Exception ex) { Log.Debug(ex, "Worktree state of {Path} failed", worktree.Path); return; }
         if (!state.Exists)
         {
-            _settings.Worktrees.Remove(worktree);
-            _store.SaveSettings(_settings);
+            _settings.Worktrees.RemoveAll(w => PathEquals(w.Path, worktree.Path));
+            SaveSettings();
             return;
         }
         var text = state.IsClean
@@ -317,7 +317,7 @@ public partial class MainWindow
         {
             var branchDeleted = await _worktrees.RemoveAsync(worktree, force: !state.IsClean);
             _settings.Worktrees.Remove(worktree);
-            _store.SaveSettings(_settings);
+            SaveSettings();
             Notice(Localization.Strings.F(branchDeleted ? "Worktree.RemovedNotice" : "Worktree.RemovedKeptBranchNotice", worktree.Path, worktree.Branch));
         }
         catch (Exception ex) { ShowError(ex); }

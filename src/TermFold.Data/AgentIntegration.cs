@@ -1,6 +1,4 @@
-using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace TermFold.Data;
 
@@ -55,69 +53,26 @@ public static class AgentIntegration
         if (!File.Exists(path)) return new("codex", "Codex", path, "uninstalled", "");
         try
         {
-            var line = FindNotifyLine(File.ReadAllLines(path));
-            if (line is null) return new("codex", "Codex", path, "uninstalled", "");
-            if (line.Contains("termfold", StringComparison.OrdinalIgnoreCase))
-                return new("codex", "Codex", path, "installed", "");
-            return new("codex", "Codex", path, "conflict", line.Trim());
+            var notify = AgentHookFiles.FindNotify(File.ReadAllText(path));
+            if (notify is null) return new("codex", "Codex", path, "uninstalled", "");
+            return AgentHookFiles.IsOurs(notify.Values)
+                ? new("codex", "Codex", path, "installed", "") : new("codex", "Codex", path, "conflict", notify.Text.Trim());
         }
         catch (Exception ex) { return new("codex", "Codex", path, "conflict", ex.Message); }
     }
 
-    public static string? FindNotifyLine(IEnumerable<string> lines)
-    {
-        foreach (var line in lines)
-        {
-            if (line.TrimStart().StartsWith('[')) break;
-            if (Regex.IsMatch(line, @"^\s*notify\s*=")) return line;
-        }
-        return null;
-    }
-
-    public static int FindNotifyLineIndex(IReadOnlyList<string> lines, int topLevel)
-    {
-        for (var i = 0; i < topLevel && i < lines.Count; i++)
-            if (Regex.IsMatch(lines[i], @"^\s*notify\s*=")) return i;
-        return -1;
-    }
-
-    public static string EscapeToml(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
-
     public static string FormatTomlArray(IEnumerable<string> values) =>
         "notify = [" + string.Join(", ", values.Select(v => "\"" + EscapeToml(v) + "\"")) + "]";
 
-    public static IReadOnlyList<string> ParseTomlStringArray(string line)
-    {
-        var result = new List<string>();
-        foreach (Match match in Regex.Matches(line, @"""((?:\\.|[^""\\])*)"""))
-        {
-            var raw = match.Groups[1].Value;
-            var text = new StringBuilder(raw.Length);
-            for (var i = 0; i < raw.Length; i++)
-            {
-                if (raw[i] == '\\' && i + 1 < raw.Length)
-                {
-                    i++;
-                    text.Append(raw[i] switch { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => raw[i] });
-                }
-                else text.Append(raw[i]);
-            }
-            result.Add(text.ToString());
-        }
-        return result;
-    }
+    private static string EscapeToml(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"")
+        .Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
 
     public static string BuildCodexChainLine(IReadOnlyList<string> existing) =>
         FormatTomlArray(new[] { "termfold", "hook", CodexChainPrefix, "--" }.Concat(existing));
 
-    public static IReadOnlyList<string>? UnwrapCodexChain(string line)
-    {
-        var values = ParseTomlStringArray(line);
-        var marker = values.ToList().IndexOf("--");
-        if (marker < 0 || marker + 1 >= values.Count) return null;
-        if (!values.Take(marker).Any(v => v.Contains("termfold", StringComparison.OrdinalIgnoreCase))) return null;
-        return values.Skip(marker + 1).ToArray();
-    }
+    /// <summary>The user's own program behind a chained entry; empty when ours stands alone.</summary>
+    public static IReadOnlyList<string> OriginalNotify(IReadOnlyList<string> values) =>
+        values.SkipWhile(value => value != "--").Skip(1).ToArray();
 
     public static AgentIntegrationStatus DetectGemini(string? path = null)
     {
@@ -143,46 +98,16 @@ public static class AgentIntegration
         catch (Exception ex) { return new("gemini", "Gemini CLI", path, "conflict", ex.Message); }
     }
 
-    public static void InstallGeminiHooks(string path, bool uninstall = false) =>
-        InstallJsonHooks(path, GeminiEvents, "gemini", uninstall);
-
-    public static void InstallClaudeHooks(string path, bool uninstall = false) =>
-        InstallJsonHooks(path, ClaudeEvents, "claude", uninstall);
-
-    private static void InstallJsonHooks(string path, IReadOnlyList<string> events, string agentKind, bool uninstall)
+    public static string PathOf(string kind) => kind switch
     {
-        var root = File.Exists(path)
-            ? JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new JsonObject()
-            : new JsonObject();
-        var hooks = root["hooks"]?.AsObject() ?? new JsonObject();
-        if (!uninstall) root["hooks"] = hooks;
-        var marker = $"termfold hook {agentKind}";
-        foreach (var eventName in events)
-        {
-            var arr = hooks[eventName]?.AsArray() ?? new JsonArray();
-            for (var i = arr.Count - 1; i >= 0; i--)
-            {
-                var text = arr[i]?.ToJsonString() ?? "";
-                if (text.Contains(marker, StringComparison.Ordinal) || text.Contains("termfold state", StringComparison.Ordinal))
-                    arr.RemoveAt(i);
-            }
-            if (!uninstall)
-            {
-                arr.Add((JsonNode)new JsonObject
-                {
-                    ["hooks"] = new JsonArray(new JsonObject
-                    {
-                        ["type"] = "command", ["command"] = $"{marker} {eventName}"
-                    })
-                });
-                hooks[eventName] = arr;
-            }
-            else if (arr.Count == 0) hooks.Remove(eventName);
-        }
-        if (uninstall && hooks.Count == 0) root.Remove("hooks");
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
-    }
+        "codex" => CodexConfigPath(),
+        "gemini" => GeminiSettingsPath(),
+        _ => ClaudeSettingsPath()
+    };
+
+    public static void InstallGeminiHooks(string path, bool uninstall = false) => AgentHookFiles.Write(AgentHookFiles.Plan("gemini", path, uninstall));
+
+    public static void InstallClaudeHooks(string path, bool uninstall = false) => AgentHookFiles.Write(AgentHookFiles.Plan("claude", path, uninstall));
 
     public static bool IsOnPath(string executable, string? pathOverride = null)
     {

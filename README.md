@@ -70,7 +70,7 @@ Download the latest packages from [GitHub Releases](https://github.com/AtomUICom
 | --- | --- | --- |
 | **Windows 10/11 (x64)** | `TermFold-<ver>-win-x64-setup.exe` | Per-user installer (English & Simplified Chinese). The `.zip` asset is used by the built-in self-updater. |
 | **Linux (x64)** | `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` | Native packages for Debian/Ubuntu, Fedora/RHEL, Arch, or portable tarball (`./TermFold`). |
-| **macOS 12+ (arm64 / x64)** | `TermFold-<ver>-osx-<arch>.dmg` · `.tar.gz` | Use `osx-arm64` for Apple Silicon or `osx-x64` for Intel. Drag **TermFold** into Applications. |
+| **macOS 12+ (Apple Silicon)** | `TermFold-<ver>-osx-arm64.dmg` · `.tar.gz` | Added to a release when its macOS build succeeds; update by downloading the new version. Drag **TermFold** into Applications. |
 
 **Mainland China:** the Windows self-update package and the macOS packages (`.dmg`, `.tar.gz`) are mirrored to [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases) shortly after each release. The built-in updater checks Gitee and GitHub together and downloads from Gitee when both have the same version, so updates stay fast without any setting. The Windows installer and the Linux packages are on GitHub.
 
@@ -128,7 +128,7 @@ Default Windows / Linux bindings. **Every key is rebindable** in Settings → Cu
 
 | Component | Responsibility |
 | --- | --- |
-| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.3.5 desktop UI, standalone controls (`SidebarPanel`, `TerminalPaneView`), view models (CommunityToolkit.Mvvm, compiled bindings), settings, localization, updater |
+| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.4.2 desktop UI, standalone controls (`SidebarPanel`, `TerminalPaneView`), view models (CommunityToolkit.Mvvm, compiled bindings), settings, localization, updater |
 | `src/TermFold.SessionHost` | Isolated persistent PTY host, bounded replay buffer, OSC parser, event mailbox, optional `ProxyGuard` |
 | `src/TermFold.Sessions` | Named-pipe / Unix-socket client, Protocol v2 event subscription, PTY stream adapter |
 | `src/TermFold.Protocol` | Versioned (v2) JSON-lines protocol, structured error codes, AOT source-generated JSON context |
@@ -204,7 +204,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 | --- | --- | --- |
 | **Windows 10/11 (x64)** | `TermFold-<ver>-win-x64-setup.exe` | 按当前用户安装（支持简体中文与英语）；`.zip` 包用于内置自更新。 |
 | **Linux (x64)** | `.deb` · `.rpm` · `.pkg.tar.zst` · `.tar.gz` | 分别对应 Debian/Ubuntu、Fedora/RHEL、Arch 原生包，或便携解压运行 `./TermFold`。 |
-| **macOS 12+ (arm64 / x64)** | `TermFold-<ver>-osx-<arch>.dmg` · `.tar.gz` | Apple Silicon 选 `osx-arm64`，Intel 选 `osx-x64`，拖入「应用程序」即可。 |
+| **macOS 12+ (Apple Silicon)** | `TermFold-<ver>-osx-arm64.dmg` · `.tar.gz` | macOS 构建成功时才随版本提供，更新时请手动下载新版本。拖入「应用程序」即可。 |
 
 **国内用户**：每次发版后不久，Windows 自更新包和 macOS 安装包（`.dmg`、`.tar.gz`）会同步到 [Gitee Releases](https://gitee.com/yuexiaobai/term-fold/releases)。内置更新程序同时检查 Gitee 与 GitHub，版本相同时从 Gitee 下载，无需任何设置。Windows 安装程序和 Linux 安装包请从 GitHub 下载。
 
@@ -262,7 +262,7 @@ termfold new --split . --dir down -- npm run dev
 
 | 模块 | 职责 |
 | --- | --- |
-| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.3.5 桌面主程序、独立控件（`SidebarPanel`、`TerminalPaneView`）、视图模型（CommunityToolkit.Mvvm，编译期绑定）、设置、三语本地化与自更新 |
+| `src/TermFold.Desktop` | Avalonia 12 / AtomUI 6.4.2 桌面主程序、独立控件（`SidebarPanel`、`TerminalPaneView`）、视图模型（CommunityToolkit.Mvvm，编译期绑定）、设置、三语本地化与自更新 |
 | `src/TermFold.SessionHost` | 独立持久化 PTY 宿主、有界回放缓冲、OSC 解析、事件队列与可选 `ProxyGuard` |
 | `src/TermFold.Sessions` | 命名管道 / Unix Socket 客户端、Protocol v2 事件订阅、PTY 流适配 |
 | `src/TermFold.Protocol` | Protocol v2 JSON-lines 协议、结构化错误码与 Native AOT 源生成序列化上下文 |

@@ -70,6 +70,7 @@ Also run the suite for the area you changed:
 | UI (Windows, needs a desktop session) | `./scripts/verify-ui.ps1 -Configuration Release` |
 | Git status | `dotnet run --project tests/GitChecks -c Release` |
 | Proxy guard | `dotnet run --project tests/ProxyChecks -c Release` |
+| Host state files, event queue | `dotnet run --project tests/HostRecovery -c Release` and `dotnet run --project tests/EventPressure -c Release` |
 | macOS key mapping | `dotnet run --project tests/MacShortcutChecks -c Release` |
 
 - `verify-ui.ps1 -RealInput` takes over the real mouse and keyboard. Ask the user before using it.

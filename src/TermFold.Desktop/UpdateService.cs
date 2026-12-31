@@ -79,7 +79,8 @@ internal sealed class UpdateAsset
 }
 internal sealed record AvailableUpdate(ChannelManifest Manifest, UpdateAsset Asset)
 {
-    /// <summary>"zip" is applied by the built-in updater; "installer" falls back to a silent setup.exe.</summary>
+    public bool ManualDownload => string.IsNullOrEmpty(Asset.FileName);
+    public string ReleasePage => $"https://github.com/{UpdateService.Repository}/releases/tag/v{Uri.EscapeDataString(Manifest.Version)}";
     public string Kind => Asset.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "installer";
 }
 
@@ -122,6 +123,13 @@ internal sealed class UpdateService
         if (File.Exists("/usr/bin/rpm") && !File.Exists("/usr/bin/dpkg")) return ".rpm";
         return ".deb";
     }
+    // A portable archive may be unpacked anywhere. Only the system packages own both paths.
+    internal static bool IsPackageManagedLinux(string? executable, Func<string, bool> exists) =>
+        executable == "/opt/termfold/TermFold" && exists("/usr/bin/termfold") &&
+        exists("/usr/share/applications/termfold.desktop");
+
+    internal static bool PortableLinux => OperatingSystem.IsLinux() && !IsPackageManagedLinux(Environment.ProcessPath, File.Exists);
+
     public async Task<AvailableUpdate?> CheckAsync(string channel, CancellationToken cancellationToken = default)
     {
         if (channel is not ("stable" or "preview"))
@@ -176,21 +184,13 @@ internal sealed class UpdateService
         if (manifest.SchemaVersion != 1 || manifest.Channel != channel || (channel == "stable" && manifest.Version.Contains('-')))
             throw new UpdateException(UpdateErrorCodes.ManifestMismatch, "Update manifest channel or version mismatch.");
         if (AppVersion.Compare(manifest.Version, AppVersion.Current) <= 0) return null;
-        var runtime = RuntimeName();
-        // Prefer the self-update payload on Windows; elsewhere pick the native system package for the OS/distro.
-        var installerExtension = OperatingSystem.IsWindows()
-            ? ".exe"
-            : OperatingSystem.IsMacOS()
-                ? ".dmg"
-                : PreferredLinuxInstallerExtension();
-        var asset = manifest.Assets.FirstOrDefault(a => OperatingSystem.IsWindows() && a.Runtime == runtime
-                && a.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            ?? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(installerExtension, StringComparison.Ordinal))
-            ?? (OperatingSystem.IsLinux()
-                ? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(".deb", StringComparison.Ordinal))
-                : null);
-        if (asset is null) return null;
         VerifyChannelSignature(manifest, ConfiguredManifestPublicKeyPem);
+        var asset = SelectAsset(manifest, RuntimeName(), PortableLinux);
+        if (asset is null)
+        {
+            // Use a trusted generated release URL. ReleaseUrl is outside the signed fields.
+            return new AvailableUpdate(manifest, new UpdateAsset { Runtime = RuntimeName() });
+        }
         // Gitee mirrors only the Windows self-update zip (scripts/mirror-gitee.ps1); every other
         // package -- the setup exe, macOS and Linux -- downloads from GitHub.
         if (preferGiteeAsset && OperatingSystem.IsWindows() && asset.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
@@ -207,15 +207,23 @@ internal sealed class UpdateService
         ValidateAsset(asset, manifest.Version);
         return new(manifest, asset);
     }
-    /// <summary>
-    /// GitHub owner/repository names are case-insensitive, and this repository was renamed from
-    /// "termfold" to "TermFold". Manifests published before and after that rename carry the same
-    /// assets under different casing, so the repository segment is compared without case.
-    /// </summary>
-    /// <summary>
-    /// Embedded ECDSA P-256 public key used to verify release channel manifests (TF-Q-8).
-    /// TERMFOLD_UPDATE_PUBKEY overrides it for isolated tests and key-rotation drills.
-    /// </summary>
+    internal static UpdateAsset? SelectAsset(ChannelManifest manifest, string runtime, bool portableLinux)
+    {
+        string[] extensions = runtime.StartsWith("win-", StringComparison.Ordinal) ? [".zip", ".exe"]
+            : runtime.StartsWith("linux-", StringComparison.Ordinal) && !portableLinux ? [PreferredLinuxInstallerExtension()]
+            : [];
+        foreach (var extension in extensions)
+        {
+            var asset = manifest.Assets.FirstOrDefault(a => a.Runtime == runtime &&
+                a.FileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
+            if (asset != null)
+            {
+                return asset;
+            }
+        }
+        return null;
+    }
+
     internal const string EmbeddedManifestPublicKeyPem = """
         -----BEGIN PUBLIC KEY-----
         MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3Ng1CfNKg3YZDKZUwZNOjTOyWzJw
@@ -223,10 +231,7 @@ internal sealed class UpdateService
         -----END PUBLIC KEY-----
         """;
 
-    internal static string? ConfiguredManifestPublicKeyPem =>
-        Environment.GetEnvironmentVariable("TERMFOLD_UPDATE_PUBKEY") is { Length: > 0 } custom
-            ? custom
-            : EmbeddedManifestPublicKeyPem;
+    internal static string ConfiguredManifestPublicKeyPem => EmbeddedManifestPublicKeyPem;
 
     internal static byte[] CanonicalManifestPayload(ChannelManifest manifest)
     {
@@ -239,7 +244,10 @@ internal sealed class UpdateService
 
     internal static void VerifyChannelSignature(ChannelManifest manifest, string? publicKeyPem)
     {
-        if (string.IsNullOrWhiteSpace(publicKeyPem)) return;
+        if (string.IsNullOrWhiteSpace(publicKeyPem))
+        {
+            throw new UpdateException(UpdateErrorCodes.ManifestInvalidSignature, "Missing update verification key.");
+        }
         if (string.IsNullOrWhiteSpace(manifest.Signature))
             throw new UpdateException(UpdateErrorCodes.ManifestMissingSignature, "Update manifest signature is missing.");
         using var ecdsa = ECDsa.Create();

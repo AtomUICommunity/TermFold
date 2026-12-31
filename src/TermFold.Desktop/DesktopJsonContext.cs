@@ -11,6 +11,9 @@ namespace TermFold.Desktop;
 [JsonSerializable(typeof(List<TermFold.Data.PaneNode>))]
 [JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(UiVerificationResult))]
+#if TERMFOLD_VERIFY
+[JsonSerializable(typeof(ToolProfile))]
+#endif
 [JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(UpdateState))]
 [JsonSerializable(typeof(UpdateInstallPlan))]

@@ -8,28 +8,18 @@ public sealed record RegionEntry(string Code, string NameZh, string NameEn);
 /// <summary>Result of a pre-launch egress IP region check.</summary>
 public sealed record RegionCheckResult(bool Checked, bool Allowed, string? DetectedRegion, string? ProxyUrl);
 
-/// <summary>Thrown when pre-launch egress region detection blocks a CLI launch.</summary>
-public sealed class RegionCheckException : InvalidOperationException
-{
-    public string ToolName { get; }
-    public string? DetectedRegion { get; }
-    public string? ProxyUrl { get; }
-    public IReadOnlyList<string> AllowedRegions { get; }
+public enum RegionCheckFailure { EmptyAllowlist, InvalidProxy, ProbeFailed, Timeout, NotAllowed }
 
-    public RegionCheckException(
-        string message,
-        string toolName,
-        string? detectedRegion,
-        string? proxyUrl,
-        IReadOnlyList<string> allowedRegions,
-        Exception? innerException = null)
-        : base(message, innerException)
-    {
-        ToolName = toolName;
-        DetectedRegion = detectedRegion;
-        ProxyUrl = proxyUrl;
-        AllowedRegions = allowedRegions;
-    }
+/// <summary>Only safe diagnostics go to callers. Transport exceptions can contain proxy credentials.</summary>
+public sealed class RegionCheckException(
+    RegionCheckFailure failure, string toolName, string? detectedRegion, string? proxyUrl,
+    IReadOnlyList<string> allowedRegions) : InvalidOperationException($"Region check failed ({failure}).")
+{
+    public RegionCheckFailure Failure { get; } = failure;
+    public string ToolName { get; } = toolName;
+    public string? DetectedRegion { get; } = detectedRegion;
+    public string? ProxyUrl { get; } = proxyUrl;
+    public IReadOnlyList<string> AllowedRegions { get; } = allowedRegions;
 }
 
 /// <summary>
@@ -116,8 +106,11 @@ public static class RegionGuard
         var name = tool.Name ?? "";
         var exe = Path.GetFileNameWithoutExtension(tool.Executable ?? "");
         if (name.Contains("claude", StringComparison.OrdinalIgnoreCase)
-            || exe.Equals("claude", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("antigravity", StringComparison.OrdinalIgnoreCase)
+            || exe.Equals("claude", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, ["TW"]);
+        }
+        if (name.Contains("antigravity", StringComparison.OrdinalIgnoreCase)
             || exe.Equals("antigravity", StringComparison.OrdinalIgnoreCase)
             || exe.Equals("agy", StringComparison.OrdinalIgnoreCase))
         {
@@ -171,6 +164,18 @@ public static class RegionGuard
             ?? ReadVar("ALL_PROXY");
     }
 
+    public static ToolProfile? ResolveTool(IEnumerable<ToolProfile> tools, string? id, string executable)
+    {
+        static string Stem(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
+        var tool = tools.FirstOrDefault(t => t.Id == id);
+        if (tool is not null && string.Equals(Stem(tool.Executable), Stem(executable), StringComparison.OrdinalIgnoreCase))
+        {
+            return tool;
+        }
+        return tools.FirstOrDefault(t => string.Equals(t.Executable, executable, StringComparison.OrdinalIgnoreCase))
+            ?? tools.FirstOrDefault(t => string.Equals(Stem(t.Executable), Stem(executable), StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// Probes the real egress IP country/region through the CLI's effective proxy (or direct if unset)
     /// and throws <see cref="RegionCheckException" /> if not allowed, failed, or timed out.
@@ -186,14 +191,18 @@ public static class RegionGuard
 
         var allowed = GetAllowedRegions(tool);
         var toolName = string.IsNullOrWhiteSpace(tool.Name) ? tool.Executable : tool.Name;
-        var proxyUrl = ResolveEffectiveProxyUrl(launchEnvironment);
-
         if (allowed.Count == 0)
         {
-            throw new RegionCheckException(
-                $"地区检测已阻止启动「{toolName}」：允许地区列表为空。",
-                toolName, null, proxyUrl, allowed);
+            throw new RegionCheckException(RegionCheckFailure.EmptyAllowlist, toolName, null, null, allowed);
         }
+
+        var proxyUrl = ResolveEffectiveProxyUrl(launchEnvironment);
+        Uri? proxyUri = null;
+        if (proxyUrl is not null && !Uri.TryCreate(proxyUrl, UriKind.Absolute, out proxyUri))
+        {
+            throw new RegionCheckException(RegionCheckFailure.InvalidProxy, toolName, null, null, allowed);
+        }
+        var proxyServer = proxyUri?.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
 
         HttpMessageHandler handler;
         bool disposeHandler = false;
@@ -209,15 +218,8 @@ public static class RegionGuard
                 UseCookies = false,
                 ConnectTimeout = ProbeTimeout
             };
-            if (!string.IsNullOrWhiteSpace(proxyUrl))
+            if (proxyUri is not null)
             {
-                if (!Uri.TryCreate(proxyUrl, UriKind.Absolute, out var proxyUri))
-                {
-                    sockets.Dispose();
-                    throw new RegionCheckException(
-                        $"地区检测已阻止启动「{toolName}」：代理地址格式无效（{proxyUrl}）。",
-                        toolName, null, proxyUrl, allowed);
-                }
                 sockets.UseProxy = true;
                 sockets.Proxy = new WebProxy(proxyUri);
             }
@@ -237,7 +239,7 @@ public static class RegionGuard
         cts.CancelAfter(ProbeTimeout);
 
         string? detected = null;
-        Exception? lastError = null;
+        bool timedOut = false;
 
         try
         {
@@ -245,7 +247,7 @@ public static class RegionGuard
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            lastError = ex;
+            timedOut = ex is OperationCanceledException;
         }
 
         if (detected is null && !cancellationToken.IsCancellationRequested)
@@ -256,7 +258,7 @@ public static class RegionGuard
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                lastError ??= ex;
+                timedOut |= ex is OperationCanceledException;
             }
         }
 
@@ -264,24 +266,17 @@ public static class RegionGuard
 
         if (string.IsNullOrWhiteSpace(detected))
         {
-            var proxyDesc = string.IsNullOrWhiteSpace(proxyUrl) ? "直连" : proxyUrl;
-            var reason = lastError is OperationCanceledException ? "请求超时" : (lastError?.Message ?? "无法解析出口国家/地区");
-            throw new RegionCheckException(
-                $"地区检测失败，已阻止启动「{toolName}」（代理：{proxyDesc}）：{reason}",
-                toolName, null, proxyUrl, allowed, lastError);
+            var failure = timedOut ? RegionCheckFailure.Timeout : RegionCheckFailure.ProbeFailed;
+            throw new RegionCheckException(failure, toolName, null, proxyServer, allowed);
         }
 
         var normalizedDetected = detected.Trim().ToUpperInvariant();
         if (!allowed.Contains(normalizedDetected, StringComparer.OrdinalIgnoreCase))
         {
-            var proxyDesc = string.IsNullOrWhiteSpace(proxyUrl) ? "直连" : proxyUrl;
-            var allowedDesc = string.Join(", ", allowed.Select(c => DisplayLabel(c)));
-            throw new RegionCheckException(
-                $"地区检测未通过，已阻止启动「{toolName}」：当前出口为 {DisplayLabel(normalizedDetected)}（代理：{proxyDesc}），不在允许列表 [{allowedDesc}] 内。",
-                toolName, normalizedDetected, proxyUrl, allowed);
+            throw new RegionCheckException(RegionCheckFailure.NotAllowed, toolName, normalizedDetected, proxyServer, allowed);
         }
 
-        return new RegionCheckResult(true, true, normalizedDetected, proxyUrl);
+        return new RegionCheckResult(true, true, normalizedDetected, proxyServer);
     }
 
     private static async Task<string?> ProbeCloudflareTraceAsync(HttpClient client, CancellationToken ct)

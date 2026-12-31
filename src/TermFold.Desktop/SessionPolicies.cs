@@ -66,14 +66,44 @@ internal sealed class AttentionTracker
 {
     private readonly HashSet<string> _acknowledged = new(StringComparer.Ordinal);
 
+    private readonly HashSet<string> _visited = new(StringComparer.Ordinal);
+
+    private static bool Failed(SessionInfo session) => session.State == SessionStates.Running
+        ? session.LastCommandExitCode is > 0
+        : session.State == SessionStates.Exited && session.ExitCode is not null and not 0;
+
     public void Acknowledge(string sessionId) => _acknowledged.Add(sessionId);
+
+    public void Changed(string sessionId)
+    {
+        _visited.Remove(sessionId);
+        _acknowledged.Remove(sessionId);
+    }
+
+    public void Visited(string sessionId) => _visited.Add(sessionId);
+
+    public SessionInfo? Next(IReadOnlyList<SessionInfo> sessions, IReadOnlyDictionary<string, string> unread, string? current)
+    {
+        var candidates = sessions.Where(s => s.AgentState == AgentStates.Blocked
+            || !Failed(s) || !_acknowledged.Contains(s.Id)).ToList();
+        // Keep the current item as a cursor even after it was visited. Dropping it first would
+        // restart from the beginning on every press and skip later items.
+        return MainWindow.NextAttentionOrder(candidates, unread, current, includeCurrent: true)
+            .FirstOrDefault(s => !_visited.Contains(s.Id));
+    }
 
     public List<SessionInfo> Select(IReadOnlyCollection<SessionInfo> sessions, IReadOnlySet<string> visibleSessionIds)
     {
-        _acknowledged.RemoveWhere(id => !sessions.Any(s => s.Id == id && s.LastCommandExitCode is > 0));
+        _acknowledged.RemoveWhere(id => !sessions.Any(s => s.Id == id && Failed(s)));
+        _visited.RemoveWhere(id => !sessions.Any(s => s.Id == id));
         foreach (var s in sessions)
-            if (s.LastCommandExitCode is > 0 && visibleSessionIds.Contains(s.Id)) _acknowledged.Add(s.Id);
+        {
+            if (Failed(s) && visibleSessionIds.Contains(s.Id))
+            {
+                _acknowledged.Add(s.Id);
+            }
+        }
         return sessions.Where(s => s.AgentState == AgentStates.Blocked
-            || (s.State == SessionStates.Running && s.LastCommandExitCode is > 0 && !_acknowledged.Contains(s.Id))).ToList();
+            || (Failed(s) && !_acknowledged.Contains(s.Id))).ToList();
     }
 }

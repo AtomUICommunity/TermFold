@@ -1,8 +1,6 @@
-using System.Collections.Concurrent;
 using System.IO.Pipes;
-using System.Reflection;
-using System.Threading.Channels;
 using TermFold.Protocol;
+using TermFold.SessionHost;
 
 // Run the actual server and named pipes in-process. Inject history changes directly so
 // the test can inspect queue depth without adding a production diagnostics endpoint.
@@ -10,15 +8,10 @@ var tmp = Directory.CreateTempSubdirectory("tf-event-");
 var pipe = "tf-event-" + Guid.NewGuid().ToString("N");
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
 var ct = deadline.Token;
-var assembly = Assembly.Load("TermFold.SessionHost");
-const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-object New(string name, params object[] args) => Activator.CreateInstance(assembly.GetType("TermFold.SessionHost." + name, true)!, flags, null, args, null)!;
-object Field(object owner, string name) => owner.GetType().GetField(name, flags)!.GetValue(owner)!;
-var server = New("Server", pipe, 0, New("HostLog", Path.Combine(tmp.FullName, "log"), false), Path.Combine(tmp.FullName, "state"));
-var history = (ConcurrentDictionary<string, SessionInfo>)Field(server, "_history");
-var subscribers = (System.Collections.IDictionary)Field(server, "_eventSubscribers");
-var publish = server.GetType().GetMethod("BroadcastEvent", flags)!.CreateDelegate<Action<SessionEvent>>(server);
-var run = (Task)server.GetType().GetMethod("RunAsync", flags)!.Invoke(server, null)!;
+var server = new Server(pipe, 0, new HostLog(Path.Combine(tmp.FullName, "log"), false), Path.Combine(tmp.FullName, "state"));
+var history = server._history;
+var subscribers = server._eventSubscribers;
+var run = server.RunAsync();
 void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
 var session = new SessionInfo { Id = "test", Name = "initial", Arguments = [], WorkingDirectory = tmp.FullName,
     Executable = "test", Launch = new LaunchSpec { Id = "test", WorkingDirectory = tmp.FullName }, State = "exited" };
@@ -26,7 +19,7 @@ void Update(string name)
 {
     session = session with { Name = name };
     history[session.Id] = session;
-    publish(new SessionEvent("upsert", Session: session));
+    server.BroadcastEvent(new SessionEvent("upsert", Session: session));
 }
 async Task WaitCount(int n)
 {
@@ -45,16 +38,15 @@ try
         Update(i + padding);
         var ev = await fast.Read();
         Check(ev.Kind == "upsert" && ev.Session?.Name == session.Name, "normal reader lost an event");
-        foreach (object box in subscribers.Values)
+        foreach (var mailbox in subscribers.Values)
         {
-            var queue = (Channel<SessionEvent>)Field(box, "_queue");
-            peak = Math.Max(peak, queue.Reader.Count);
+            peak = Math.Max(peak, mailbox._queue.Reader.Count);
         }
     }
     Check(peak == 128, $"expected bounded pressure; peak={peak}");
     Console.WriteLine($"PASS 1024 ordered normal events; stalled peak={peak}");
     history.Clear();
-    publish(new SessionEvent("removed", SessionId: session.Id));
+    server.BroadcastEvent(new SessionEvent("removed", SessionId: session.Id));
     Check((await fast.Read()).Kind == "removed", "missing removal");
     Update("latest");
     Check((await fast.Read()).Session?.Name == "latest", "missing latest");
@@ -75,7 +67,7 @@ try
 }
 finally
 {
-    ((CancellationTokenSource)Field(server, "_stopping")).Cancel();
+    server._stopping.Cancel();
     await run.WaitAsync(TimeSpan.FromSeconds(5));
     if (tmp.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath()) && tmp.Name.StartsWith("tf-event-", StringComparison.Ordinal))
         tmp.Delete(true);

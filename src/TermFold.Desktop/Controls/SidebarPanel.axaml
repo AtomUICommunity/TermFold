@@ -109,7 +109,8 @@
                                    Width="24" Padding="0" HorizontalContentAlignment="Center"
                                    Icon="{Binding IsCollapsed, Converter={x:Static vm:ChevronConverter.Instance}}"
                                    atom:ToolTip.Tip="{Binding IsCollapsed, Converter={x:Static vm:ChevronTipConverter.Project}}"
-                                   Command="{Binding ToggleCommand}"/>
+                                   Command="{Binding ToggleCommand}"
+                                   AutomationProperties.Name="{Binding IsCollapsed, Converter={x:Static vm:ChevronTipConverter.Project}}"/>
                       <Border Width="24" IsVisible="{Binding !HasChildren}"/>
                       <atom:Button Grid.Column="1" Classes="nav" ButtonType="Text" SizeType="Small" FontWeight="SemiBold"
                                    Padding="4,0,4,0" HorizontalContentAlignment="Stretch"
@@ -128,7 +129,8 @@
                       <atom:Button Grid.Column="2" Classes="nav-hover-action" ButtonType="Text" SizeType="Small"
                                    Icon="{antdicons:AntDesignIconProvider Kind=PlusOutlined}" Padding="4,0" Margin="2,0,4,0"
                                    VerticalAlignment="Center" atom:ToolTip.Tip="{l10n:Tr Sidebar.NewWorkspaceInProjectTip}"
-                                   Command="{Binding NewWorkspaceCommand}"/>
+                                   Command="{Binding NewWorkspaceCommand}"
+                                   AutomationProperties.Name="{l10n:Tr Sidebar.NewWorkspaceInProjectTip}"/>
                     </Grid>
                   </Grid>
                 </Border>
@@ -169,7 +171,8 @@
                                    HorizontalAlignment="Right" IsVisible="{Binding ShowToggle}"
                                    Icon="{Binding IsCollapsed, Converter={x:Static vm:ChevronConverter.Instance}}"
                                    atom:ToolTip.Tip="{Binding IsCollapsed, Converter={x:Static vm:ChevronTipConverter.Workspace}}"
-                                   Command="{Binding ToggleCommand}"/>
+                                   Command="{Binding ToggleCommand}"
+                                   AutomationProperties.Name="{Binding IsCollapsed, Converter={x:Static vm:ChevronTipConverter.Workspace}}"/>
                     </Grid>
                   </Grid>
                 </Border>

@@ -28,6 +28,9 @@ internal sealed partial class GitDiffDrawer : UserControl
     private readonly Button _copyDiffButton;
     private IReadOnlyList<GitStatusEntry> _entries = [];
     private string? _branch;
+    private string? _root;
+    private bool _committing;
+    private readonly Button _commitButton;
     private string? _selectedPath;
     private bool _selectedStaged;
     private GitCommandResult? _currentDiff;
@@ -40,6 +43,7 @@ internal sealed partial class GitDiffDrawer : UserControl
     public event Func<string, Task>? CommitRequested;
     public event Func<string, Task>? SendPathRequested;
     public event Func<string, Task>? SendDiffRequested;
+    public event Action? CancelCommitRequested;
     public event Action? Closed;
 
     public bool IsPinned => _pinned;
@@ -53,6 +57,7 @@ internal sealed partial class GitDiffDrawer : UserControl
         _diffTitle = this.FindControl<TextBlock>("DiffTitle")!;
         _statusMessage = this.FindControl<TextBlock>("StatusMessage")!;
         _commitInput = this.FindControl<LineEdit>("CommitInput")!;
+        _commitButton = this.FindControl<Button>("CommitButton")!;
         _pinButton = this.FindControl<Button>("PinButton")!;
         _openExternalButton = this.FindControl<Button>("OpenExternalButton")!;
         _copyPathButton = this.FindControl<Button>("CopyPathButton")!;
@@ -88,13 +93,17 @@ internal sealed partial class GitDiffDrawer : UserControl
         return rows;
     }
 
-    public void SetStatus(string? branch, IReadOnlyList<GitStatusEntry> entries)
+    public void SetStatus(string? branch, IReadOnlyList<GitStatusEntry> entries, string? root = null)
     {
         _branch = branch;
         _entries = entries;
-        _branchText.Text = string.IsNullOrWhiteSpace(branch)
-            ? Localization.Strings.T("Git.UnknownBranch")
-            : Localization.Strings.F("GitDiff.BranchFmt", branch);
+        _root = root;
+        _branchText.Text = root is null ? ""
+            : $"{System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root))} · " + (string.IsNullOrWhiteSpace(branch)
+                ? Localization.Strings.T("Git.UnknownBranch")
+                : Localization.Strings.F("GitDiff.BranchFmt", branch));
+        ToolTip.SetTip(_branchText, root);
+        _commitButton.IsEnabled = _committing || root is not null;
         RebuildRows();
     }
 
@@ -134,7 +143,8 @@ internal sealed partial class GitDiffDrawer : UserControl
 
     public void RefreshLocalization()
     {
-        SetStatus(_branch, _entries);
+        SetStatus(_branch, _entries, _root);
+        SetCommitting(_committing);
         if (_selectedPath is { } path && _currentDiff is { } diff) SetDiff(path, _selectedStaged, diff);
     }
 
@@ -142,6 +152,10 @@ internal sealed partial class GitDiffDrawer : UserControl
     {
         _fileList.Children.Clear();
         _rows.Clear();
+        if (_root is null)
+        {
+            return;
+        }
         var rows = BuildRows(_entries);
         if (rows.Count == 0)
         {
@@ -275,10 +289,35 @@ internal sealed partial class GitDiffDrawer : UserControl
         TextWrapping = TextWrapping.NoWrap
     };
 
-    private async void CommitClick(object? sender, RoutedEventArgs e) => await SubmitCommitAsync();
+    private async void CommitClick(object? sender, RoutedEventArgs e)
+    {
+        if (_committing)
+        {
+            CancelCommitRequested?.Invoke();
+        }
+        else
+        {
+            await SubmitCommitAsync();
+        }
+    }
+
+    public void SetCommitting(bool committing)
+    {
+        _committing = committing;
+        _commitButton.Content = Localization.Strings.T(committing ? "Dialog.Cancel" : "GitDiff.CommitBtn");
+        _commitButton.ButtonType = committing ? ButtonType.Default : ButtonType.Primary;
+        _commitButton.IsEnabled = committing || _root is not null;
+        _commitInput.IsReadOnly = committing;
+    }
+
+    public string CommitMessage { get => _commitInput.Text ?? ""; set => _commitInput.Text = value; }
 
     private async Task SubmitCommitAsync()
     {
+        if (_committing || _root is null)
+        {
+            return;
+        }
         var message = (_commitInput.Text ?? "").Trim();
         if (message.Length == 0)
         {

@@ -56,7 +56,7 @@ public sealed class AgentReliabilityTests
         try
         {
             File.WriteAllText(path, "notify = [\"notify-send\", \"Codex\"]\nmodel = \"gpt\"\n\n[profiles.x]\nkey = \"v\"\n");
-            Assert.Equal(0, AgentHooks.InstallCodexNotify(path, preview: false, uninstall: false, chainExisting: true));
+            Assert.Equal(0, AgentHooks.Install("codex", path, preview: false, uninstall: false));
             var installed = File.ReadAllText(path);
             Assert.Contains("termfold", installed);
             Assert.Contains("codex-chain", installed);
@@ -65,7 +65,7 @@ public sealed class AgentReliabilityTests
             Assert.Contains("[profiles.x]", installed);
             Assert.Equal("installed", AgentIntegration.DetectCodex(path).State);
 
-            Assert.Equal(0, AgentHooks.InstallCodexNotify(path, preview: false, uninstall: true));
+            Assert.Equal(0, AgentHooks.Install("codex", path, preview: false, uninstall: true));
             var restored = File.ReadAllText(path);
             Assert.Contains("notify = [\"notify-send\", \"Codex\"]", restored);
             Assert.DoesNotContain("codex-chain", restored);

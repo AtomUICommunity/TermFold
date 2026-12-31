@@ -27,9 +27,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: ./scripts/get-version.ps1 -Tag $env:RELEASE_TAG -GithubOutput
+  # A tag is only released when everything that guards the main branch passes on it.
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
   # Windows and Linux are what the release and the update channel wait for.
   package:
-    needs: version
+    needs: [version, checks]
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +52,7 @@ jobs:
   # are often unavailable for 15 minutes, and that must not hold up or fail the Windows/Linux release.
   # Its packages are added to the release afterwards (publish-macos) and are not in the update manifest.
   package-macos:
-    needs: version
+    needs: [version, checks]
     uses: ./.github/workflows/package.yml
     with:
       os: macos-latest
@@ -69,6 +73,11 @@ jobs:
           pattern: packages-{win,linux}-*
           path: artifacts/releases/${{ needs.version.outputs.version }}/packages
           merge-multiple: true
+      - name: Compare the README platform table with the packages
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: ./scripts/check-readme-packages.ps1 -Version $env:RELEASE_VERSION -PackageDirectory "artifacts/releases/$env:RELEASE_VERSION/packages"
       - name: Generate channel manifest
         shell: pwsh
         env:

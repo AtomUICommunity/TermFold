@@ -50,6 +50,17 @@ public sealed class ToolProfile
     public string ProxyJump { get; set; } = "";
     public int ServerAliveInterval { get; set; } = 30;
     public List<string> ForwardingRules { get; set; } = new();
+
+    public ToolProfile Clone()
+    {
+        var copy = (ToolProfile)MemberwiseClone();
+        copy.Arguments = [.. Arguments];
+        copy.ResumeArguments = [.. ResumeArguments];
+        copy.Environment = new Dictionary<string, string>(Environment, Environment.Comparer);
+        copy.AllowedRegions = AllowedRegions?.ToList();
+        copy.ForwardingRules = [.. ForwardingRules];
+        return copy;
+    }
 }
 
 public sealed class AppSettings
@@ -111,6 +122,8 @@ public sealed class AppSettings
     /// </summary>
     public double TerminalBackgroundOpacity { get; set; } = 100;
     public bool CloseToTray { get; set; } = true;
+    /// <summary>The first close said that terminals keep running; it is not said again.</summary>
+    public bool CloseExplained { get; set; }
     public string CloseOnExit { get; set; } = "graceful";
     public string RestoreOnHostRestart { get; set; } = "auto";
     public string GlobalHotkey { get; set; } = "";
@@ -344,6 +357,8 @@ public sealed class SessionMetadata
 
 public sealed class TermFoldSnapshot
 {
+    /// <summary>Tells this file from a settings bundle, which the other import reads.</summary>
+    public string Kind { get; set; } = TransferFiles.FullMarker;
     public int SchemaVersion { get; set; } = 1;
     public List<ProjectProfile> Projects { get; set; } = new();
     public List<ToolProfile> Tools { get; set; } = new();

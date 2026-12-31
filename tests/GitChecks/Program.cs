@@ -31,5 +31,14 @@ try
 finally
 {
     if (root.Parent!.FullName == Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) && root.Name.StartsWith("tf-git-"))
+    {
+        foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories))
+        {
+            if (file.IsReadOnly)
+            {
+                file.IsReadOnly = false;
+            }
+        }
         root.Delete(true);
+    }
 }

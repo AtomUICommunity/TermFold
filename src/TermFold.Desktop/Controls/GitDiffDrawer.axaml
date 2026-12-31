@@ -43,7 +43,8 @@
                      Icon="{antdicons:AntDesignIconProvider Kind=CopyOutlined}" Click="CopyDiffClick"/>
       </StackPanel>
       <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="14,0,14,6">
-        <atom:LineEdit Name="CommitInput" SizeType="Small" PlaceholderText="{l10n:Tr GitDiff.CommitPlaceholder}"/>
+        <atom:LineEdit Name="CommitInput" SizeType="Small" PlaceholderText="{l10n:Tr GitDiff.CommitPlaceholder}"
+                       AutomationProperties.Name="{l10n:Tr GitDiff.CommitPlaceholder}"/>
         <atom:Button Grid.Column="1" Name="CommitButton" SizeType="Small" ButtonType="Primary"
                      Content="{l10n:Tr GitDiff.CommitBtn}" Click="CommitClick"/>
       </Grid>

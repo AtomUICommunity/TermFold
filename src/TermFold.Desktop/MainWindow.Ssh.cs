@@ -22,6 +22,8 @@ public sealed partial class MainWindow
     private bool _sftpWired;
     private Avalonia.Threading.DispatcherTimer? _sshChildTimer;
     private int _sshChildProbing;
+    private (string Id, long Offset) _sshProbeSeen;
+    private int _sshProbeRepeats;
 
     internal static string? SshHostSpecFor(SessionInfo session)
     {
@@ -32,13 +34,24 @@ public sealed partial class MainWindow
     internal static string? SshHostSpecFromArgs(IReadOnlyList<string> args)
     {
         string? host = null;
+        string? login = null;
         var port = 22;
         var extra = new List<string>();
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
             if (arg == "-p" && i + 1 < args.Count && int.TryParse(args[i + 1], out var parsedPort)) { port = parsedPort; i++; continue; }
-            if ((arg is "-i" or "-J" or "-o" or "-l") && i + 1 < args.Count)
+            if (arg.StartsWith("-l", StringComparison.Ordinal))
+            {
+                if (arg.Length == 2 && i + 1 >= args.Count)
+                {
+                    return null;
+                }
+                var value = arg.Length > 2 ? arg[2..] : args[++i];
+                login ??= value;
+                continue;
+            }
+            if ((arg is "-i" or "-J" or "-o") && i + 1 < args.Count)
             {
                 extra.Add(arg);
                 extra.Add(QuoteHostPart(args[i + 1]));
@@ -51,7 +64,11 @@ public sealed partial class MainWindow
             break;
         }
         if (string.IsNullOrWhiteSpace(host)) return null;
-        var baseSpec = SftpService.BuildHostSpec(null, host, port);
+        if (!string.IsNullOrWhiteSpace(login))
+        {
+            host = host[(host.LastIndexOf('@') + 1)..];
+        }
+        var baseSpec = SftpService.BuildHostSpec(login, host, port);
         return extra.Count == 0 ? baseSpec : $"{string.Join(' ', extra)} {baseSpec}";
     }
 
@@ -161,6 +178,7 @@ public sealed partial class MainWindow
     private async Task SyncSftpDirectoryAsync(Controls.SftpSidebarPanel panel)
     {
         if (Session is not { } session) return;
+        var target = panel.Target;
         var dir = session.RemoteDirectory
                   ?? TryExtractRemotePathFromTitle(session.OscTitle);
         if (string.IsNullOrWhiteSpace(dir) && _terminals.TryGetValue(session.Id, out var terminal))
@@ -187,6 +205,10 @@ public sealed partial class MainWindow
                 dir = TryExtractLastCdPath(recent);
             }
             catch { }
+        }
+        if (Session?.Id != session.Id || !ReferenceEquals(target, panel.Target))
+        {
+            return;
         }
         if (string.IsNullOrWhiteSpace(dir))
         {
@@ -263,7 +285,7 @@ public sealed partial class MainWindow
                 var alias = sshHosts[hostCombo.SelectedIndex - 1];
                 var metadata = SshHostMetadataOrdering.GetOrAdd(_settings.SshHosts, alias);
                 metadata.IsFavorite = !metadata.IsFavorite;
-                _store.SaveSettings(_settings);
+                SaveSettings();
                 hostCombo.SetLabel(hostCombo.SelectedIndex, HostLabel(_settings.SshHosts, alias));
                 Notice(Localization.Strings.F(metadata.IsFavorite ? "Sftp.HostFavorited" : "Sftp.HostUnfavorited", alias));
             };
@@ -278,8 +300,8 @@ public sealed partial class MainWindow
                     var groupBox = groupDialog.Text(Localization.Strings.T("Sftp.HostGroupLabel"), metadata.Group, Localization.Strings.T("Sftp.HostGroupHint"));
                     groupDialog.Actions(() =>
                     {
-                        metadata.Group = (groupBox.Text ?? "").Trim();
-                        _store.SaveSettings(_settings);
+                        SshHostMetadataOrdering.GetOrAdd(_settings.SshHosts, alias).Group = (groupBox.Text ?? "").Trim();
+                        SaveSettings();
                         hostCombo.SetLabel(hostCombo.SelectedIndex, HostLabel(_settings.SshHosts, alias));
                         return Task.CompletedTask;
                     });
@@ -322,6 +344,18 @@ public sealed partial class MainWindow
         if (!IsVisible || _quitting) return;
         if (Session is not { State: SessionStates.Running, Pid: > 0 } session) return;
         if (SshHostSpecFor(session) is not null || _manualSftpSpecs.ContainsKey(session.Id)) return;
+        // Listing every process costs more than anything else an idle window does. An ssh that starts or ends prints
+        // something, and one more look after the last output covers the moment between Enter and the new process.
+        if (_connections.GetValueOrDefault(session.Id) is TermFold.Sessions.PipePtyConnection connection)
+        {
+            var seen = (session.Id, connection.ReceivedOffset);
+            if (seen == _sshProbeSeen && ++_sshProbeRepeats > 1) return;
+            if (seen != _sshProbeSeen)
+            {
+                _sshProbeSeen = seen;
+                _sshProbeRepeats = 0;
+            }
+        }
         if (Interlocked.CompareExchange(ref _sshChildProbing, 1, 0) != 0) return;
 
         var sessionId = session.Id;
@@ -428,6 +462,7 @@ public sealed partial class MainWindow
                     if (!Active(pending.Owner) || current is not { State: SessionStates.Exited } ||
                         current.CreatedAt != session.CreatedAt || current.Pid != session.Pid) return;
                     pending.Owner.Notice(Localization.Strings.F("Ssh.Reconnecting", attempt + 1, SshReconnectPolicy.MaxAttempts));
+                    await window.VerifyRegionForLaunchAsync(session.Launch);
                     var restarted = await window._client.RestartExitedAsync(session);
                     var owner = pending.Owner;
                     if (!Active(owner)) return;
@@ -465,7 +500,7 @@ public sealed partial class MainWindow
                 }
                 finally { window._refreshGate.Release(); window._createLock.Release(); }
             }
-            if (Active(pending.Owner)) pending.Owner.Notice(Localization.Strings.T("Ssh.RetryLimit"), true);
+            if (Active(pending.Owner)) pending.Owner.Notice(() => Localization.Strings.T("Ssh.RetryLimit"), true);
         }
         finally
         {

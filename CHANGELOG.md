@@ -4,6 +4,22 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.5-preview.4 - 2026-12-31
+- Terminals that already ended are not run again after a restart; only interrupted ones are restored, and damaged state files no longer cost the saved output.
+- Updating and uninstalling touch only TermFold's own files. The download is verified and unpacked before any terminal is stopped, and an update that does not start is rolled back. A portable Linux copy is updated in place.
+- "Working" and "Needs you" are shown only for known agents and shell integration. Plain terminals no longer look busy, `Permission denied` no longer raises a notification, and the endless animation that kept a CPU core about 10% busy is gone.
+- SFTP asks before it overwrites a file of the same name, stays on the host you see, keeps the original name when you edit online, and works with `ssh -l`.
+- Git actions stay in the repository you are looking at when you switch panes, long commits are no longer cut off after 10 seconds, and paths are quoted before they reach a terminal.
+- Settings no longer overwrite each other between windows. "Reset" now covers only the current page, asks first, can be undone and never touches keys, proxy or environment variables.
+- Importing shows what will change before it does, and can be undone. Exports, logs and diagnostics leave out user names and passwords in addresses.
+- Installing or removing agent hooks changes only TermFold's own entry and gives the file back unchanged. An existing Codex `notify` program keeps running, now also when you install with `termfold integration install codex`, which used to refuse.
+- `termfold list --json`, `events` and `explain --json` no longer print arguments and environment; add `--full` for the previous output. `termfold wait` exits with 0 when the state is reached, 3 when the terminal ended first, 4 when it was removed, 124 on timeout and 2 for a wrong argument. `termfold new --cwd` accepts relative paths.
+- `termfold mcp` answers while it waits for a terminal and can cancel a wait.
+- When a paste or command cannot be written to a terminal in a broadcast, the message names that terminal.
+- The keyboard focus follows the pane you see after zooming, splitting and jumping, and "next terminal waiting for you" reaches every one of them.
+- Notices with a button wait for each other instead of being replaced, settings search says when nothing matches, icon buttons have names for screen readers, and side panels no longer squeeze the terminal in a small window.
+- Saving the region check no longer clears SSH settings, and the check for Claude is off until you turn it on. Finish your tasks and quit TermFold before upgrading so the background host is replaced.
+
 ## 0.3.5-preview.3 - 2026-12-31
 - SFTP online editing no longer overwrites a remote file that someone else changed: it tells you, and you can choose Force Upload from the file's right-click menu. Switching panes keeps the edit in sync, and changes that were not uploaded stay in the local copy.
 - Failed SFTP transfers are reported as failures instead of successes, and host metrics resume when the SFTP panel is shown again.

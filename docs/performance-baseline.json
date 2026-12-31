@@ -1,0 +1,10 @@
+{
+  "aot": {
+    "idleCpuPercent": 0.62,
+    "workingCpuPercent": 0.16,
+    "floodSeconds": 0.56,
+    "tenTerminalsCpuPercent": 1.77,
+    "tenTerminalsPrivateMB": 251,
+    "measured": "2026-12-31"
+  }
+}

@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Media.Fonts;
 using Avalonia.VisualTree;
 using TermFold.Data;
+using TermFold.Protocol;
 
 namespace TermFold.Desktop;
 
@@ -36,10 +37,12 @@ public sealed partial class MainWindow
             _settings.ConfirmCloseRunningSessions = false;
             _settings.CloseToTray = false;
             _settings.DefaultShell = "powershell";
-            _store.SaveSettings(_settings);
+            SaveSettings();
             await _client.EnsureHostAsync();
 
             if (Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") == "switch") { await MeasureSwitchingAsync(); return; }
+
+            if (Environment.GetEnvironmentVariable("TERMFOLD_MEASURE") == "baseline") { await MeasureBaselineAsync(output); return; }
 
             if (_terminals.Count == 0) await CreateShellAsync();
             await SampleAsync("startup, 1 terminal");
@@ -96,6 +99,65 @@ public sealed partial class MainWindow
             Quit();
             if (hostPid is > 0) { try { Process.GetProcessById(hostPid.Value).Kill(true); } catch { } }
         }
+    }
+
+    /// <summary>
+    /// The three scenarios scripts/measure-baseline.ps1 compares between versions (TERMFOLD_MEASURE=baseline): two silent
+    /// panes, heavy output, and ten terminals that each print a line a second.
+    /// </summary>
+    private async Task MeasureBaselineAsync(string output)
+    {
+        async Task PromptedAsync()
+        {
+            var wait = Stopwatch.StartNew();
+            while (!PaneLayout.SessionIds(_layout.Panes).All(id => _terminals.TryGetValue(id, out var term) && term.IsLive
+                && term.Terminal?.Buffer is { } buffer && (buffer.GetLine(buffer.YBase + buffer.Y)?.TranslateToString(true) ?? "").TrimEnd().EndsWith('>')))
+            {
+                if (wait.Elapsed > TimeSpan.FromSeconds(30)) { throw new TimeoutException("A shell never showed its prompt."); }
+                await Task.Delay(100);
+            }
+        }
+        async Task RunAsync(string command)
+        {
+            foreach (var id in PaneLayout.SessionIds(_layout.Panes).ToList()) { await _terminals[id].SendInputAsync(command + "\r"); }
+        }
+        async Task<double> CpuAsync(int seconds)
+        {
+            var process = Process.GetCurrentProcess();
+            var before = process.TotalProcessorTime;
+            await Task.Delay(TimeSpan.FromSeconds(seconds));
+            process.Refresh();
+            return (process.TotalProcessorTime - before).TotalSeconds / seconds * 100;
+        }
+
+        if (_terminals.Count == 0) { await CreateShellAsync(); }
+        await CreateShellAsync("vertical");
+        await PromptedAsync();
+        await FloodVisibleAsync();
+        var flood = _floodSeconds;
+        await PromptedAsync();
+        await RunAsync("Start-Sleep 60");
+        await Task.Delay(10_000);
+        // measure-baseline.ps1 -Trace starts its trace here.
+        File.WriteAllText(Path.Combine(output, "idle.started"), Environment.ProcessId.ToString());
+        var idle = await CpuAsync(20);
+        foreach (var id in PaneLayout.SessionIds(_layout.Panes).ToList()) { await _client.SetStateAsync(id, AgentStates.Working); }
+        await Task.Delay(8_000);
+        var working = await CpuAsync(10);
+        for (var i = 0; i < 8; i++)
+        {
+            await CreateShellAsync(i % 2 == 0 ? null : "vertical", newWorkspace: i % 2 == 0);
+            if (i % 2 == 1)
+            {
+                await PromptedAsync();
+                await RunAsync("while ($true) { Get-Date; Start-Sleep 1 }");
+            }
+        }
+        await Task.Delay(3000);
+        var ten = await CpuAsync(15);
+        var memory = Process.GetCurrentProcess().PrivateMemorySize64 / 1048576.0;
+        File.WriteAllText(Path.Combine(output, "baseline.json"), FormattableString.Invariant(
+            $"{{\"idleCpuPercent\":{idle:F2},\"workingCpuPercent\":{working:F2},\"floodSeconds\":{flood:F2},\"tenTerminalsCpuPercent\":{ten:F2},\"tenTerminalsPrivateMB\":{memory:F0}}}"));
     }
 
     /// <summary>

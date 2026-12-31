@@ -13,7 +13,8 @@ public sealed class AgentHeuristicTracker
     private static readonly string[] DefaultApprovalPatterns =
     [
         @"\[y/N\]", @"\[Y/n\]", @"\(y/n\)", @"\bAllow\?", @"\bApprove\b", @"\bPress Enter\b",
-        @"\bContinue\?", @"\bPermission\b", @"\bDo you want to\b"
+        @"\bContinue\?", @"\b(?:grant|needs?|requires?|requests?|requesting|asks? for|your) (?:your )?permission\b", @"\bpermission to\b[^?]*\?",
+        @"\bDo you want to\b"
     ];
 
     private readonly double _quietSeconds;
@@ -35,6 +36,13 @@ public sealed class AgentHeuristicTracker
         _approval = new Regex(string.Join("|", patterns.Select(p => $"(?:{p})")),
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
     }
+
+    /// <summary>
+    /// Only an agent's output is read this way. In a plain terminal output says nothing about a task, and an error
+    /// text such as "Permission denied" is not a question.
+    /// </summary>
+    public bool Enabled { get { lock (_sync) { return _enabled; } } set { lock (_sync) { _enabled = value; } } }
+    private bool _enabled = true;
 
     public string CurrentState { get { lock (_sync) return _state; } }
 
@@ -78,7 +86,7 @@ public sealed class AgentHeuristicTracker
             AppendTail(text);
             _lastOutputAt = now;
             if (text.Contains("]7501;", StringComparison.Ordinal)) _lastExplicitAt = now;
-            if (_hookActive || IsExplicitlyReported(now)) return null;
+            if (!_enabled || _hookActive || IsExplicitlyReported(now)) return null;
             if (text.Contains("]133;A", StringComparison.Ordinal) || text.Contains("]633;A", StringComparison.Ordinal))
             {
                 _tail.Clear();
@@ -95,7 +103,7 @@ public sealed class AgentHeuristicTracker
         string snapshot;
         lock (_sync)
         {
-            if (_hookActive || IsExplicitlyReported(now)) return null;
+            if (!_enabled || _hookActive || IsExplicitlyReported(now)) return null;
             if (_lastOutputAt is not { } last) return null;
             if ((now - last).TotalSeconds < _quietSeconds) return null;
             if (_state == AgentStates.Blocked) return null;

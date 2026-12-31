@@ -9,7 +9,35 @@ namespace TermFold.Desktop;
 /// </summary>
 internal static class UpdateRunner
 {
-    private const int HealthCheckSeconds = 8;
+    private const string ReadyVariable = "TERMFOLD_UPDATE_READY_ID";
+
+    internal static void PreparePayload(UpdateInstallPlan plan, CancellationToken cancellationToken = default)
+    {
+        plan.Validate();
+        if (Directory.Exists(plan.StagingDirectory) || Directory.Exists(plan.BackupDirectory))
+        {
+            throw new InvalidDataException("install-path-overlap");
+        }
+        if (plan.Kind == "zip")
+        {
+            UpdateInstaller.ExtractZip(plan.PayloadPath!, plan.StagingDirectory, cancellationToken: cancellationToken);
+        }
+        else
+        {
+            if (!TermFold.Setup.PayloadReader.TryReadInfo(plan.InstallerPath!, out var info) || info == null || info.Version != plan.Version)
+            {
+                throw new UpdateException(UpdateErrorCodes.PackageMetadataInvalid, "Invalid installer.");
+            }
+            TermFold.Setup.PayloadReader.ExtractTarBrotli(plan.InstallerPath!, info, plan.StagingDirectory, cancellationToken: cancellationToken);
+            TermFold.Setup.PayloadReader.CopyStubExecutable(plan.InstallerPath!, info.PayloadOffset, Path.Combine(plan.StagingDirectory, "uninstall.exe"));
+        }
+        if (!File.Exists(Path.Combine(plan.StagingDirectory, plan.ExecutableName)))
+        {
+            throw new UpdateException(UpdateErrorCodes.PackageIncomplete, "Missing executable.");
+        }
+        plan.StagedDigest = InstallFiles.Seal(plan.StagingDirectory);
+        InstallFiles.Preflight(plan.InstallDirectory, plan.StagingDirectory);
+    }
 
     internal static async Task<bool> ApplyAsync(UpdateInstallPlan plan, IProgress<(string Step, double Value)>? progress,
         CancellationToken cancellationToken = default) => (await ApplyDetailedAsync(plan, progress, cancellationToken)).Success;
@@ -20,104 +48,224 @@ internal static class UpdateRunner
         plan.Validate();
         void Report(string step, double value) => progress?.Report((step, value));
 
-        Report("正在关闭当前工作台…", 0.05);
+        Report(Localization.Strings.T("Updates.PreparingInstall"), 0.05);
         if (plan.ParentProcessId > 0 && !await WaitForExitAsync(plan.ParentProcessId, TimeSpan.FromSeconds(90), cancellationToken))
         {
-            Serilog.Log.Warning("[update] The previous instance did not exit, aborting");
-            return (false, "Previous instance did not exit in time.");
+            return (false, Localization.Strings.F("Updates.Occupied", plan.ParentProcessId));
         }
-
         var swapped = false;
         try
         {
-            if (plan.Kind == "zip")
+            if (plan.StagedDigest == null)
             {
-                Report("正在解压更新包…", 0.15);
-                PrepareStaging(plan);
-                UpdateInstaller.ExtractZip(plan.PayloadPath!, plan.StagingDirectory,
-                    fraction => Report("正在解压更新包…", 0.15 + fraction * 0.45), cancellationToken);
-                Report("正在替换文件…", 0.65);
-                await ReleaseInstallDirectoryLocksAsync(plan.InstallDirectory, cancellationToken);
-                UpdateInstaller.Swap(plan.InstallDirectory, plan.StagingDirectory, plan.BackupDirectory);
-                swapped = true;
+                // In-process verification fixtures have no desktop to pre-stage their payload.
+                if (plan.ParentProcessId > 0)
+                {
+                    throw new UpdateException(UpdateErrorCodes.PackageIncomplete, "No staged build.");
+                }
+                PreparePayload(plan, cancellationToken);
             }
-            else
+            Report(Localization.Strings.T("Updates.InstallTitle"), 0.65);
+            await WaitForOccupantsAsync(plan.InstallDirectory, cancellationToken);
+            InstallFiles.Replace(plan.InstallDirectory, plan.StagingDirectory, plan.BackupDirectory, plan.StagedDigest!);
+            swapped = true;
+            TryRemoveOwned(plan.StagingDirectory);
+            if (!plan.Relaunch)
             {
-                Report("正在运行安装程序…", 0.2);
-                if (!await RunInstallerAsync(plan, cancellationToken)) { Report("安装程序未完成", 0.9); return (false, "Installer exited with a non-zero code."); }
-                swapped = true;
-            }
-
-            Report("正在启动新版本…", 0.8);
-            if (!plan.Relaunch) { CleanupBackup(plan); return (true, null); }
-
-            using var launched = Start(Path.Combine(plan.InstallDirectory, plan.ExecutableName), plan.InstallDirectory);
-            if (launched is null) { Report("新版本启动失败", 0.9); Rollback(plan); return (false, "Failed to launch the updated executable."); }
-
-            Report("正在确认新版本可以运行…", 0.9);
-            if (await SurvivesAsync(launched, TimeSpan.FromSeconds(HealthCheckSeconds)))
-            {
-                Report("安装完成", 1);
-                CleanupBackup(plan);
+                TryRemoveOwned(plan.BackupDirectory);
                 return (true, null);
             }
-            Serilog.Log.Warning("[update] The new build exited during the health check, rolling back");
-            Rollback(plan);
-            return (false, "Updated executable exited during startup health check.");
+            var work = Path.GetDirectoryName(plan.BackupDirectory)!;
+            var executable = Path.Combine(plan.InstallDirectory, plan.ExecutableName);
+            var start = new ProcessStartInfo(executable) { WorkingDirectory = plan.InstallDirectory, UseShellExecute = false };
+            start.Environment[ReadyVariable] = Path.GetFileName(work);
+            using var launched = Process.Start(start) ?? throw new IOException(executable);
+            Report(Localization.Strings.T("Updates.AwaitReady"), 0.9);
+            var marker = Path.Combine(work, $"ready-{launched.Id}");
+            var ready = await WaitForReadyAsync(() => launched.HasExited, () => File.Exists(marker), Task.Delay);
+            if (!ready)
+            {
+                if (launched.HasExited)
+                {
+                    Rollback(plan);
+                    return (false, Localization.Strings.T("Updates.StartFailed"));
+                }
+                return (false, Localization.Strings.F("Updates.Unconfirmed", plan.BackupDirectory));
+            }
+            // Only a subsequent successful boot is allowed to prune this backup.
+            swapped = false;
+            File.WriteAllText(Path.Combine(work, "accepted"), plan.InstallDirectory);
+            Report(Localization.Strings.T("Updates.InstallDone"), 1);
+            return (true, null);
         }
         catch (Exception ex)
         {
             Serilog.Log.Error(ex, "[update] Applying the update failed");
-            if (swapped) Rollback(plan);
-            return (false, ex.Message);
+            if (swapped)
+            {
+                Rollback(plan);
+            }
+            return (false, FormatError(ex));
         }
     }
 
-    private static async Task ReleaseInstallDirectoryLocksAsync(string installDirectory, CancellationToken cancellationToken)
+    internal static string FormatError(Exception ex)
+    {
+        if (ex is InstallFileConflictException conflict)
+        {
+            return Localization.Strings.F("Updates.FileConflict", conflict.Path);
+        }
+        if (ex is InvalidDataException invalid)
+        {
+            var code = invalid.Message is "install-path-overlap" or "install-path-linked" ? invalid.Message : UpdateErrorCodes.PackageMetadataInvalid;
+            return Localization.Strings.T("Error.Update." + code);
+        }
+        return Localization.Strings.FormatError(ex);
+    }
+
+    internal static async Task<bool> WaitForReadyAsync(Func<bool> exited, Func<bool> ready, Func<TimeSpan, Task> delay)
+    {
+        // A window may become responsive just before a late startup fault.
+        for (var tick = 0; tick < 240; tick++)
+        {
+            if (exited())
+            {
+                return false;
+            }
+            if (tick >= 48 && ready())
+            {
+                return true;
+            }
+            await delay(TimeSpan.FromMilliseconds(250));
+        }
+        return false;
+    }
+
+    private static string? _readyToken;
+
+    /// <summary>Taken at startup, before the session host and its terminals could inherit the variable.</summary>
+    internal static void CaptureReadyToken()
+    {
+        _readyToken = Environment.GetEnvironmentVariable(ReadyVariable);
+        Environment.SetEnvironmentVariable(ReadyVariable, null);
+    }
+
+    internal static void SignalReady(string root)
+    {
+        var token = _readyToken;
+        _readyToken = null;
+        if (token is { Length: 40 } && token.StartsWith("install-", StringComparison.Ordinal) &&
+            Guid.TryParseExact(token[8..], "N", out _))
+        {
+            var work = Path.Combine(root, token);
+            InstallFiles.RequireUnlinked(work);
+            using var marker = new FileStream(Path.Combine(work, $"ready-{Environment.ProcessId}"), FileMode.CreateNew);
+        }
+        if (!Directory.Exists(root))
+        {
+            return;
+        }
+        foreach (var folder in Directory.EnumerateDirectories(root, "install-*"))
+        {
+            if (Path.GetFileName(folder) == token || !Guid.TryParseExact(Path.GetFileName(folder)[8..], "N", out _))
+            {
+                continue;
+            }
+            var accepted = Path.Combine(folder, "accepted");
+            InstallFiles.RequireUnlinked(accepted);
+            if (!File.Exists(accepted) || File.ReadAllText(accepted) != Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory)))
+            {
+                continue;
+            }
+            foreach (var name in new[] { "backup", "runner", "staging" })
+            {
+                TryRemoveOwned(Path.Combine(folder, name));
+            }
+            if (Directory.Exists(Path.Combine(folder, "backup")) || Directory.Exists(Path.Combine(folder, "runner")))
+            {
+                continue;
+            }
+            File.Delete(accepted);
+            File.Delete(Path.Combine(folder, "plan.json"));
+            foreach (var marker in Directory.EnumerateFiles(folder, "ready-*"))
+            {
+                if (int.TryParse(Path.GetFileName(marker)[6..], out _) && new FileInfo(marker).Length == 0)
+                {
+                    File.Delete(marker);
+                }
+            }
+            if (!Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Directory.Delete(folder);
+            }
+        }
+    }
+
+    private static void TryRemoveOwned(string folder)
+    {
+        try
+        {
+            if (File.Exists(Path.Combine(folder, InstallFiles.Marker)))
+            {
+                InstallFiles.RemoveOwned(folder);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Keeping update files at {Folder}", folder);
+        }
+    }
+
+    private static async Task WaitForOccupantsAsync(string installDirectory, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            if (Occupants(installDirectory).Count == 0)
+            {
+                return;
+            }
+            await Task.Delay(200, cancellationToken);
+        }
+        RequireNoOccupants(installDirectory);
+    }
+
+    internal static void RequireNoOccupants(string installDirectory, int ownHost = 0)
+    {
+        var occupants = Occupants(installDirectory, ownHost);
+        if (occupants.Count > 0)
+        {
+            throw new IOException(Localization.Strings.F("Updates.Occupied", string.Join(Environment.NewLine, occupants)));
+        }
+    }
+
+    internal static List<string> Occupants(string installDirectory, int ownHost = 0)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDirectory)) + Path.DirectorySeparatorChar;
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var watch = Stopwatch.StartNew();
-        while (watch.Elapsed < TimeSpan.FromSeconds(4))
-        {
-            if (!FindLockedHostProcesses(root, comparison).Any()) return;
-            await Task.Delay(200, cancellationToken);
-        }
-        foreach (var process in FindLockedHostProcesses(root, comparison))
-        {
-            try { process.Kill(entireProcessTree: true); }
-            catch { /* Ignore races with already exiting processes. */ }
-            finally { process.Dispose(); }
-        }
-    }
-
-    private static List<Process> FindLockedHostProcesses(string installPrefix, StringComparison comparison)
-    {
-        var matches = new List<Process>();
-        foreach (var name in new[] { "TermFold.SessionHost", "Workbench.SessionHost", "termfold" })
+        var matches = new List<string>();
+        foreach (var name in new[] { "TermFold.SessionHost", "Workbench.SessionHost", "TermFold", "termfold" }.Distinct(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
         {
             foreach (var process in Process.GetProcessesByName(name))
             {
-                try
+                using (process)
                 {
-                    if (process.Id != Environment.ProcessId && process.MainModule?.FileName is { } exe
-                        && Path.GetFullPath(exe).StartsWith(installPrefix, comparison))
+                    try
                     {
-                        matches.Add(process);
-                        continue;
+                        if (process.Id != Environment.ProcessId && process.Id != ownHost && process.MainModule?.FileName is { } exe &&
+                            Path.GetFullPath(exe).StartsWith(root, comparison))
+                        {
+                            matches.Add($"{exe} (PID {process.Id})");
+                        }
+                    }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+                    {
+                        // The process may have exited during enumeration.
                     }
                 }
-                catch { /* Access denied or exited while inspecting. */ }
-                process.Dispose();
             }
         }
         return matches;
-    }
-
-    private static void PrepareStaging(UpdateInstallPlan plan)
-    {
-        if (Directory.Exists(plan.StagingDirectory)) Directory.Delete(plan.StagingDirectory, true);
-        Directory.CreateDirectory(plan.StagingDirectory);
     }
 
     private static async Task<bool> WaitForExitAsync(int processId, TimeSpan timeout, CancellationToken cancellationToken)
@@ -139,68 +287,19 @@ internal static class UpdateRunner
         catch (InvalidOperationException) { return false; }
     }
 
-    private static async Task<bool> RunInstallerAsync(UpdateInstallPlan plan, CancellationToken cancellationToken)
-    {
-        // Only Windows ships a silent installer. Linux and macOS packages (.deb, .dmg) are handed to
-        // the desktop's package handler, which installs them with the user's own privileges.
-        if (!OperatingSystem.IsWindows())
-        {
-            using var opened = Process.Start(new ProcessStartInfo(plan.InstallerPath!) { UseShellExecute = true });
-            return opened is not null;
-        }
-        // Silent install keeps the flow inside our own window; the app is relaunched by the runner.
-        var arguments = string.IsNullOrWhiteSpace(plan.InstallerArguments)
-            ? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS"
-            : plan.InstallerArguments;
-        var start = new ProcessStartInfo(plan.InstallerPath!) { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var argument in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start);
-        if (process is null) return false;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        try { await process.WaitForExitAsync(timeout.Token); }
-        catch (OperationCanceledException) { return false; }
-        return process.ExitCode == 0;
-    }
-
-    private static Process? Start(string executable, string workingDirectory)
-    {
-        if (!File.Exists(executable)) return null;
-        return Process.Start(new ProcessStartInfo(executable)
-        {
-            WorkingDirectory = workingDirectory, UseShellExecute = true
-        });
-    }
-
-    private static async Task<bool> SurvivesAsync(Process process, TimeSpan window)
-    {
-        var watch = Stopwatch.StartNew();
-        while (watch.Elapsed < window)
-        {
-            await Task.Delay(250);
-            try { if (process.HasExited) return false; }
-            catch (InvalidOperationException) { return false; }
-        }
-        return true;
-    }
-
     /// <summary>Puts the previous build back and starts it, so the user is never left without a UI.</summary>
     private static void Rollback(UpdateInstallPlan plan)
     {
         try
         {
             UpdateInstaller.Rollback(plan.InstallDirectory, plan.BackupDirectory);
-            Start(Path.Combine(plan.InstallDirectory, plan.ExecutableName), plan.InstallDirectory);
+            var exe = Path.Combine(plan.InstallDirectory, plan.ExecutableName);
+            if (File.Exists(exe))
+            {
+                using var launched = Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = plan.InstallDirectory });
+            }
         }
         catch (Exception ex) { Serilog.Log.Error(ex, "[update] Rolling back failed"); }
     }
 
-    private static void CleanupBackup(UpdateInstallPlan plan)
-    {
-        try { if (Directory.Exists(plan.BackupDirectory)) Directory.Delete(plan.BackupDirectory, true); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Serilog.Log.Warning(ex, "[update] Deleting the backup build failed; it is cleaned on the next start");
-        }
-    }
 }

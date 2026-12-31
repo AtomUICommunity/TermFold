@@ -73,6 +73,36 @@ public sealed class ArchitectureTests
         => Assert.Equal(Packages[project],
             Items(project, "PackageReference").Select(e => e.Attribute("Include")!.Value).Order(StringComparer.Ordinal));
 
+    [Theory]
+    [InlineData("AtomUI.Desktop.Controls", "AtomUI")]
+    [InlineData("AtomUI.Desktop.Controls.Themes.AntDesign", "AtomUI")]
+    [InlineData("Avalonia.Desktop", "Avalonia")]
+    public void Third_party_notices_match_desktop_packages_and_sources(string package, string component)
+    {
+        const string desktop = "TermFold.Desktop";
+        var reference = Items(desktop, "PackageReference").Single(e => (string?)e.Attribute("Include") == package);
+        var version = reference.Attribute("Version")!.Value;
+        var notices = ReadText(Path.Combine(Root, "THIRD-PARTY-NOTICES.md"));
+        var row = notices.Split('\n').Single(line => line.StartsWith($"| {component} | ", StringComparison.Ordinal));
+        Assert.Contains($" {version},", row);
+        if (component == "AtomUI")
+        {
+            Assert.Contains($"official AtomUI {version} NuGet packages", notices);
+            Assert.Contains($"https://www.nuget.org/packages/{package}/{version}", row);
+        }
+
+        // Use the restored package's repository commit, independent of the reference submodule.
+        using var assets = System.Text.Json.JsonDocument.Parse(ReadText(Path.Combine(Root, "src", desktop, "obj", "project.assets.json")));
+        var library = assets.RootElement.GetProperty("libraries").GetProperty($"{package}/{version}");
+        var nuspec = assets.RootElement.GetProperty("packageFolders").EnumerateObject()
+            .Select(folder => Path.Combine(folder.Name, library.GetProperty("path").GetString()!, package.ToLowerInvariant() + ".nuspec"))
+            .First(File.Exists);
+        var repository = XDocument.Load(nuspec).Descendants().Single(e => e.Name.LocalName == "repository");
+        var url = repository.Attribute("url")!.Value.TrimEnd('/');
+        var commit = repository.Attribute("commit")!.Value;
+        Assert.Contains($"{url}/tree/{commit}", row);
+    }
+
     [Fact]
     public void Only_the_session_host_starts_a_pty()
     {

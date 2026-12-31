@@ -85,6 +85,89 @@ public sealed partial class MainWindow
         }
     }
 
+    private async Task VerifyRegionSaveAsync()
+    {
+        string[] StoredTools() => _store.LoadTools().OrderBy(t => t.Id, StringComparer.Ordinal)
+            .Select(t => JsonSerializer.Serialize(t, DesktopJsonContext.Instance.ToolProfile)).ToArray();
+        var ssh = new ToolProfile
+        {
+            Name = "SSH fixture", Executable = "ssh", Host = "server.invalid", Port = 2222,
+            User = "fixture", IdentityFile = "fake-key", ProxyJump = "jump.invalid",
+            ServerAliveInterval = 45, ForwardingRules = ["L:8080:localhost:80"]
+        };
+        _store.SaveTool(ssh);
+        _tools.Add(ssh);
+        try
+        {
+            var before = StoredTools();
+            if (Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                throw new Exception("Region dialog verification requires a desktop lifetime.");
+            }
+            RegionGuardClick(this, new Avalonia.Interactivity.RoutedEventArgs());
+            var title = Localization.Strings.T("RegionGuard.Title");
+            await UntilAsync(() => Task.FromResult(desktop.Windows.OfType<FormDialog>().Any(w => w.Title == title && w.IsVisible)));
+            var dialog = desktop.Windows.OfType<FormDialog>().Single(w => w.Title == title);
+            var save = dialog.GetLogicalDescendants().OfType<Button>().Single(b => b.ButtonType == ButtonType.Primary);
+            save.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await UntilAsync(() => Task.FromResult(!dialog.IsVisible));
+            if (!StoredTools().SequenceEqual(before))
+            {
+                throw new Exception("Saving unchanged region settings modified the stored tool profiles.");
+            }
+        }
+        finally
+        {
+            _store.DeleteTool(ssh.Id);
+            _tools.RemoveAll(t => t.Id == ssh.Id);
+        }
+    }
+
+    private async Task VerifyRegionBlockAsync()
+    {
+        // An empty allowlist always blocks before any network access.
+        var tool = new ToolProfile { Name = "Claude", RegionCheckEnabled = true, AllowedRegions = [] };
+        async Task<FormDialog> WaitForDialog(string key)
+        {
+            var title = Localization.Strings.T(key);
+            FormDialog? Find() => OwnedWindows.OfType<FormDialog>().SingleOrDefault(w => w.Title == title && w.IsVisible);
+            await UntilAsync(() => Task.FromResult(Find() is not null));
+            return Find()!;
+        }
+
+        static void Click(FormDialog dialog, string key)
+        {
+            var button = dialog.GetLogicalDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, Localization.Strings.T(key)));
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        }
+
+        var first = VerifyRegionForLaunchAsync(tool, tool.Environment);
+        Click(await WaitForDialog("RegionGuard.BlockedTitle"), "RegionGuard.SkipOnce");
+        await first;
+        var second = VerifyRegionForLaunchAsync(tool, tool.Environment);
+        Click(await WaitForDialog("RegionGuard.BlockedTitle"), "RegionGuard.OpenSettings");
+        var settings = await WaitForDialog("RegionGuard.Title");
+        var toggle = settings.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.ToggleSwitch>()
+            .First(t => t.IsChecked == false);
+        toggle.IsChecked = true;
+        var providers = Localization.Strings.T("RegionGuard.Providers");
+        if (!settings.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.IsVisible && t.Text == providers))
+        {
+            throw new Exception("Enabling checks did not disclose the lookup providers.");
+        }
+        Click(settings, "Dialog.Cancel");
+        try
+        {
+            await second;
+            throw new Exception("Opening region settings allowed the blocked launch.");
+        }
+        catch (RegionLaunchCancelledException)
+        {
+            // Only the first launch received the explicit one-time override.
+        }
+    }
+
     private async Task RunVerificationAsync()
     {
         var checks = new List<string>();
@@ -96,7 +179,7 @@ public sealed partial class MainWindow
             _timer.Stop(); _gitTimer.Stop(); _settings.CloseToTray = false; _settings.ConfirmCloseRunningSessions = false;
             _settings.CloseOnExit = "graceful"; _settings.RestoreOnHostRestart = "ask";
             var project = Project!;
-            _settings.DefaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash"; _store.SaveSettings(_settings);
+            _settings.DefaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash"; SaveSettings();
             await _client.EnsureHostAsync();
             var settingsDialog = CreateSettingsDialog();
             if (settingsDialog.IsMinimizeCaptionButtonVisible || settingsDialog.IsMaximizeCaptionButtonVisible || !settingsDialog.IsCloseCaptionButtonVisible)
@@ -125,10 +208,10 @@ public sealed partial class MainWindow
             if (!actionBar.IsVisible || Grid.GetRow(actionBar) != 1)
                 throw new Exception("Settings dialog action bar is not pinned outside the scroll area.");
             var actionLabels = actionBar.GetLogicalDescendants().OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
-            if (!actionLabels.Contains("完成") || !actionLabels.Contains("重置"))
+            if (!actionLabels.Contains("完成") || !actionLabels.Contains(Localization.Strings.T("Settings.ResetPage")))
                 throw new Exception("Settings action bar is missing Done or Reset.");
             var shortcutBefore = new Dictionary<string, string>(_settings.Shortcuts, StringComparer.Ordinal);
-            _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; RefreshShortcuts();
+            _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; SaveSettings(); RefreshShortcuts();
             Serilog.Log.Debug("verify: live settings dialog");
             var saveDialog = CreateSettingsDialog();
             saveDialog.Show(); await Task.Delay(350);
@@ -187,11 +270,15 @@ public sealed partial class MainWindow
             await Task.Delay(100);
             if (saveTabs.Items.OfType<AtomUI.Desktop.Controls.TabItem>().Any(tab => !tab.IsVisible))
                 throw new Exception("Clearing the settings search did not show every page again.");
-            checks.Add("Settings list 8 pages down the left side and the search narrows them to matching rows");
+            checks.Add($"Settings list {saveTabs.Items.Count} pages down the left side and the search narrows them to matching rows");
             saveDialog.Close();
-            _settings.Shortcuts = shortcutBefore; RefreshShortcuts();
+            _settings.Shortcuts = shortcutBefore; SaveSettings(); RefreshShortcuts();
             checks.Add("Settings apply live after a debounce, persist without a Save button and preserve unedited fields");
             checks.Add("Settings dialog is an AtomUI form window and Escape closes it");
+            await VerifyRegionSaveAsync();
+            checks.Add("Saving unchanged region settings preserves all tool profiles including SSH fields");
+            await VerifyRegionBlockAsync();
+            checks.Add("Region checks disclose providers, skip only once and keep launch blocked when opening settings");
             // Without FluentTheme a stock Avalonia control has no template and renders nothing. Every templated
             // control in the window must therefore have received one from AtomUI or from the app's own themes.
             var untemplated = this.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.TemplatedControl>()
@@ -315,7 +402,7 @@ public sealed partial class MainWindow
                 throw new Exception("Workspace title editing did not open.");
             CancelWorkspaceTitleEdit();
             var defaultShortcuts = new Dictionary<string, string>(_settings.Shortcuts, StringComparer.Ordinal);
-            _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; RefreshShortcuts();
+            _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; SaveSettings(); RefreshShortcuts();
             if (!ShortcutMatches("terminal.new", Key.T, KeyModifiers.Control | KeyModifiers.Alt)
                 || ShortcutMatches("terminal.new", Key.T, KeyModifiers.Control | KeyModifiers.Shift))
                 throw new Exception("A custom shortcut did not replace the default gesture.");
@@ -895,10 +982,38 @@ public sealed partial class MainWindow
             // Windows Terminal's ctrl+alt+left: back to the pane used before the current one.
             ActivatePane(ids[1]);
             ActivatePane(ids[2]);
-            FocusPreviousPane();
+            await FocusPreviousPaneAsync();
             if (_layout.SelectedSessionId != ids[1])
                 throw new Exception($"Focusing the previously used pane went to {_layout.SelectedSessionId} instead of {ids[1]}.");
-            checks.Add("Ctrl+Alt+Left returns to the previously used pane");
+            await VerifyFocusedInputAsync(ids[1]);
+            await FocusPaneAsync(ids[2]);
+            await VerifyFocusedInputAsync(ids[2]);
+            // A zoomed pane must give way to the one that is chosen, or the keys go to a pane nobody sees.
+            TogglePaneZoom();
+            await Task.Delay(300);
+            await FocusPaneAsync(ids[1]);
+            await VerifyFocusedInputAsync(ids[1]);
+            // Every waiting terminal is reached in turn, and typing arrives at the one that was jumped to.
+            foreach (var id in ids)
+            {
+                await _client.NotifyAsync(id, "verification", true);
+            }
+            await RefreshAsync(skipGit: true); // the event subscription is off here
+            if (!ids.All(id => _sessions.Any(s => s.Id == id && s.AgentState == AgentStates.Blocked))) throw new Exception("A notification did not mark its terminal as waiting.");
+            var reached = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < ids.Length; i++)
+            {
+                await JumpToNextAttentionAsync();
+                reached.Add(_layout.SelectedSessionId!);
+                await VerifyFocusedInputAsync(_layout.SelectedSessionId!);
+            }
+            foreach (var id in ids)
+            {
+                await _client.SetStateAsync(id, AgentStates.Idle);
+            }
+            await RefreshAsync(skipGit: true);
+            if (reached.Count != ids.Length) throw new Exception($"Next attention reached {reached.Count} of {ids.Length} waiting panes.");
+            checks.Add("Ctrl+Alt+Left returns to the previously used pane; typed text reaches the focused pane, also after zoom and next attention");
             // Leaving another pane selected would be persisted into this workspace and break the checks below.
             _layout.SelectedSessionId = c.Id; SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
 
@@ -1233,7 +1348,7 @@ public sealed partial class MainWindow
             { lightBitmap.Render(this); lightBitmap.Save(Path.Combine(output,"desktop-light.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "dark"; await ApplyThemeAsync(); await Task.Delay(500); checks.Add("Light and dark themes applied");
             var shellId = OperatingSystem.IsWindows() ? "cmd" : "sh";
-            _settings.DefaultShell = shellId; _store.SaveSettings(_settings);
+            _settings.DefaultShell = shellId; SaveSettings();
             var workspacesBeforeTerminal = SidebarWorkspaceRows();
             var panesBeforeTerminal = PaneLayout.SessionIds(_layout.Panes).Count();
             await ExecuteShortcutAsync("terminal.new");
@@ -1294,7 +1409,7 @@ public sealed partial class MainWindow
             if (SidebarDescendants().OfType<TextBlock>().Any(text => text.IsEffectivelyVisible && (text.Text ?? "").Contains(cmdName, StringComparison.Ordinal)))
                 throw new Exception("Closing a session failed to remove its sidebar node.");
             checks.Add("Closing a terminal pane ends its process and removes it from the tree, tab and sidebar");
-            _settings.DefaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash"; _store.SaveSettings(_settings);
+            _settings.DefaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash"; SaveSettings();
             await _client.RenameAsync(a.Id,"重命名验证"); await RefreshAsync();
             if(!_sessions.Any(s => s.Id == a.Id && s.Name == "重命名验证")) throw new Exception("Session rename failed.");
             checks.Add("Renamed session reflected in navigation");
@@ -1378,10 +1493,16 @@ public sealed partial class MainWindow
                     && s.WorkingDirectory == old.WorkingDirectory)))
                 throw new Exception("Restart all did not restart each restored pane in its saved directory.");
             checks.Add("Host crash preserves three-pane layout, titles and cwd; restart workspace restores all processes");
+            for (var i = 0; i < 40 && _notices.Current is not null; i++) { HideNotice(); }
             Notice("自动消失验证");
             if (!C<Alert>("NoticeAlert").IsVisible) throw new Exception("A success notice was not shown.");
-            await Task.Delay(6500);
-            if (C<Alert>("NoticeAlert").IsVisible) throw new Exception("A success notice did not clear itself.");
+            await Task.Delay(6800); // six seconds and the leave motion
+            if (C<Alert>("NoticeAlert").IsVisible) throw new Exception($"A success notice did not clear itself. Shown: {_notices.Text}");
+            Notice("错误保留验证", true);
+            Notice("自动消失验证");
+            await Task.Delay(6800);
+            if (!C<Alert>("NoticeAlert").IsVisible || _notices.Text != "错误保留验证") throw new Exception($"A message replaced an error. Shown: {_notices.Text}");
+            HideNotice();
             checks.Add("Success notices clear themselves while errors stay until dismissed");
             // An agent rewrites its terminal title several times a second, and each update rebuilds the
             // sidebar. Unchanged rows must stay the same controls, so a context menu open on one survives.
@@ -1605,7 +1726,7 @@ public sealed partial class MainWindow
             try
             {
                 _settings.DefaultShell = customTool.Id;
-                _store.SaveSettings(_settings);
+                SaveSettings();
                 if (!string.Equals(ResolveDefaultToolProfile().Id, customTool.Id, StringComparison.OrdinalIgnoreCase))
                     throw new Exception("ResolveDefaultToolProfile did not resolve a custom ToolProfile assigned to DefaultShell.");
             }
@@ -1613,7 +1734,7 @@ public sealed partial class MainWindow
             {
                 _tools.Remove(customTool);
                 _settings.DefaultShell = savedDefaultShell;
-                _store.SaveSettings(_settings);
+                SaveSettings();
             }
             var filterBox = C<TextBox>("ProjectFilter");
             var targetWorkspace = _layout.WorkspaceTabs.First(w => w.ProjectId == project.Id);
@@ -2194,6 +2315,23 @@ public sealed partial class MainWindow
 
     private Control? ProjectRowControl(string projectId) =>
         NavRows().FirstOrDefault(row => row.DataContext is ViewModels.ProjectRow project && project.ProjectId == projectId);
+
+    /// <summary>Types into whatever has the keyboard focus and checks which terminal got it; the selection alone can differ.</summary>
+    private async Task VerifyFocusedInputAsync(string id)
+    {
+        await Task.Delay(150); // focus moves at Loaded priority
+        var focused = FocusManager?.GetFocusedElement() as InputElement ?? throw new Exception("Nothing has the keyboard focus.");
+        var marker = "k" + Guid.NewGuid().ToString("N")[..8];
+        focused.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Source = focused, Text = marker });
+        try { await UntilAsync(async () => (await _client.ReadAsync(id)).Contains(marker), 8); }
+        catch (TimeoutException) { throw new Exception($"Typed text did not reach the selected terminal {id}; the focus is on {focused.GetType().Name}."); }
+        foreach (var other in _terminals.Keys.Where(key => key != id).ToArray())
+        {
+            if ((await _client.ReadAsync(other)).Contains(marker)) throw new Exception("Typed text reached a pane that is not selected.");
+        }
+        // Leave the prompt as it was found.
+        await _client.WriteInputAsync(id, Enumerable.Repeat((byte)0x7f, marker.Length).ToArray());
+    }
 
     private static async Task UntilAsync(Func<Task<bool>> condition, int timeoutSeconds = 20)
     {

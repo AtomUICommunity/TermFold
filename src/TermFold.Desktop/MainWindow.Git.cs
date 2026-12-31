@@ -21,6 +21,10 @@ public sealed partial class MainWindow
     private string? _gitDrawerPath;
     private bool _gitDrawerStaged;
     private string? _gitDrawerDirectoryOverride;
+    // The repository whose files the drawer shows. Every action uses it, never the directory selected by then.
+    private string? _gitDrawerRoot;
+    private readonly Dictionary<string, string> _gitCommitDrafts = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _gitCommit;
 
     private Task RefreshGitStatusAsync(bool force = false)
     {
@@ -43,6 +47,10 @@ public sealed partial class MainWindow
             _gitStatusDirectory = directory;
             _gitStatus = null;
             _gitStatusError = null;
+            if (_gitDrawerDirectoryOverride is null)
+            {
+                ResetGitDrawer(Localization.Strings.T("Status.ReadingGit"));
+            }
             RenderGitStatus();
         }
         if (projectId is null || directory is null) return Task.CompletedTask;
@@ -61,7 +69,7 @@ public sealed partial class MainWindow
             _gitStatusDirectory = directory;
             _gitLastRefresh = DateTimeOffset.UtcNow;
             _gitStatus = result;
-            _gitStatusError = result.Error;
+            _gitStatusError = result.Succeeded ? null : GitError(result.ErrorCode, result.Error);
             RenderGitStatus();
             if (result.Succeeded)
             {
@@ -129,6 +137,10 @@ public sealed partial class MainWindow
         {
             label.Text = _gitStatusError is null ? Localization.Strings.T("Status.ReadingGit") : Localization.Strings.T("Git.Unavailable");
             var directory = _gitStatusDirectory ?? ResolveGitStatusDirectory();
+            if (_gitStatusError is not null && _gitDrawerDirectoryOverride is null)
+            {
+                ResetGitDrawer(_gitStatusError, true);
+            }
             ToolTip.SetTip(button, _gitStatusError is null
                 ? Localization.Strings.F("Git.ReadingDirTip", directory)
                 : Localization.Strings.F("Git.FailedTip", _gitStatusError ?? "", directory));
@@ -162,17 +174,96 @@ public sealed partial class MainWindow
         drawer.StageRequested += path => Guard(() => StageGitFileAsync(path));
         drawer.UnstageRequested += path => Guard(() => UnstageGitFileAsync(path));
         drawer.CommitRequested += message => Guard(() => CommitGitAsync(message));
-        drawer.SendPathRequested += text => Guard(() => SendTextToActivePaneAsync(text));
+        drawer.SendPathRequested += path => Guard(() => SendGitPathAsync(path));
         drawer.SendDiffRequested += text => Guard(() => PasteDiffIntoActivePaneAsync(text));
-        drawer.Closed += () => { _gitDrawerDirectoryOverride = null; _gitDrawerPath = null; FocusActiveTerminal(); };
+        drawer.Closed += () =>
+        {
+            ResetGitDrawer(null);
+            _gitDrawerDirectoryOverride = null;
+            FocusActiveTerminal();
+        };
+        drawer.CancelCommitRequested += () => _gitCommit?.Cancel();
+        _ = Task.Run(DeleteOldDiffFiles);
     }
 
     private void UpdateGitDrawerStatus(GitStatusResult status)
     {
         if (_gitDrawerDirectoryOverride is not null) return;
         if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { IsVisible: true } drawer) return;
-        var branch = status.IsDetached ? "HEAD" : status.Branch;
-        drawer.SetStatus(branch, status.Entries);
+        ShowGitDrawerStatus(drawer, status);
+    }
+
+    private void ShowGitDrawerStatus(Controls.GitDiffDrawer drawer, GitStatusResult status)
+    {
+        if (_gitDrawerRoot is null)
+        {
+            _gitDrawerRoot = status.Root;
+            drawer.SetStatusMessage(null);
+            drawer.CommitMessage = _gitCommitDrafts.GetValueOrDefault(status.Root ?? "", "");
+        }
+        drawer.SetStatus(status.IsDetached ? "HEAD" : status.Branch, status.Entries, status.Root);
+    }
+
+    /// <summary>Empties the drawer, so nothing of the previous repository can be acted on while another loads.</summary>
+    private void ResetGitDrawer(string? message, bool error = false)
+    {
+        if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { } drawer)
+        {
+            return;
+        }
+        if (_gitDrawerRoot is { } root)
+        {
+            _gitCommitDrafts[root] = drawer.CommitMessage;
+        }
+        _gitDrawerRoot = null;
+        _gitDrawerPath = null;
+        drawer.CommitMessage = "";
+        drawer.ClearDiff();
+        drawer.SetStatus(null, []);
+        drawer.SetStatusMessage(message, error);
+    }
+
+    internal static string GitError(string? code, string? detail)
+    {
+        var text = Localization.Strings.T("Error.Git." + (code ?? GitErrorCodes.Failed));
+        return code is null or GitErrorCodes.Failed && !string.IsNullOrWhiteSpace(detail) ? $"{text}\n{detail}" : text;
+    }
+
+    private Task SendGitPathAsync(string path)
+    {
+        if (_gitDrawerRoot is not { } root)
+        {
+            return Task.CompletedTask;
+        }
+        var full = Path.GetFullPath(Path.Combine(root, path));
+        // Relative to the terminal's own folder where that works; the list is relative to the repository.
+        if (Session?.WorkingDirectory is { Length: > 0 } current && Path.GetRelativePath(current, full) is var relative &&
+            !Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal) && !relative.StartsWith('-'))
+        {
+            full = relative;
+        }
+        var text = FormatDroppedPaths([full], Session?.Executable);
+        return text.Length == 0 ? throw new InvalidOperationException(Localization.Strings.T("Paste.InvalidPath"))
+            : SendTextToActivePaneAsync(text);
+    }
+
+    private static void DeleteOldDiffFiles()
+    {
+        try
+        {
+            var cutoff = DateTime.UtcNow.AddDays(-1);
+            foreach (var file in Directory.EnumerateFiles(Path.GetTempPath(), "termfold-diff-*.patch"))
+            {
+                if (File.GetLastWriteTimeUtc(file) < cutoff)
+                {
+                    File.Delete(file);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: the next start tries again.
+        }
     }
 
     internal async Task OpenGitDiffDrawerAsync()
@@ -189,51 +280,60 @@ public sealed partial class MainWindow
             if (rows.Count > 0 && _gitDrawerPath is null)
                 await LoadGitFileDiffAsync(rows[0].Path, rows[0].Staged);
         }
-        else if (_gitStatus is null && _gitStatusError is { Length: > 0 } error)
-        {
-            drawer.SetStatusMessage(error, true);
-        }
     }
 
     internal async Task OpenGitDiffForDirectoryAsync(string directory)
     {
         InitializeGitDrawer();
         if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is not { } drawer) return;
+        ResetGitDrawer(Localization.Strings.T("Status.ReadingGit"));
         _gitDrawerDirectoryOverride = directory;
-        _gitDrawerPath = null;
-        drawer.ClearDiff();
         drawer.IsVisible = true;
         var status = await _git.GetStatusAsync(directory, _windowClosedCts.Token);
-        if (!status.Succeeded)
+        if (_gitDrawerDirectoryOverride != directory)
         {
-            drawer.SetStatusMessage(status.Error ?? Localization.Strings.T("GitDiff.LoadFailed"), true);
             return;
         }
-        drawer.SetStatus(status.IsDetached ? "HEAD" : status.Branch, status.Entries);
+        if (!status.Succeeded)
+        {
+            drawer.SetStatusMessage(GitError(status.ErrorCode, status.Error), true);
+            return;
+        }
+        ShowGitDrawerStatus(drawer, status);
         var rows = Controls.GitDiffDrawer.BuildRows(status.Entries);
         if (rows.Count > 0) await LoadGitFileDiffAsync(rows[0].Path, rows[0].Staged);
     }
 
     private async Task LoadGitFileDiffAsync(string path, bool staged)
     {
-        var directory = ResolveGitStatusDirectory();
+        var directory = _gitDrawerRoot;
         if (directory is null) return;
         _gitDrawerPath = path;
         _gitDrawerStaged = staged;
         var result = await _git.GetFileDiffAsync(directory, path, staged, _windowClosedCts.Token);
+        if (_gitDrawerRoot != directory || _gitDrawerPath != path || _gitDrawerStaged != staged)
+        {
+            return;
+        }
         if (this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl") is { } drawer)
-            drawer.SetDiff(path, staged, result);
+        {
+            drawer.SetDiff(path, staged, result.Succeeded ? result : result with { Error = GitError(result.ErrorCode, result.Error) });
+        }
     }
 
     private async Task StageGitFileAsync(string path)
     {
-        var directory = ResolveGitStatusDirectory();
+        var directory = _gitDrawerRoot;
         var drawer = this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl");
         if (directory is null || drawer is null) return;
         var result = await _git.StageFileAsync(directory, path, _windowClosedCts.Token);
         if (!result.Succeeded)
         {
-            drawer.SetStatusMessage(result.Error ?? Localization.Strings.T("GitDiff.ActionFailed"), true);
+            drawer.SetStatusMessage(GitError(result.ErrorCode, result.Error), true);
+            return;
+        }
+        if (_gitDrawerRoot != directory)
+        {
             return;
         }
         _gitDrawerPath = null;
@@ -244,13 +344,17 @@ public sealed partial class MainWindow
 
     private async Task UnstageGitFileAsync(string path)
     {
-        var directory = ResolveGitStatusDirectory();
+        var directory = _gitDrawerRoot;
         var drawer = this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl");
         if (directory is null || drawer is null) return;
         var result = await _git.UnstageFileAsync(directory, path, _windowClosedCts.Token);
         if (!result.Succeeded)
         {
-            drawer.SetStatusMessage(result.Error ?? Localization.Strings.T("GitDiff.ActionFailed"), true);
+            drawer.SetStatusMessage(GitError(result.ErrorCode, result.Error), true);
+            return;
+        }
+        if (_gitDrawerRoot != directory)
+        {
             return;
         }
         _gitDrawerPath = null;
@@ -261,20 +365,48 @@ public sealed partial class MainWindow
 
     private async Task CommitGitAsync(string message)
     {
-        var directory = ResolveGitStatusDirectory();
         var drawer = this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl");
-        if (directory is null || drawer is null) return;
-        var result = await _git.CommitAsync(directory, message, _windowClosedCts.Token);
-        if (!result.Succeeded)
+        if (_gitDrawerRoot is not { } root || drawer is null || _gitCommit is not null)
         {
-            drawer.SetStatusMessage(result.Error ?? Localization.Strings.T("GitDiff.CommitFailed"), true);
             return;
         }
-        drawer.ClearCommitInput();
-        _gitDrawerPath = null;
-        drawer.ClearDiff();
-        drawer.SetStatusMessage(Localization.Strings.T("GitDiff.Committed"));
-        await RefreshActiveGitDrawerAsync(drawer);
+        // A hook can take minutes. The name keeps the result clear if another repository is shown by then.
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(_windowClosedCts.Token);
+        _gitCommit = pending;
+        drawer.SetCommitting(true);
+        drawer.SetStatusMessage(Localization.Strings.F("GitDiff.Committing", name));
+        try
+        {
+            var result = await _git.CommitAsync(root, message, pending.Token);
+            if (!result.Succeeded)
+            {
+                drawer.SetStatusMessage($"{Localization.Strings.F("GitDiff.CommitFailedIn", name)}\n{GitError(result.ErrorCode, result.Error)}", true);
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            drawer.SetStatusMessage(Localization.Strings.F("GitDiff.CommitCancelled", name));
+            return;
+        }
+        finally
+        {
+            _gitCommit = null;
+            drawer.SetCommitting(false);
+        }
+        _gitCommitDrafts.Remove(root);
+        if (_gitDrawerRoot == root)
+        {
+            drawer.ClearCommitInput();
+            _gitDrawerPath = null;
+            drawer.ClearDiff();
+        }
+        drawer.SetStatusMessage(Localization.Strings.F("GitDiff.CommittedIn", name));
+        if (_gitDrawerRoot == root)
+        {
+            await RefreshActiveGitDrawerAsync(drawer);
+        }
     }
 
     private async Task RefreshActiveGitDrawerAsync(Controls.GitDiffDrawer drawer)
@@ -282,8 +414,18 @@ public sealed partial class MainWindow
         if (_gitDrawerDirectoryOverride is { Length: > 0 } dir)
         {
             var status = await _git.GetStatusAsync(dir, _windowClosedCts.Token);
-            if (status.Succeeded) drawer.SetStatus(status.IsDetached ? "HEAD" : status.Branch, status.Entries);
-            else drawer.SetStatusMessage(status.Error ?? Localization.Strings.T("GitDiff.ActionFailed"), true);
+            if (_gitDrawerDirectoryOverride != dir)
+            {
+                return;
+            }
+            if (status.Succeeded)
+            {
+                ShowGitDrawerStatus(drawer, status);
+            }
+            else
+            {
+                drawer.SetStatusMessage(GitError(status.ErrorCode, status.Error), true);
+            }
             return;
         }
         await RefreshGitStatusAsync(force: true);

@@ -82,8 +82,10 @@ public sealed partial class MainWindow
             resetButtons[id].IsVisible = !chords.SequenceEqual(CommandOf(id).DefaultChords);
         }
 
+        string? takingOver = null;
         void BeginCapture(string id, int index)
         {
+            takingOver = null;
             var previous = capturing?.Id;
             capturing = (id, index);
             status.Text = Localization.Strings.F("Shortcuts.StatusCapturing", CommandOf(id).Label);
@@ -136,6 +138,21 @@ public sealed partial class MainWindow
             reset.Click += (_, _) =>
             {
                 capturing = null;
+                var defaults = CommandOf(id).DefaultChords;
+                var users = ShortcutMap.Commands.Where(c => c.Id != id && pending[c.Id].Any(defaults.Contains)).ToList();
+                if (users.Count > 0 && takingOver != id)
+                {
+                    // The same rule as while recording: a key does one thing. A second click takes it over.
+                    takingOver = id;
+                    status.Text = Localization.Strings.F("Shortcuts.ResetConflict", string.Join(", ", users.Select(c => c.Label)), CommandOf(id).DefaultGesture);
+                    return;
+                }
+                takingOver = null;
+                foreach (var other in users)
+                {
+                    pending[other.Id].RemoveAll(defaults.Contains);
+                    Render(other.Id);
+                }
                 pending[id] = CommandOf(id).DefaultChords.ToList();
                 Render(id);
                 status.Text = Localization.Strings.F("Shortcuts.StatusUpdated", CommandOf(id).Label, CommandOf(id).DefaultGesture);
@@ -193,15 +210,14 @@ public sealed partial class MainWindow
             CancelCapture();
             return true;
         };
+        var opened = SettingsMerge.Clone(_settings);
         dialog.Actions(async () =>
         {
             var updated = System.Text.Json.JsonSerializer.Deserialize(
                 System.Text.Json.JsonSerializer.Serialize(_settings, DesktopJsonContext.Instance.AppSettings),
                 DesktopJsonContext.Instance.AppSettings)!;
             updated.Shortcuts = ShortcutMap.Compact(pending.ToDictionary(p => p.Key, p => ShortcutMap.FormatChords(p.Value), StringComparer.Ordinal));
-            _store.SaveSettings(updated);
-            _settings = updated;
-            RefreshShortcuts();
+            SaveSettingsEdit(opened, updated);
             // Pane headers and the exited-pane hint show keys too.
             await RenderWorkspaceAsync();
         });

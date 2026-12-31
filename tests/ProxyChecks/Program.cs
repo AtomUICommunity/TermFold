@@ -79,7 +79,7 @@ await Check("incomplete", false);
 // RegionGuard tests: preset defaults, search, proxy resolution, allow/block/fallback/failure.
 var claudeTool = new TermFold.Data.ToolProfile { Name = "Claude Code", Executable = "claude" };
 var qoderTool = new TermFold.Data.ToolProfile { Name = "Qoder CLI", Executable = "qoder" };
-if (!TermFold.Data.RegionGuard.IsCheckEnabled(claudeTool)
+if (TermFold.Data.RegionGuard.IsCheckEnabled(claudeTool)
     || !TermFold.Data.RegionGuard.GetAllowedRegions(claudeTool).SequenceEqual(["TW"]))
     throw new Exception("Claude preset default mismatch");
 if (TermFold.Data.RegionGuard.IsCheckEnabled(qoderTool)
@@ -100,6 +100,13 @@ var regionHandler = new RegionProbeHandler();
 var disabledResult = await TermFold.Data.RegionGuard.VerifyLaunchAsync(qoderTool, null, default, regionHandler);
 if (disabledResult.Checked || regionHandler.Count != 0) throw new Exception("Disabled tool should not probe");
 
+var defaultClaude = await TermFold.Data.RegionGuard.VerifyLaunchAsync(claudeTool, null, default, regionHandler);
+if (defaultClaude.Checked || !defaultClaude.Allowed || regionHandler.Count != 0)
+{
+    throw new Exception("A fresh Claude preset must launch without a region probe");
+}
+
+claudeTool.RegionCheckEnabled = true;
 regionHandler.Mode = "tw";
 var twResult = await TermFold.Data.RegionGuard.VerifyLaunchAsync(claudeTool, new Dictionary<string, string>(), default, regionHandler);
 if (!twResult.Checked || !twResult.Allowed || twResult.DetectedRegion != "TW") throw new Exception("TW allow failed");

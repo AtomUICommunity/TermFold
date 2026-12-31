@@ -16,6 +16,7 @@
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TermFold.Data/InstallFiles.cs" Link="InstallFiles.cs" />
     <EmbeddedResource Include="../TermFold.Desktop/Assets/app.png" LogicalName="app.png" />
   </ItemGroup>
 </Project>

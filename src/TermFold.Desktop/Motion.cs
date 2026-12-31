@@ -28,6 +28,9 @@ internal static class Motion
         button.Icon = ThemeTokens.Icon(kind);
     }
 
-    /// <summary>Fades the control in and out while <paramref name="pulsing" /> is true.</summary>
+    /// <summary>Fades the control a few times when a lasting state begins; an endless fade would never let the window rest.</summary>
+    public static void PulseBriefly(Control? control, bool pulsing) => control?.Classes.Set("pulsing-briefly", pulsing);
+
+    /// <summary>Fades the control in and out while <paramref name="pulsing" /> is true. For operations that end soon.</summary>
     public static void Pulse(Control? control, bool pulsing) => control?.Classes.Set("pulsing", pulsing);
 }

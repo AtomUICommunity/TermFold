@@ -24,9 +24,15 @@ internal sealed class FormSection
     private readonly StackPanel _root = new() { Spacing = 10 };
     private Form? _current;
     /// <summary>Every searchable row with its label and the group header it sits under.</summary>
-    private readonly List<(Control Row, string Text, Control? Group)> _rows = new();
-    private readonly List<Control> _notes = new();
-    private Control? _group;
+    private readonly List<SearchRow> _rows = new();
+    private readonly List<TextBlock> _notes = new();
+    private TextBlock? _group;
+
+    private sealed record SearchRow(Control Row, string Text, TextBlock? Group)
+    {
+        /// <summary>The explanations written below the row; their words find it too.</summary>
+        public List<TextBlock> Notes { get; } = [];
+    }
 
     /// <summary>The section's first form.</summary>
     public Form Fields { get; }
@@ -62,7 +68,7 @@ internal sealed class FormSection
     private FormItem AddItem(FormItem item, string searchText)
     {
         CurrentForm().Items.Add(item);
-        _rows.Add((item, searchText, _group));
+        _rows.Add(new(item, searchText, _group));
         return item;
     }
 
@@ -90,6 +96,15 @@ internal sealed class FormSection
         return content;
     }
 
+    /// <summary>Adds a control built elsewhere as a row the search can find by <paramref name="searchText"/>.</summary>
+    public T Add<T>(T content, string searchText) where T : Control
+    {
+        _root.Children.Add(content);
+        _current = null;
+        _rows.Add(new(content, searchText, _group));
+        return content;
+    }
+
     /// <summary>A row that says what a button does, with the button beside it.</summary>
     public Button Action(string description, string buttonLabel, Action onClick)
     {
@@ -101,7 +116,7 @@ internal sealed class FormSection
         row.Children.Add(button);
         _root.Children.Add(row);
         _current = null;
-        _rows.Add((row, description + " " + buttonLabel, _group));
+        _rows.Add(new(row, description + " " + buttonLabel, _group));
         return button;
     }
 
@@ -112,7 +127,7 @@ internal sealed class FormSection
             ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
             : new LineEdit { Text = value ?? "", PlaceholderText = hint };
         input.TextChanged += (_, _) => RaiseChanged();
-        AddItem(new FormItem { LabelText = label, Content = input }, label);
+        AddItem(new FormItem { LabelText = label, Content = input }, $"{label} {hint}");
         return input;
     }
 
@@ -146,9 +161,10 @@ internal sealed class FormSection
 
     public ChoiceField Select(string label, IEnumerable<string> items, int index = 0, bool searchable = false)
     {
-        var field = new ChoiceField(items, index, searchable);
+        var choices = items.ToList();
+        var field = new ChoiceField(choices, index, searchable);
         field.SelectionChanged += (_, _) => RaiseChanged();
-        AddItem(new FormItem { LabelText = label, Content = field.Control }, label);
+        AddItem(new FormItem { LabelText = label, Content = field.Control }, $"{label} {string.Join(' ', choices)}");
         return field;
     }
 
@@ -183,29 +199,41 @@ internal sealed class FormSection
         var note = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } };
         _root.Children.Add(note);
         _current = null;
-        _notes.Add(note);
+        if (_rows.Count > 0 && _rows[^1].Group == _group)
+        {
+            _rows[^1].Notes.Add(note);
+        }
+        else
+        {
+            _notes.Add(note);
+        }
     }
 
     /// <summary>
-    /// Shows only the rows whose label contains <paramref name="query"/>, with their group headers; notes and
-    /// other rows hide while a search is typed. An empty query shows everything. Returns how many rows match.
+    /// Shows only the rows whose label, choices, notes or group title contain <paramref name="query"/>. A page whose
+    /// own <paramref name="title"/> matches shows everything, as an empty query does. Returns how many rows match.
     /// </summary>
-    public int Filter(string? query)
+    public int Filter(string? query, string title = "")
     {
         query = query?.Trim() ?? "";
-        var searching = query.Length > 0;
-        var matches = 0;
+        bool Matches(string? text) => text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
+        var searching = query.Length > 0 && !Matches(title);
+        var matches = query.Length > 0 && !searching ? 1 : 0;
         var shownGroups = new HashSet<Control>();
-        foreach (var (row, text, group) in _rows)
+        foreach (var row in _rows)
         {
-            var match = !searching || text.Contains(query, StringComparison.OrdinalIgnoreCase);
-            row.IsVisible = match;
+            var match = !searching || Matches(row.Text) || Matches(row.Group?.Text) || row.Notes.Any(note => Matches(note.Text));
+            row.Row.IsVisible = match;
+            foreach (var note in row.Notes)
+            {
+                note.IsVisible = match;
+            }
             if (match)
             {
                 matches++;
-                if (group is not null)
+                if (row.Group is not null)
                 {
-                    shownGroups.Add(group);
+                    shownGroups.Add(row.Group);
                 }
             }
         }
@@ -218,7 +246,11 @@ internal sealed class FormSection
         }
         foreach (var note in _notes)
         {
-            note.IsVisible = !searching;
+            note.IsVisible = !searching || Matches(note.Text);
+            if (searching && note.IsVisible)
+            {
+                matches++;
+            }
         }
         // A form whose every row is hidden would still take up its spacing.
         foreach (var form in _root.Children.OfType<Form>())
@@ -332,21 +364,43 @@ internal sealed class FormDialog : Window
         var search = new LineEdit { PlaceholderText = placeholder, Margin = new Thickness(0, 8, 0, 4) };
         search.TextChanged += (_, _) => ApplySearch(search.Text);
         // Not a form row: it sits above the pages, and a form row would hide it from the logical tree.
-        _rootSection.Add(new Border { Child = search });
+        var clear = new Button { Content = Localization.Strings.T("Settings.ClearSearch"), SizeType = CustomizableSizeType.Small, HorizontalAlignment = HorizontalAlignment.Left };
+        clear.Click += (_, _) =>
+        {
+            search.Text = "";
+            search.Focus();
+        };
+        _noMatches = new StackPanel
+        {
+            Name = "SearchNoMatches", IsVisible = false, Spacing = 10, Margin = new Thickness(0, 24),
+            Children = { new TextBlock { Text = Localization.Strings.T("Settings.NoMatches"), TextWrapping = TextWrapping.Wrap, Classes = { "secondary" } }, clear }
+        };
+        _rootSection.Add(new StackPanel { Children = { search, _noMatches } });
         return search;
     }
+
+    private StackPanel? _noMatches;
 
     private void ApplySearch(string? query)
     {
         AtomUI.Desktop.Controls.TabItem? firstMatch = null;
         foreach (var (tab, section) in _pages)
         {
-            var matches = section.Filter(query);
+            var matches = section.Filter(query, tab.Header?.ToString() ?? "");
             tab.IsVisible = string.IsNullOrWhiteSpace(query) || matches > 0;
             if (matches > 0 && firstMatch is null)
             {
                 firstMatch = tab;
             }
+        }
+        var nothing = !string.IsNullOrWhiteSpace(query) && firstMatch is null;
+        if (_noMatches is not null)
+        {
+            _noMatches.IsVisible = nothing;
+        }
+        if (_tabs is not null)
+        {
+            _tabs.IsVisible = !nothing;
         }
         if (_tabs is not null && !string.IsNullOrWhiteSpace(query) && firstMatch is not null
             && _tabs.SelectedItem is AtomUI.Desktop.Controls.TabItem { IsVisible: false } or null)
@@ -469,7 +523,7 @@ internal sealed class FormDialog : Window
     /// value that does not validate shows its error here and applies nothing until it is fixed. The footer
     /// keeps Reset and a Done button; closing the dialog applies anything still waiting.
     /// </summary>
-    public void LiveActions(Func<Task> apply, Func<Task>? reset = null, int debounceMs = 250)
+    public void LiveActions(Func<Task> apply, Func<int, Task>? resetPage = null, Func<int, bool>? canReset = null, int debounceMs = 250)
     {
         _rootSection.Changed += () => SectionChanged?.Invoke();
         var status = new TextBlock { Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center, Opacity = 0 };
@@ -495,8 +549,6 @@ internal sealed class FormDialog : Window
             if (pending) timer.Start();
         }
         timer.Tick += async (_, _) => await ApplyNowAsync();
-        // Reset fills every field programmatically; those changes must not each schedule an apply mid-reset.
-        var suppress = false;
         // Controls report changes while they load their initial values, and an apply that re-themes the
         // window re-templates them and reports again. Neither is an edit: listen only once the dialog has
         // opened and settled, (the apply itself skips a form that matches the saved settings).
@@ -504,7 +556,7 @@ internal sealed class FormDialog : Window
         Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => armed = true, Avalonia.Threading.DispatcherPriority.Background);
         SectionChanged += () =>
         {
-            if (suppress || !armed) return;
+            if (!armed) return;
             pending = true;
             timer.Stop();
             timer.Start();
@@ -513,17 +565,17 @@ internal sealed class FormDialog : Window
 
         _actions.Children.Clear();
         _actions.Children.Add(status);
-        if (reset is not null)
+        if (resetPage is not null && _tabs is { } tabs)
         {
-            var resetButton = new Button { Content = Localization.Strings.T("Dialog.Reset") };
+            var resetButton = new Button { Content = Localization.Strings.T("Settings.ResetPage") };
+            void Sync() => resetButton.IsEnabled = canReset?.Invoke(tabs.SelectedIndex) != false;
+            tabs.SelectionChanged += (_, _) => Sync();
+            Sync();
             resetButton.Click += async (_, _) =>
             {
-                suppress = true;
-                try { await reset(); }
-                catch (Exception ex) { ShowError(ex); }
-                finally { suppress = false; }
-                pending = true;
                 await ApplyNowAsync();
+                try { await resetPage(tabs.SelectedIndex); }
+                catch (Exception ex) { ShowError(ex); }
             };
             _actions.Children.Add(resetButton);
         }

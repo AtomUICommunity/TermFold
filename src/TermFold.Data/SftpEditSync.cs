@@ -62,7 +62,7 @@ public sealed class SftpTempFileSync : IDisposable
         var raw = (fileName ?? "").Trim();
         var invalid = Path.GetInvalidFileNameChars();
         var cleaned = new string(raw.Where(c => !invalid.Contains(c) && c != '/' && c != '\\').ToArray()).Trim();
-        var safeName = Path.GetFileName(cleaned);
+        var safeName = Path.GetFileName(cleaned).TrimEnd(' ', '.');
         if (string.IsNullOrWhiteSpace(safeName) || safeName is "." or "..") safeName = "file";
         var key = (hostSpec ?? "") + "\0" + (remotePath ?? "");
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..12].ToLowerInvariant();
@@ -215,7 +215,7 @@ public sealed class SftpTempFileSync : IDisposable
     /// </summary>
     private async Task<string> UploadSnapshotAsync(CancellationToken cancellationToken)
     {
-        // Same file name in its own folder, because sftp names the remote file after the local one.
+        // Keep an immutable snapshot while the editor continues to save the local copy.
         var directory = Path.Combine(TempDirectory, ".upload-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try

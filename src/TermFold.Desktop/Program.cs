@@ -3,10 +3,7 @@ using AtomUI.Desktop.Controls;
 using AtomUI.DesignLanguages.AntDesign;
 using AtomUI.Desktop.Controls.Themes.AntDesign;
 using Avalonia;
-using Microsoft.Data.Sqlite;
 using Serilog;
-using System.Security.Cryptography;
-using System.Text;
 using TermFold.Data;
 using TermFold.Protocol;
 using TermFold.Sessions;
@@ -15,7 +12,7 @@ namespace TermFold.Desktop;
 
 internal static class Program
 {
-    public static readonly string DataDirectory = ResolveDataDirectory();
+    public static readonly string DataDirectory = HostProfile.ResolveDataDirectory();
     /// <summary>Process-lifetime stopwatch used by the boot phase log lines.</summary>
     internal static readonly System.Diagnostics.Stopwatch BootWatch = System.Diagnostics.Stopwatch.StartNew();
 
@@ -37,15 +34,16 @@ internal static class Program
         VerifyReattach = VerifyMode && args.Contains("--verify-reattach") &&
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TERMFOLD_DATA"));
 #endif
+        UpdateRunner.CaptureReadyToken();
         var planIndex = Array.IndexOf(args, "--apply-update");
         if (planIndex >= 0)
         {
             // Updater mode: this process only replaces files and relaunches.
-            if (planIndex + 1 >= args.Length) { Console.Error.WriteLine("缺少更新计划。"); Environment.ExitCode = 1; return; }
+            if (planIndex + 1 >= args.Length) { Console.Error.WriteLine("Missing update plan."); Environment.ExitCode = 1; return; }
             try
             {
                 UpdatePlan = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(args[planIndex + 1]),
-                    DesktopJsonContext.Instance.UpdateInstallPlan) ?? throw new InvalidDataException("更新计划为空。");
+                    DesktopJsonContext.Instance.UpdateInstallPlan) ?? throw new InvalidDataException("Empty update plan.");
                 UpdatePlan.Validate();
             }
             catch (Exception ex)
@@ -70,7 +68,7 @@ internal static class Program
         }
         Directory.CreateDirectory(DataDirectory);
         var logPath = UpdatePlan is { LogPath.Length: > 0 } updatePlan ? updatePlan.LogPath : Path.Combine(DataDirectory, "logs", "desktop-.log");
-        Log.Logger = new LoggerConfiguration().WriteTo.File(logPath,
+        Log.Logger = new LoggerConfiguration().WriteTo.File(new RedactingFormatter(), logPath,
             rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7).CreateLogger();
         // Nothing may leave the process without a trace: these land in the same desktop log.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Fatal(e.ExceptionObject as Exception, "Unhandled exception");
@@ -94,104 +92,12 @@ internal static class Program
 
     public static SessionClientOptions CreateSessionClientOptions()
     {
-        var canonical = Path.GetFullPath(DataDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (OperatingSystem.IsWindows()) canonical = canonical.ToUpperInvariant();
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..20];
-        var customData = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TERMFOLD_DATA"))
-            || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GROUPWORKBENCH_DATA"));
-        var pipe = VerifyReattach ? "termfold-reattach-" + hash : VerifyMode ? "termfold-ui-verify-" + Environment.ProcessId : customData ? "termfold-v1-" + hash : Wire.DefaultPipeName;
-        var statePath = Path.Combine(DataDirectory, VerifyMode ? "verification-host-state.json" : "session-host-state.json");
-        if (!VerifyMode && !customData && !File.Exists(statePath))
-        {
-            var legacyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Wire.DefaultPipeName)))[..20];
-            var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Workbench", $"sessions-{legacyHash}.json");
-            if (File.Exists(legacy))
-            {
-                Directory.CreateDirectory(DataDirectory);
-                File.Copy(legacy, statePath, overwrite: false);
-            }
-        }
-        var store = new TermFoldStore(DataDirectory);
-        var settings = store.LoadSettings();
+        var profile = HostProfile.Resolve(DataDirectory, VerifyMode, VerifyReattach);
         return new SessionClientOptions
         {
-            PipeName = pipe,
-            StatePath = statePath,
-            LogPath = Path.Combine(DataDirectory, "logs", VerifyMode ? "verification-host.log" : "session-host.log"),
-            ReplayEnabled = settings.ReplayEnabled, LogEnabled = settings.LogEnabled,
-            // Verification runs must not leave saved output behind in the data folder.
-            PersistScrollback = settings.PersistScrollback && !VerifyMode
+            PipeName = profile.PipeName, StatePath = profile.StatePath, LogPath = profile.LogPath,
+            ReplayEnabled = profile.ReplayEnabled, LogEnabled = profile.LogEnabled, PersistScrollback = profile.PersistScrollback
         };
-    }
-    private static string ResolveDataDirectory()
-    {
-        // Explicit paths never trigger migration; keep existing automation compatible.
-        foreach (var name in new[] { "TERMFOLD_DATA", "GROUPWORKBENCH_DATA" })
-        {
-            var configured = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
-        }
-
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var target = Path.Combine(local, "TermFold");
-        if (File.Exists(Path.Combine(target, "workbench.db"))) return target;
-
-        foreach (var legacyName in new[] { "GroupWorkbench", "Workbench" })
-        {
-            var legacy = Path.Combine(local, legacyName);
-            var sourceDatabase = Path.Combine(legacy, "workbench.db");
-            if (!File.Exists(sourceDatabase)) continue;
-            try
-            {
-                Directory.CreateDirectory(target);
-                CopyLegacyFiles(legacy, target);
-                // SQLite's backup API includes committed WAL pages even if an old host is running.
-                // Publish the database last so an interrupted copy is retried on the next launch.
-                var stagingDatabase = Path.Combine(target, "workbench.migration.db");
-                using (var source = new SqliteConnection(new SqliteConnectionStringBuilder
-                {
-                    DataSource = sourceDatabase, Mode = SqliteOpenMode.ReadOnly, Pooling = false
-                }.ToString()))
-                using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
-                {
-                    DataSource = stagingDatabase, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
-                }.ToString()))
-                {
-                    source.Open();
-                    destination.Open();
-                    source.BackupDatabase(destination);
-                }
-                File.Move(stagingDatabase, Path.Combine(target, "workbench.db"), overwrite: false);
-                return target;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
-            {
-                // Preserve access to the original configuration if migration cannot finish.
-                Console.Error.WriteLine($"TermFold data migration deferred; using {legacy}: {ex.Message}");
-                return legacy;
-            }
-        }
-        return target;
-    }
-
-    private static void CopyLegacyFiles(string source, string destination)
-    {
-        foreach (var file in Directory.EnumerateFiles(source))
-        {
-            var name = Path.GetFileName(file);
-            if (name is "workbench.db" or "workbench.db-wal" or "workbench.db-shm" or "workbench.db-journal"
-                or "workbench.migration.db" or "workbench.migration.db-wal" or "workbench.migration.db-shm") continue;
-            var target = Path.Combine(destination, name);
-            if (!File.Exists(target)) File.Copy(file, target, overwrite: false);
-        }
-        foreach (var directory in Directory.EnumerateDirectories(source))
-        {
-            // Avoid following junctions/symlinks outside the user's application data.
-            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) continue;
-            var target = Path.Combine(destination, Path.GetFileName(directory));
-            Directory.CreateDirectory(target);
-            CopyLegacyFiles(directory, target);
-        }
     }
 
     private static AppSettings LoadStartupSettings()

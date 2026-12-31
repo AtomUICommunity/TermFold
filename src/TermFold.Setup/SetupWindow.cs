@@ -187,7 +187,7 @@ internal sealed class SetupWindow
         if (_gdipToken != IntPtr.Zero) GdiplusShutdown(_gdipToken);
         if (_editBgBrush != IntPtr.Zero) DeleteObject(_editBgBrush);
         if (_editFont != IntPtr.Zero) DeleteObject(_editFont);
-        return 0;
+        return _page == PageKind.Error ? 1 : 0;
     }
 
     private void CreateEditControl(IntPtr hInstance)

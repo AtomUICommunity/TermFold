@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using TermFold.Protocol;
 using TermFold.Sessions;
@@ -27,9 +26,11 @@ internal static class AgentHooks
         try
         {
             var terminal = Environment.GetEnvironmentVariable("TERMFOLD_SESSION_ID");
-            if (string.IsNullOrWhiteSpace(terminal) || args.Length == 0) return 0;
+            if (args.Length == 0) return 0;
+            // Before the terminal check: the user's own notification has to run outside TermFold as well.
             if (args[0].Equals(TermFold.Data.AgentIntegration.CodexChainPrefix, StringComparison.OrdinalIgnoreCase))
                 return await RunCodexChainAsync(pipeName, terminal, args);
+            if (string.IsNullOrWhiteSpace(terminal)) return 0;
             var report = args[0].ToLowerInvariant() switch
             {
                 // Claude Code passes the event as JSON on standard input.
@@ -48,7 +49,7 @@ internal static class AgentHooks
         return 0;
     }
 
-    private static async Task<int> RunCodexChainAsync(string pipeName, string terminal, string[] args)
+    private static async Task<int> RunCodexChainAsync(string pipeName, string? terminal, string[] args)
     {
         var marker = Array.IndexOf(args, "--");
         if (marker < 0 || marker + 1 >= args.Length) return 0;
@@ -71,6 +72,7 @@ internal static class AgentHooks
                 await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(TimeSpan.FromSeconds(5)));
         }
         catch { }
+        if (string.IsNullOrWhiteSpace(terminal)) return 0;
         json ??= originalRest.LastOrDefault();
         var report = Codex(terminal, json);
         if (report is null) return 0;
@@ -159,56 +161,24 @@ internal static class AgentHooks
         return await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(2))) == read ? await read : null;
     }
 
-    /// <summary>
-    /// Adds (or removes) <see cref="CodexNotifyLine"/> in Codex's config.toml. A top-level key has to come before
-    /// the first [table]. An existing notify program that is not TermFold's is left alone: Codex takes one.
-    /// </summary>
-    public static int InstallCodexNotify(string path, bool preview, bool uninstall, bool chainExisting = false)
+    /// <summary>Adds or removes TermFold's entry in the agent's settings. A preview prints the file as it would become.</summary>
+    public static int Install(string kind, string path, bool preview, bool uninstall)
     {
-        var existing = File.Exists(path) ? File.ReadAllText(path) : "";
-        var newline = existing.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var lines = existing.Length == 0 ? new List<string>() : existing.Replace("\r\n", "\n").Split('\n').ToList();
-        if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
-        var firstTable = lines.FindIndex(l => l.TrimStart().StartsWith('['));
-        var topLevel = firstTable < 0 ? lines.Count : firstTable;
-        var notifyAt = lines.Take(topLevel).ToList().FindIndex(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\s*notify\s*="));
-        var ours = notifyAt >= 0 && lines[notifyAt].Contains("termfold", StringComparison.OrdinalIgnoreCase);
-
-        if (uninstall)
+        TermFold.Data.AgentHookChange change;
+        try { change = TermFold.Data.AgentHookFiles.Plan(kind, path, uninstall); }
+        catch (InvalidDataException ex)
         {
-            if (!ours) { Console.WriteLine($"No TermFold notify entry found in {path}."); return 0; }
-            var original = TermFold.Data.AgentIntegration.UnwrapCodexChain(lines[notifyAt]);
-            if (original is { Count: > 0 }) lines[notifyAt] = TermFold.Data.AgentIntegration.FormatTomlArray(original);
-            else lines.RemoveAt(notifyAt);
-        }
-        else if (notifyAt >= 0 && !ours && !chainExisting)
-        {
-            Console.Error.WriteLine($"{path} already sets notify to another program; refusing to replace:\n  {lines[notifyAt].Trim()}");
+            Console.Error.WriteLine($"{path}: {ex.Message}");
             return 1;
         }
-        else if (notifyAt >= 0 && !ours)
-        {
-            var other = TermFold.Data.AgentIntegration.ParseTomlStringArray(lines[notifyAt]);
-            if (other.Count == 0)
-            {
-                Console.Error.WriteLine($"{path} already sets notify to another program and it could not be parsed:\n  {lines[notifyAt].Trim()}");
-                return 1;
-            }
-            lines[notifyAt] = TermFold.Data.AgentIntegration.BuildCodexChainLine(other);
-        }
-        else if (ours) lines[notifyAt] = CodexNotifyLine;
-        else lines.Insert(topLevel, CodexNotifyLine);
-
-        var updated = string.Join(newline, lines) + newline;
         if (preview)
         {
-            Console.WriteLine($"Target: {path}");
-            Console.WriteLine(uninstall ? "(uninstall preview)" : (notifyAt >= 0 && !uninstall ? lines[notifyAt] : CodexNotifyLine));
+            Console.WriteLine($"Target: {change.Path}");
+            Console.WriteLine(change.After ?? "(the file is removed)");
             return 0;
         }
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, updated, new UTF8Encoding(false));
-        Console.WriteLine($"{(uninstall ? "Removed" : "Installed")} Codex notify in {path}");
+        TermFold.Data.AgentHookFiles.Write(change);
+        Console.WriteLine(!change.Changes ? $"Nothing to change in {change.Path}" : $"{(uninstall ? "Removed" : "Installed")} {kind} hooks in {change.Path}");
         return 0;
     }
 }

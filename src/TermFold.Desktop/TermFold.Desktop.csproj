@@ -19,6 +19,7 @@
     <DefineConstants>$(DefineConstants);TERMFOLD_VERIFY</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TermFold.Setup/PayloadReader.cs" Link="UpdatePayloadReader.cs" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <ProjectReference Include="../../third_party/Iciclecreek.Avalonia.Terminal/Iciclecreek.Avalonia.Terminal.csproj" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />

@@ -18,7 +18,7 @@ public sealed class OscAndCommandBlockTests
         var a = tracker.FeedAll("\u001b]133;A\u0007"u8);
         Assert.Equal(AgentStates.Idle, a.AgentState);
         var b = tracker.FeedAll("\u001b]133;B\u0007"u8);
-        Assert.Equal(AgentStates.Working, b.AgentState);
+        Assert.Equal(AgentStates.Idle, b.AgentState); // the prompt is complete, nothing runs yet
         var c = tracker.FeedAll("\u001b]133;C\u0007"u8);
         Assert.Equal(AgentStates.Working, c.AgentState);
         var d = tracker.FeedAll("\u001b]133;D;7\u0007"u8);

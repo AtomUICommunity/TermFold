@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 using TermFold.Protocol;
+using TermFold.Data;
 using TermFold.Sessions;
 
 namespace TermFold.Cli;
@@ -20,9 +21,11 @@ internal static class Program
         var hostPath = FindHostExecutable();
         // Hooks run inside an agent's turn: they must answer fast and never fail the agent.
         if (args[0] == "hook") return await AgentHooks.RunAsync(pipeName, args[1..]);
+        var profile = HostProfile.Resolve(HostProfile.ResolveDataDirectory());
         using var client = new SessionClient(new SessionClientOptions
         {
-            PipeName = pipeName,
+            PipeName = profile.PipeName, StatePath = profile.StatePath, LogPath = profile.LogPath,
+            ReplayEnabled = profile.ReplayEnabled, LogEnabled = profile.LogEnabled, PersistScrollback = profile.PersistScrollback,
             HostExecutablePath = hostPath
         });
 
@@ -36,7 +39,7 @@ internal static class Program
                 "stop" => await StopAsync(client, args[1..]),
                 "restart" => await RestartAsync(client, args[1..]),
                 "wait" => await WaitAsync(client, args[1..]),
-                "events" => await EventsAsync(client),
+                "events" => await EventsAsync(client, args[1..]),
                 "state" => await SetStateAsync(client, args[1..]),
                 "read" => await ReadAsync(client, args[1..]),
                 "notify" => await NotifyAsync(client, args[1..]),
@@ -67,7 +70,7 @@ internal static class Program
             termfold - TermFold CLI control plane
 
             Usage:
-              termfold list [--json | --compact]
+              termfold list [--json [--full] | --compact]
               termfold new [--name <name>] [--cwd <dir>] [--project <id>] [--split <session-id> [--dir right|down]] [--] <executable> [args...]
               termfold send <session-id> <text> [--enter]
               termfold read <session-id> [--lines <n>]
@@ -75,13 +78,17 @@ internal static class Program
               termfold stop <session-id>
               termfold restart <session-id> [--resume]
               termfold wait <session-id> [--timeout <seconds>] [--state <idle|working|blocked|done|exited>]
-              termfold events
+              termfold events [--full]
               termfold state <session-id> <unknown|idle|working|blocked|done> [--attention]
-              termfold explain <session-id> [--json]
+              termfold explain <session-id> [--json [--full]]
               termfold integration install [pwsh|bash|zsh|claude|codex|gemini] [--preview] [--uninstall]
               termfold hook <claude|codex|gemini> [<event>] (called by agent hooks; reads the agent's JSON)
               termfold hook-snippet [pwsh|bash|zsh|claude|codex|gemini]
               termfold mcp                                (run stdio MCP server exposing session tools)
+
+            JSON output leaves out arguments and environment, which can hold secrets; --full includes them.
+            wait exits with 0 when the state is reached, 3 when the terminal ended first, 4 when it was removed or does
+            not exist, 124 on timeout and 2 for wrong arguments.
 
             Inside a TermFold terminal, <session-id> may be omitted where shown in brackets: $TERMFOLD_SESSION_ID is used.
             """);
@@ -99,7 +106,9 @@ internal static class Program
         var sessions = await client.ListAsync();
         if (json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(sessions.ToList(), ProtocolJsonContext.Instance.ListSessionInfo));
+            Console.WriteLine(args.Contains("--full")
+                ? JsonSerializer.Serialize(sessions.ToList(), ProtocolJsonContext.Complete.ListSessionInfo)
+                : SessionSummary.Json(sessions).ToJsonString());
             return 0;
         }
         var compact = args.Contains("--compact");
@@ -166,7 +175,8 @@ internal static class Program
             ProjectId = projectId ?? anchor?.ProjectId,
             Executable = exe,
             Arguments = exeArgs,
-            WorkingDirectory = cwd ?? anchor?.WorkingDirectory ?? Environment.CurrentDirectory,
+            // The host runs in another folder, so a relative path is resolved here, where it was typed.
+            WorkingDirectory = (cwd is null ? null : Path.GetFullPath(cwd)) ?? anchor?.WorkingDirectory ?? Environment.CurrentDirectory,
             PlaceNear = anchor?.Id,
             PlaceDirection = anchor is null ? null : direction
         });
@@ -271,7 +281,9 @@ internal static class Program
         }
         if (json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(session, ProtocolJsonContext.Instance.SessionInfo));
+            Console.WriteLine(args.Contains("--full")
+                ? JsonSerializer.Serialize(session, ProtocolJsonContext.Complete.SessionInfo)
+                : SessionSummary.Json(session).ToJsonString());
             return 0;
         }
         var reason = session.State == "exited"
@@ -309,60 +321,46 @@ internal static class Program
         var targetState = "exited";
         for (var i = 1; i < args.Length; i++)
         {
-            if (args[i] == "--timeout" && i + 1 < args.Length && int.TryParse(args[++i], out var sec)) { timeoutSeconds = sec; }
-            else if (args[i] == "--state" && i + 1 < args.Length) { targetState = args[++i]; }
-        }
-
-        using var cts = timeoutSeconds > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds)) : new CancellationTokenSource();
-        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        bool Matches(SessionInfo s) => targetState == "exited"
-            ? s.State == "exited"
-            : s.State == "exited" || string.Equals(s.AgentState, targetState, StringComparison.OrdinalIgnoreCase);
-
-        try
-        {
-            await client.SubscribeEventsAsync(ev =>
+            if (args[i] == "--timeout" && i + 1 < args.Length && int.TryParse(args[i + 1], out var sec) && sec >= 0)
             {
-                if (ev.Kind == "snapshot" && ev.Sessions is not null)
-                {
-                    var found = ev.Sessions.FirstOrDefault(s => s.Id == id);
-                    if (found is null) { done.TrySetResult(1); cts.Cancel(); }
-                    else if (Matches(found)) { done.TrySetResult(0); cts.Cancel(); }
-                }
-                else if (ev.Kind == "upsert" && ev.Session is { } s && s.Id == id && Matches(s))
-                {
-                    done.TrySetResult(0);
-                    cts.Cancel();
-                }
-                else if (ev.Kind == "removed" && ev.SessionId == id)
-                {
-                    done.TrySetResult(targetState == "exited" ? 0 : 1);
-                    cts.Cancel();
-                }
-                return Task.CompletedTask;
-            }, cts.Token);
+                timeoutSeconds = sec;
+                i++;
+            }
+            else if (args[i] == "--state" && i + 1 < args.Length)
+            {
+                targetState = args[++i].ToLowerInvariant();
+            }
+            else
+            {
+                Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
+                return 2;
+            }
         }
-        catch (OperationCanceledException) when (done.Task.IsCompleted) { }
-        catch (OperationCanceledException)
+        if (!SessionWait.States.Contains(targetState))
         {
-            Console.Error.WriteLine("Timed out waiting for session.");
-            return 124;
+            Console.Error.WriteLine($"Unknown state '{targetState}'. Use one of: {string.Join(", ", SessionWait.States)}.");
+            return 2;
         }
-        return done.Task.IsCompleted ? await done.Task : 1;
+        var result = await client.WaitAsync(id, targetState, timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null);
+        if (result.Outcome != WaitOutcome.Reached)
+        {
+            Console.Error.WriteLine(SessionSummary.Describe(result, id, targetState));
+        }
+        return SessionSummary.ExitCode(result.Outcome);
     }
 
-    private static async Task<int> EventsAsync(SessionClient client)
+    private static async Task<int> EventsAsync(SessionClient client, string[] args)
     {
+        var full = args.Contains("--full");
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
         try
         {
             await client.SubscribeEventsAsync(ev =>
             {
-                Console.WriteLine(JsonSerializer.Serialize(ev, ProtocolJsonContext.Instance.SessionEvent));
+                Console.WriteLine(full ? JsonSerializer.Serialize(ev, ProtocolJsonContext.Complete.SessionEvent) : SessionSummary.Json(ev).ToJsonString());
                 return Task.CompletedTask;
-            }, cts.Token);
+            }, cts.Token, summarySnapshot: !full);
         }
         catch (OperationCanceledException) { }
         return 0;
@@ -399,22 +397,19 @@ internal static class Program
             return 2;
         }
 
+        if (kind is "claude" or "codex" or "gemini")
+        {
+            return AgentHooks.Install(kind, AgentIntegration.PathOf(kind), preview, uninstall);
+        }
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var target = kind switch
         {
             "pwsh" => OperatingSystem.IsWindows()
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PowerShell", "Microsoft.PowerShell_profile.ps1")
                 : Path.Combine(home, ".config", "powershell", "Microsoft.PowerShell_profile.ps1"),
-            "bash" => Path.Combine(home, ".bashrc"),
             "zsh" => Path.Combine(home, ".zshrc"),
-            "codex" => Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } codexHome ? codexHome : Path.Combine(home, ".codex"), "config.toml"),
-            "gemini" => Path.Combine(home, ".gemini", "settings.json"),
-            _ => Path.Combine(home, ".claude", "settings.json")
+            _ => Path.Combine(home, ".bashrc")
         };
-
-        if (kind == "claude") return InstallJsonAgentHook(target, AgentHooks.ClaudeEvents, "claude", "Claude", preview, uninstall);
-        if (kind == "gemini") return InstallJsonAgentHook(target, AgentHooks.GeminiEvents, "gemini", "Gemini CLI", preview, uninstall);
-        if (kind == "codex") return AgentHooks.InstallCodexNotify(target, preview, uninstall);
         return InstallShellBlock(target, kind, preview, uninstall);
     }
 
@@ -466,61 +461,7 @@ internal static class Program
         return 0;
     }
 
-    private static int InstallJsonAgentHook(string path, IReadOnlyList<string> events, string agentKind, string displayName, bool preview, bool uninstall)
-    {
-        var root = File.Exists(path)
-            ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new System.Text.Json.Nodes.JsonObject()
-            : new System.Text.Json.Nodes.JsonObject();
-        var hooks = root["hooks"]?.AsObject() ?? new System.Text.Json.Nodes.JsonObject();
-        if (!uninstall) root["hooks"] = hooks;
-        var marker = $"termfold hook {agentKind}";
-
-        foreach (var eventName in events)
-        {
-            var command = $"{marker} {eventName}";
-            var arr = hooks[eventName]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray();
-            for (var i = arr.Count - 1; i >= 0; i--)
-            {
-                // Entries from older versions ("termfold state ...") are replaced by the hook command.
-                var text = arr[i]?.ToJsonString() ?? "";
-                if (text.Contains("termfold state", StringComparison.Ordinal) || text.Contains(marker, StringComparison.Ordinal))
-                    arr.RemoveAt(i);
-            }
-            if (!uninstall)
-            {
-                arr.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
-                {
-                    ["hooks"] = new System.Text.Json.Nodes.JsonArray(
-                        new System.Text.Json.Nodes.JsonObject { ["type"] = "command", ["command"] = command })
-                });
-                hooks[eventName] = arr;
-            }
-            else if (arr.Count == 0) hooks.Remove(eventName);
-        }
-        if (uninstall && hooks.Count == 0) root.Remove("hooks");
-
-        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        if (preview)
-        {
-            Console.WriteLine($"Target: {path}");
-            Console.WriteLine(json);
-            return 0;
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, json + "\n", new UTF8Encoding(false));
-        Console.WriteLine($"{(uninstall ? "Removed" : "Installed")} {displayName} hooks in {path}");
-        return 0;
-    }
-
-    private static string PwshSnippet() => """
-        # Add to PowerShell $PROFILE for OSC 133 command boundaries:
-        function prompt {
-            $loc = $executionContext.SessionState.Path.CurrentLocation
-            $code = if ($?) { 0 } else { 1 }
-            $esc = [char]27
-            "${esc}]133;D;${code}${esc}\${esc}]133;A${esc}\PS $loc> ${esc}]133;B${esc}\"
-        }
-        """;
+    private static string PwshSnippet() => ShellScripts.PowerShell;
 
     private static string BashSnippet() => """
         # Add to ~/.bashrc for OSC 133 command boundaries:

@@ -68,7 +68,15 @@ public static class LayoutTemplates
     public static void Validate(LayoutTemplate template)
     {
         if (string.IsNullOrWhiteSpace(template.Name)) throw new InvalidDataException("A layout template has no name.");
-        if (template.Tree is null) return;
+        if (template.Tree is null)
+        {
+            // Older templates start this many shells one by one, so the count needs the same limit as a tree.
+            if (template.PaneCount is < 1 or > MaxPanes)
+            {
+                throw new InvalidDataException($"Layout template '{template.Name}' must have 1 to {MaxPanes} panes.");
+            }
+            return;
+        }
         var count = 0;
         Check(template.Tree, 0);
         void Check(LayoutTemplateNode node, int depth)
@@ -93,6 +101,35 @@ public static class LayoutTemplates
                 throw new InvalidDataException($"A pane of layout template '{template.Name}' has an invalid argument.");
         }
         template.PaneCount = count;
+    }
+
+    /// <summary>
+    /// Starts <paramref name="count"/> panes in order. When one fails, the ones already started are removed again, so
+    /// a template never leaves half a workspace or orphan terminals.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> StartAllAsync(int count, Func<int, Task<string>> start, Func<string, Task> remove)
+    {
+        if (count is < 1 or > MaxPanes)
+        {
+            throw new InvalidDataException($"A layout template must have 1 to {MaxPanes} panes.");
+        }
+        var started = new List<string>();
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                started.Add(await start(i));
+            }
+            return started;
+        }
+        catch
+        {
+            foreach (var id in started)
+            {
+                await remove(id);
+            }
+            throw;
+        }
     }
 
     public static async Task ExportAsync(string path, IEnumerable<LayoutTemplate> templates)

@@ -26,6 +26,7 @@ namespace TermFold.Protocol;
 [JsonSerializable(typeof(ExitFrame))]
 [JsonSerializable(typeof(AttachResult))]
 [JsonSerializable(typeof(SessionEvent))]
+[JsonSerializable(typeof(EventsRequest))]
 [JsonSerializable(typeof(TriggerDefinition))]
 [JsonSerializable(typeof(List<TriggerDefinition>))]
 [JsonSerializable(typeof(LaunchSpec[]))]
@@ -34,7 +35,17 @@ namespace TermFold.Protocol;
 [JsonSerializable(typeof(bool))]
 public partial class ProtocolJsonContext : JsonSerializerContext
 {
-    public static ProtocolJsonContext Instance { get; } = new(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    public static ProtocolJsonContext Instance { get; } = new(new JsonSerializerOptions(JsonSerializerDefaults.Web)
+    {
+        // A reader, of any version, fills in a missing null, 0 or false itself, and most fields of an idle session
+        // are one of these. No message type has a number or a flag whose default is another value and that may be 0.
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
+        // Titles in Chinese would take six characters per letter as \u escapes, against the limit of a line.
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
+
+    /// <summary>Writes every field, for output that scripts read (<c>--full</c>).</summary>
+    public static ProtocolJsonContext Complete { get; } = new(new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     public static JsonTypeInfo<T> TypeInfo<T>()
     {

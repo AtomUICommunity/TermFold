@@ -8,6 +8,7 @@ namespace TermFold.Protocol;
 public sealed record LaunchSpec
 {
     public string? Id { get; init; }
+    public string? ToolId { get; init; }
     public string Name { get; init; } = "Terminal";
     public string? ProjectId { get; init; }
     public string Executable { get; init; } = OperatingSystem.IsWindows() ? "powershell.exe" : "/bin/sh";
@@ -56,6 +57,10 @@ public sealed record SessionInfo
     public int? ExitCode { get; init; }
     public int ExitSignal { get; init; }
     public bool RestoredFromState { get; init; }
+    public bool WasRunning { get; init; }
+    public string? TerminationReason { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanRecover => RestoredFromState && State == SessionStates.Exited && TerminationReason == "interrupted";
     /// <summary>Title reported by the shell through OSC 0/2, when it emits one.</summary>
     public string? OscTitle { get; init; }
     public string TitleSource { get; init; } = "osc";
@@ -109,6 +114,10 @@ public sealed record WriteInputRequest(string Id, byte[] Data);
 public sealed record OutputFrame(long Offset, byte[] Data);
 public sealed record ExitFrame(int ExitCode, int ExitSignal);
 public sealed record AttachResult(SessionInfo Session, long ReplayStart, long ReplayEnd);
+/// <param name="SummarySnapshot">
+/// Leaves command lines and environments out of the snapshot. A host that does not know the request sends them.
+/// </param>
+public sealed record EventsRequest(bool SummarySnapshot = false);
 public sealed record SessionEvent(string Kind, IReadOnlyList<SessionInfo>? Sessions = null, SessionInfo? Session = null, string? SessionId = null);
 
 /// <summary>
@@ -121,7 +130,6 @@ public static class SessionStates
     public const string Exited = "exited";
 }
 
-/// <summary>Values of <see cref="SessionInfo.AgentState"/>, as reported by shell integration (OSC 133 and friends).</summary>
 /// <summary>
 /// Resume arguments may name the agent's own conversation with <see cref="Placeholder"/>, which the agent's hook
 /// reports (termfold hook claude|codex). Without a recorded id such arguments are not used: guessing could reopen
@@ -143,6 +151,7 @@ public static class AgentResume
     public static bool CanResume(SessionInfo session) => Arguments(session.Launch.ResumeArguments, session.AgentSessionId) is not null;
 }
 
+/// <summary>Values of <see cref="SessionInfo.AgentState"/>, as reported by shell integration (OSC 133 and friends).</summary>
 public static class AgentStates
 {
     public const string Working = "working";
@@ -242,6 +251,7 @@ public static class Wire
         OutputFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<OutputFrame>()),
         ExitFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ExitFrame>()),
         AttachResult x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<AttachResult>()),
+        EventsRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<EventsRequest>()),
         SessionEvent x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionEvent>()),
         string x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<string>()),
         int x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<int>()),

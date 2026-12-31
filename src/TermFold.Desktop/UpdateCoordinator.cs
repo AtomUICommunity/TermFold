@@ -5,6 +5,7 @@ internal enum UpdateStage
     Idle,
     Checking,
     Available,
+    ManualDownload,
     Downloading,
     Ready,
     Failed
@@ -37,11 +38,28 @@ internal sealed class UpdateCoordinator
     public bool IsDownloading => Stage == UpdateStage.Downloading;
 
     /// <summary>Restores a verified payload so "later" survives a restart.</summary>
-    public void Restore()
+    public async Task RestoreAsync()
     {
         // The payload's version is what is running now: the update finished, so reclaim the copy.
         State.ClearInstalled(CurrentVersion);
-        if (!State.HasVerifiedPayload(CurrentVersion)) { Stage = UpdateStage.Idle; return; }
+        if (State.Path is null || State.Manifest is null)
+        {
+            return;
+        }
+        try
+        {
+            var channel = UpdateSettings.Load().Channel;
+            await Task.Run(() => State.VerifyForInstall(CurrentVersion, channel));
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Ignoring invalid or stale cached update");
+            return;
+        }
+        if (Stage != UpdateStage.Idle)
+        {
+            return;
+        }
         Available = Rebuild();
         Progress = new UpdateProgress(State.Size, State.Size, 0, TimeSpan.Zero);
         Stage = UpdateStage.Ready;
@@ -49,7 +67,7 @@ internal sealed class UpdateCoordinator
 
     private AvailableUpdate? Rebuild() => State is { Version: { } version, FileName: { } fileName, Url: { } url, Sha256: { } sha, Size: > 0 }
         ? new AvailableUpdate(
-            new ChannelManifest { SchemaVersion = 1, Channel = State.Channel, Version = version },
+            State.Manifest!,
             new UpdateAsset { Runtime = Runtime(), FileName = fileName, Url = url, Sha256 = sha, Size = State.Size })
         : null;
 
@@ -63,12 +81,13 @@ internal sealed class UpdateCoordinator
         try
         {
             var settings = UpdateSettings.Load();
-            State.Channel = settings.Channel;
             var update = await _service.CheckAsync(settings.Channel, cancellationToken);
             if (update is null)
             {
                 Available = null;
-                if (!State.HasVerifiedPayload(CurrentVersion)) { State.Version = null; State.FileName = null; State.Url = null; State.Sha256 = null; State.Size = 0; }
+                State.Version = null;
+                State.Path = null;
+                State.Manifest = null;
                 State.SkipIfStale(CurrentVersion);
                 State.Save();
                 Stage = UpdateStage.Idle; Error = null; Notify();
@@ -78,9 +97,11 @@ internal sealed class UpdateCoordinator
             {
                 Available = null; Stage = UpdateStage.Idle; Notify(); return Stage;
             }
-            var samePendingPayload = State.HasVerifiedPayload(CurrentVersion)
-                && string.Equals(State.Version, update.Manifest.Version, StringComparison.Ordinal)
-                && string.Equals(State.FileName, update.Asset.FileName, StringComparison.OrdinalIgnoreCase);
+            var samePendingPayload = State.Channel == settings.Channel && State.Version == update.Manifest.Version &&
+                State.FileName == update.Asset.FileName && State.Sha256 == update.Asset.Sha256 && State.Size == update.Asset.Size &&
+                await Task.Run(() => State.HasVerifiedPayload(CurrentVersion), cancellationToken);
+            State.Channel = settings.Channel;
+            State.Manifest = update.Manifest;
             State.Version = update.Manifest.Version;
             State.FileName = update.Asset.FileName;
             State.Url = update.Asset.Url;
@@ -96,7 +117,7 @@ internal sealed class UpdateCoordinator
             // A newer version invalidates an older verified payload.
             State.Path = null; State.Directory = null; State.DownloadedAt = null;
             State.LastError = null; State.Save();
-            Stage = UpdateStage.Available; Error = null; Notify();
+            Stage = update.ManualDownload ? UpdateStage.ManualDownload : UpdateStage.Available; Error = null; Notify();
             return Stage;
         }
         catch (OperationCanceledException) { Stage = UpdateStage.Idle; Notify(); return Stage; }
@@ -111,7 +132,7 @@ internal sealed class UpdateCoordinator
     public Task<bool> DownloadAsync()
     {
         if (_download is { IsCompleted: false }) return _download;
-        if (Available is null) return Task.FromResult(false);
+        if (Available is null || Available.ManualDownload) { return Task.FromResult(false); }
         if (Stage == UpdateStage.Ready && State.HasVerifiedPayload(CurrentVersion)) return Task.FromResult(true);
         Progress = null;
         _downloadCancellation = new CancellationTokenSource();
@@ -169,14 +190,9 @@ internal sealed class UpdateCoordinator
     public void Discard()
     {
         CancelDownload();
-        var directory = State.Directory;
+        State.RemoveDownload();
         State.Path = null; State.Directory = null; State.DownloadedAt = null; State.Save();
         Stage = UpdateStage.Idle; Progress = null; Available = null; Notify();
-        if (directory is not null)
-        {
-            try { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Serilog.Log.Warning(ex, "Deleting the update payload failed"); }
-        }
     }
 
     public void SetError(string message)

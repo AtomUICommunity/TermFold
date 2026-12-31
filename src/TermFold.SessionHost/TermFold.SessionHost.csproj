@@ -12,4 +12,9 @@
     <ProjectReference Include="../TermFold.Protocol/TermFold.Protocol.csproj" />
     <PackageReference Include="Porta.Pty" Version="2.2.4" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The regression runners use the server directly, so a changed signature fails their build. -->
+    <InternalsVisibleTo Include="EventPressure" />
+    <InternalsVisibleTo Include="HostRecovery" />
+  </ItemGroup>
 </Project>

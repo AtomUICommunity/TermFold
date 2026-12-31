@@ -23,8 +23,12 @@ namespace TermFold.Desktop
             _real.StageFileAsync(directory, path, token);
         public Task<TermFold.Data.GitCommandResult> UnstageFileAsync(string directory, string path, CancellationToken token) =>
             _real.UnstageFileAsync(directory, path, token);
-        public Task<TermFold.Data.GitCommandResult> CommitAsync(string directory, string message, CancellationToken token) =>
-            _real.CommitAsync(directory, message, token);
+        public string? CommitDirectory;
+        public Task<TermFold.Data.GitCommandResult> CommitAsync(string directory, string message, CancellationToken token)
+        {
+            CommitDirectory = directory;
+            return Task.FromResult(new TermFold.Data.GitCommandResult(true, "", 0, false, false, null));
+        }
     }
     // Verify mode keeps the sidebar badge scan from adding queries to the counts checked below.
     internal static class Program { public static bool VerifyMode => true; }
@@ -37,25 +41,77 @@ namespace TermFold.Desktop
         private bool _quitting => false;
         private record Folder(string Id, string Directory);
         private Folder? Project { get; set; }
-        private record Pane(string Id, string ProjectId, string WorkingDirectory);
+        private record Pane(string Id, string ProjectId, string WorkingDirectory, string Executable);
         private Pane? Session => null;
         private static readonly object[] Empty = [];
         private static class _layout { public static object[] Panes => Empty; }
         private static class PaneLayout { public static string[] SessionIds(object[] panes) => []; }
-        private T? FindControl<T>(string name) where T : class => null;
-        private T C<T>(string name) => throw new NotSupportedException();
+        private readonly Controls.GitDiffDrawer _drawer = new();
+        private T? FindControl<T>(string name) where T : class => name switch
+        {
+            "GitDiffDrawerControl" => _drawer as T,
+            "GitStatusButton" => new AtomUI.Desktop.Controls.Button() as T,
+            "GitStatusLabel" => new Avalonia.Controls.TextBlock() as T,
+            _ => null
+        };
+        private T C<T>(string name) => (T)(object)new Avalonia.Controls.TextBlock();
         private readonly CancellationTokenSource _windowClosedCts = new();
         private readonly List<Folder> _projects = [];
         private void RenderNavigation() { }
         private void FocusActiveTerminal() { }
         private static Task Guard(Func<Task> action) => action();
         private static Task SendTextToActivePaneAsync(string text) => Task.CompletedTask;
+        private static string FormatDroppedPaths(IEnumerable<string> paths, string? executable) => string.Join(' ', paths);
         private static Task PasteDiffIntoActivePaneAsync(string diff) => Task.CompletedTask;
 
         public async Task<bool> CheckSwitches(string a, string b)
         {
             var alpha = new Folder("alpha", a);
             var beta = new Folder("beta", b);
+            foreach (var dir in new[] { a, b })
+            {
+                File.WriteAllText(Path.Combine(dir, "sample"), dir);
+                var stage = await _git.StageFileAsync(dir, "sample", CancellationToken.None);
+                if (!stage.Succeeded)
+                {
+                    throw new Exception("Could not stage test content");
+                }
+            }
+            Project = alpha;
+            await OpenGitDiffDrawerAsync();
+            if (_drawer.Branch != alpha.Id || _drawer.Rows != 1)
+            {
+                throw new Exception("N01 initial drawer did not load");
+            }
+            Project = beta;
+            _git.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var loading = RefreshGitStatusAsync();
+            if (_drawer.Rows != 0 || _drawer.Branch == alpha.Id)
+            {
+                _git.Hold.SetResult();
+                await loading;
+                throw new Exception("N01 drawer still shows A while B is loading");
+            }
+            await CommitGitAsync("must not cross repositories");
+            if (_git.CommitDirectory is not null)
+            {
+                throw new Exception("N01 commit ran while B was loading");
+            }
+            _git.Hold.SetResult();
+            _git.Hold = null;
+            await loading;
+            Project = alpha;
+            await CommitGitAsync("visible beta");
+            if (_git.CommitDirectory is { } actual && !PathEquals(actual, b))
+            {
+                throw new Exception("N01 commit crossed repositories");
+            }
+            Project = new Folder("plain", Path.GetDirectoryName(a)!);
+            await RefreshGitStatusAsync();
+            if (_drawer.Rows != 0 || !_drawer.Error)
+            {
+                throw new Exception("N01 non-repository still shows old rows or no error");
+            }
             Project = alpha;
             await RefreshGitStatusAsync();
             if (_gitStatus?.Branch != alpha.Id) throw new Exception("Warmup failed");
@@ -112,11 +168,21 @@ namespace TermFold.Desktop.Controls
         public event Func<string, Task>? CommitRequested;
         public event Func<string, Task>? SendPathRequested;
         public event Func<string, Task>? SendDiffRequested;
+        public event Action? CancelCommitRequested;
         public event Action? Closed;
+        public string CommitMessage { get; set; } = "";
+        public void SetCommitting(bool committing) { }
         public bool IsVisible { get; set; }
         public static IReadOnlyList<FileRow> BuildRows(IReadOnlyList<TermFold.Data.GitStatusEntry> entries) => [];
-        public void SetStatus(string? branch, IReadOnlyList<TermFold.Data.GitStatusEntry> entries) { }
-        public void SetStatusMessage(string? message, bool error = false) { }
+        public string? Branch;
+        public int Rows;
+        public bool Error;
+        public void SetStatus(string? branch, IReadOnlyList<TermFold.Data.GitStatusEntry> entries, string? root = null)
+        {
+            Branch = branch;
+            Rows = entries.Count;
+        }
+        public void SetStatusMessage(string? message, bool error = false) => Error = error;
         public void SetDiff(string path, bool staged, TermFold.Data.GitCommandResult result) { }
         public void ClearDiff() { }
         public void ClearCommitInput() { }

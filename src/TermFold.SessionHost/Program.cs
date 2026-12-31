@@ -138,23 +138,24 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write($"scrollback prune: {ex.GetType().Name}"); }
     }
     private readonly ConcurrentDictionary<string, HostedSession> _sessions = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, EventMailbox> _eventSubscribers = new(StringComparer.Ordinal);
-    private bool _shutdownAccepted; // Protected by _management until the pipe reply has flushed.
+    internal readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
+    internal readonly ConcurrentDictionary<string, EventMailbox> _eventSubscribers = new(StringComparer.Ordinal);
+    private volatile bool _shutdownAccepted; // Protected by _management until the pipe reply has flushed.
     private readonly SemaphoreSlim _management = new(1);
     private readonly object _stateGate = new();
-    private readonly CancellationTokenSource _stopping = new();
+    internal readonly CancellationTokenSource _stopping = new();
     private readonly ConcurrentDictionary<string, byte> _restarting = new(StringComparer.Ordinal);
     private long _revision;
     private long _savedRevision;
     private bool _preserveOriginal;
-    private void MarkDirty() => Interlocked.Increment(ref _revision);
+    private string? _backupPath;
+    internal void MarkDirty() => Interlocked.Increment(ref _revision);
 
     // Only the sender takes snapshots. A stalled pipe retains at most 128 pending deltas,
     // never blocks publishers and collapses overflow into one full refresh on resume.
-    private sealed class EventMailbox
+    internal sealed class EventMailbox
     {
-        private readonly Channel<SessionEvent> _queue = Channel.CreateBounded<SessionEvent>(128);
+        internal readonly Channel<SessionEvent> _queue = Channel.CreateBounded<SessionEvent>(128);
         private bool _refresh;
 
         public void Publish(SessionEvent ev)
@@ -181,7 +182,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         }
     }
 
-    private void BroadcastEvent(SessionEvent ev)
+    internal void BroadcastEvent(SessionEvent ev)
     {
         foreach (var (_, mailbox) in _eventSubscribers) mailbox.Publish(ev);
     }
@@ -190,6 +191,11 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     {
         if (_sessions.TryGetValue(info.Id, out var active) && active.Info.Pid != info.Pid) return;
         MarkDirty();
+        // Exit is reported outside the session lock. Persist it before notifying observers.
+        if (info.State == SessionStates.Exited && _sessions.ContainsKey(info.Id))
+        {
+            SaveState();
+        }
         BroadcastEvent(new SessionEvent("upsert", Session: info));
     }
 
@@ -204,7 +210,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 
     private SessionInfo[] Snapshot() => _sessions.Values.Select(s => s.Info)
         .Concat(_history.Values.Where(s => !_sessions.ContainsKey(s.Id))).OrderBy(s => s.CreatedAt).ToArray();
-    private void LoadState()
+    internal bool LoadState()
     {
         try
         {
@@ -233,20 +239,62 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 _history[info.Id] = info with
                 {
                     State = SessionStates.Exited, Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true,
+                    WasRunning = false,
+                    TerminationReason = info.WasRunning && info.State == SessionStates.Running &&
+                        info.ExitCode is null && info.TerminationReason is null ? "interrupted" :
+                        info.TerminationReason == "shutdown" ? "shutdown" : "exited",
                     Launch = launch
                 };
             }
-            if (_preserveOriginal) log.Write("state load: skipped invalid or duplicate records");
+            if (_preserveOriginal)
+            {
+                log.Write("state load: skipped invalid or duplicate records");
+            }
+            return !_preserveOriginal;
         }
-        catch (FileNotFoundException) { }
-        catch (DirectoryNotFoundException) { }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
         catch (Exception ex)
         {
             _preserveOriginal = true;
             log.Write($"state load: {ex.GetType().Name}");
+            return false;
         }
     }
-    private void SaveState()
+
+    private void BackupOriginal(string target)
+    {
+        // Retry in the same directory on I/O failure. Do not replace the original until both parts are safe.
+        _backupPath ??= target + ".invalid-" + Guid.NewGuid().ToString("N");
+        File.Copy(target, _backupPath, overwrite: true);
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(ScrollbackDirectory, "*.bin");
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return;
+        }
+        var backupDirectory = _backupPath + ".scrollback";
+        foreach (var file in files)
+        {
+            Directory.CreateDirectory(backupDirectory);
+            File.Copy(file, Path.Combine(backupDirectory, Path.GetFileName(file)), overwrite: true);
+        }
+    }
+
+    private SessionInfo Persisted(SessionInfo info)
+    {
+        var running = info.State == SessionStates.Running;
+        if (_shutdownAccepted && (running || info.CanRecover || info.TerminationReason == "shutdown"))
+        {
+            return info with { WasRunning = false, TerminationReason = "shutdown" };
+        }
+        return info with { WasRunning = running, TerminationReason = running ? null : info.TerminationReason ?? "exited" };
+    }
+
+    internal void SaveState()
     {
         try
         {
@@ -258,12 +306,12 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if (_preserveOriginal)
                 {
-                    File.Copy(target, target + ".invalid-" + Guid.NewGuid().ToString("N"));
+                    BackupOriginal(target);
                     _preserveOriginal = false;
                     log.Write("state save: preserved original state before replacement");
                 }
                 using (var output = File.Create(target + ".tmp"))
-                    System.Text.Json.JsonSerializer.Serialize(output, Snapshot(), ProtocolJsonContext.TypeInfo<SessionInfo[]>());
+                    System.Text.Json.JsonSerializer.Serialize(output, Snapshot().Select(Persisted).ToArray(), ProtocolJsonContext.TypeInfo<SessionInfo[]>());
                 File.Move(target + ".tmp", target, overwrite: true);
                 _savedRevision = revision;
             }
@@ -273,8 +321,11 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 
     public async Task RunAsync()
     {
-        LoadState();
-        PruneScrollback();
+        // Only a complete snapshot can tell us which output files are orphans.
+        if (LoadState())
+        {
+            PruneScrollback();
+        }
         var persistence = Task.Run(async () =>
         {
             var ticks = 0;
@@ -364,7 +415,9 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         }
                         if (request.Action == "subscribe-events")
                         {
-                            await ServeEventsAsync(request.Id, reader, Send);
+                            // Older clients send no payload and get everything.
+                            var events = request.Payload.ValueKind == System.Text.Json.JsonValueKind.Object ? request.Get<EventsRequest>() : new EventsRequest();
+                            await ServeEventsAsync(request.Id, reader, Send, events.SummarySnapshot);
                             return;
                         }
                         var resultObject = await ControlAsync(request);
@@ -496,6 +549,8 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         return false;
                     goto case "shutdown";
                 case "shutdown":
+                    _shutdownAccepted = true;
+                    MarkDirty();
                     SaveState();
                     SaveScrollback(all: true);
                     // ReleaseAsync does not throw for a stuck session; guard anyway so one failure cannot
@@ -507,7 +562,6 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     }
                     MarkDirty();
                     SaveState();
-                    _shutdownAccepted = true;
                     return true;
                 case "create":
                 {
@@ -588,10 +642,12 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         _sessions.TryGetValue(id, out var old);
                         _history.TryGetValue(id, out var historic);
                         var previousInfo = old?.Info ?? historic ?? throw new KeyNotFoundException($"Session '{id}' does not exist");
-                        if (request.Action == "restart-exited" &&
-                            (old is null || previousInfo.State != SessionStates.Exited ||
-                             restart.ExpectedExit != new RunningProcess(id, previousInfo.Pid, previousInfo.CreatedAt)))
-                            throw new HostCodedException(ErrorCodes.SessionChanged, "The exited process was replaced.");
+                        var expected = restart.ExpectedExit;
+                        if ((request.Action == "restart-exited" && (old is null || previousInfo.State != SessionStates.Exited || expected is null))
+                            || (expected is not null && expected != new RunningProcess(id, previousInfo.Pid, previousInfo.CreatedAt)))
+                        {
+                            throw new HostCodedException(ErrorCodes.SessionChanged, "The selected process was replaced.");
+                        }
                         var validSpec = Validate(previousInfo.Launch);
                         var resumeArguments = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase)
                             ? AgentResume.Arguments(validSpec.ResumeArguments, previousInfo.AgentSessionId) : null;
@@ -684,8 +740,9 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         catch (Exception) { return false; }
     }
 
-    private async Task ServeEventsAsync(string requestId, StreamReader reader, Func<Message, CancellationToken, Task> send)
+    private async Task ServeEventsAsync(string requestId, StreamReader reader, Func<Message, CancellationToken, Task> send, bool summary)
     {
+        SessionEvent Current() => new("snapshot", Sessions: summary ? Snapshot().Select(Summary).ToArray() : Snapshot());
         var subscriberId = Guid.NewGuid().ToString("N");
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
         // Subscription pipes are one-way after the handshake. Notice EOF even when idle.
@@ -701,10 +758,10 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         try
         {
             await send(Message.Create(requestId, "ok", true), ended.Token);
-            await send(Message.Create(null, "event", new SessionEvent("snapshot", Sessions: Snapshot())), ended.Token);
+            await send(Message.Create(null, "event", Current()), ended.Token);
             while (!ended.IsCancellationRequested)
             {
-                var ev = await mailbox.NextAsync(ended.Token) ?? new SessionEvent("snapshot", Sessions: Snapshot());
+                var ev = await mailbox.NextAsync(ended.Token) ?? Current();
                 await send(Message.Create(null, "event", ev), ended.Token);
             }
         }
@@ -716,6 +773,17 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
             await watch;
         }
     }
+
+    /// <summary>What a list shows: no arguments, environment or launch details, which also keeps a large snapshot small.</summary>
+    internal static SessionInfo Summary(SessionInfo info) => info with
+    {
+        Arguments = [],
+        OscTitle = Shorten(info.OscTitle),
+        Notice = Shorten(info.Notice),
+        Launch = new LaunchSpec { Id = info.Id, Name = "", Executable = "", WorkingDirectory = "" }
+    };
+
+    private static string? Shorten(string? text) => text is { Length: > 80 } ? text[..79] + "…" : text;
 
     private static string ResolveUnixExecutable(LaunchSpec spec)
     {

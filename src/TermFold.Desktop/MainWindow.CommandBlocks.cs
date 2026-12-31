@@ -135,7 +135,7 @@ public sealed partial class MainWindow
     {
         if (string.IsNullOrWhiteSpace(_settings.ErrorExplainCommand))
         {
-            Notice(Localization.Strings.T("ErrorExplain.NotConfigured"), true);
+            Notice(() => Localization.Strings.T("ErrorExplain.NotConfigured"), true);
             return;
         }
         var session = _sessions.FirstOrDefault(s => s.Id == sessionId);
@@ -145,7 +145,7 @@ public sealed partial class MainWindow
         try { output = await _client.ReadAsync(sessionId, 80); }
         catch (Exception ex)
         {
-            Notice(Localization.Strings.F("ErrorExplain.Failed", ex.Message), true);
+            Notice(() => Localization.Strings.F("ErrorExplain.Failed", ex.Message), true);
             return;
         }
         if (string.IsNullOrWhiteSpace(output))
@@ -162,7 +162,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            Notice(Localization.Strings.F("ErrorExplain.Failed", ex.Message), true);
+            Notice(() => Localization.Strings.F("ErrorExplain.Failed", ex.Message), true);
             return;
         }
         // Show the exact command that would be filled in, apart from any explanation the tool added.
@@ -175,7 +175,7 @@ public sealed partial class MainWindow
         }
         var suggestionText = suggestion.Explanation.Length == 0 ? command : command + "\n" + suggestion.Explanation;
         if (suggestionText.Length > 500) suggestionText = suggestionText[..500] + "…";
-        Notice(Localization.Strings.F("ErrorExplain.Suggestion", suggestionText), Localization.Strings.T("ErrorExplain.Fill"),
+        Notice(() => Localization.Strings.F("ErrorExplain.Suggestion", suggestionText), () => Localization.Strings.T("ErrorExplain.Fill"),
             () => FillAiCommandAsync(sessionId, command), persist: true);
     }
 
@@ -187,13 +187,14 @@ public sealed partial class MainWindow
             return;
         }
         TryFind<Controls.TerminalFindBar>("TerminalFindBarControl")?.Close(restoreFocus: false);
+        CloseCoveringSidePanels();
         var targetSessionId = session.Id;
         var bar = C<Controls.AiCommandBar>("AiCommandBarControl");
         bar.GenerateAsync = (request, token) => GenerateAiCommandAsync(session, request, token);
         bar.FillCommand = command => FillAiCommandAsync(targetSessionId, command);
         bar.OpenSettings = OpenSettingsForAiCommand;
         bar.LifetimeToken = _windowClosedCts.Token;
-        bar.Open(terminal, FocusActiveTerminal);
+        bar.Open(terminal, FocusActiveTerminal, DisplayPaneTitle(session));
     }
 
     private async Task<AiCommandResult> GenerateAiCommandAsync(SessionInfo session, string userRequest, CancellationToken cancellationToken)
@@ -217,7 +218,14 @@ public sealed partial class MainWindow
         var text = TerminalPasteGuard.ToSingleLine(command);
         if (text.Length == 0) return;
         await _client.WriteInputAsync(sessionId, Encoding.UTF8.GetBytes(text));
-        FocusActiveTerminal();
+        if (PaneLayout.SessionIds(_layout.Panes).Contains(sessionId))
+        {
+            await FocusPaneAsync(sessionId);
+        }
+        else if (_sessions.FirstOrDefault(s => s.Id == sessionId) is { } target)
+        {
+            await JumpToSessionAsync(target);
+        }
     }
 
     private void OpenSettingsForAiCommand()

@@ -39,9 +39,14 @@ internal sealed partial class SftpSidebarPanel : UserControl
     private int _selectedIndex = -1;
     private string? _lastDownloadDir;
     private string? _lastDownloadedPath;
-    private string _hostSpec = "";
-    private string _remotePath = ".";
-    private bool _loading;
+    private readonly SftpNavigation _navigation = new();
+    private readonly SftpMetricsPolicy _metrics = new();
+    private readonly TextBlock _targetText;
+    private readonly Button _uploadButton;
+    private readonly Button _retryMetricsButton;
+    internal SftpTarget Target => _navigation.Target;
+    private string _hostSpec => Target.HostSpec;
+    private string _remotePath => Target.Directory;
     // Edits outlive the visible listing: the panel hides or changes host whenever another pane gets focus.
     private readonly Dictionary<(string HostSpec, string RemotePath), SftpTempFileSync> _editSyncs = new();
 
@@ -65,7 +70,11 @@ internal sealed partial class SftpSidebarPanel : UserControl
         _metricsCheck = this.FindControl<CheckBox>("MetricsCheck")!;
         _downloadButton = this.FindControl<AtomUI.Desktop.Controls.Button>("DownloadButton")!;
         _revealButton = this.FindControl<AtomUI.Desktop.Controls.Button>("RevealButton")!;
-        _metricsTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _targetText = this.FindControl<TextBlock>("TargetText")!;
+        _uploadButton = this.FindControl<Button>("UploadButton")!;
+        _retryMetricsButton = this.FindControl<Button>("RetryMetricsButton")!;
+        _uploadButton.IsEnabled = false;
+        _metricsTimer = new Avalonia.Threading.DispatcherTimer { Interval = SftpMetricsPolicy.Interval };
         _metricsTimer.Tick += async (_, _) => await RefreshMetricsAsync();
         _metricsCheck.IsCheckedChanged += (_, _) => MetricsChanged(this, new RoutedEventArgs());
         _pathInput.KeyDown += async (_, e) =>
@@ -100,7 +109,7 @@ internal sealed partial class SftpSidebarPanel : UserControl
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, (_, e) =>
         {
-            var hasFiles = e.DataTransfer.TryGetFiles() is { Length: > 0 };
+            var hasFiles = _navigation.IsReady && e.DataTransfer.TryGetFiles() is { Length: > 0 };
             e.DragEffects = hasFiles ? DragDropEffects.Copy : DragDropEffects.None;
             if (hasFiles && Content is Border root) root.BorderBrush = new SolidColorBrush(Color.Parse("#1677FF"));
             e.Handled = true;
@@ -112,58 +121,73 @@ internal sealed partial class SftpSidebarPanel : UserControl
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
             if (Content is Border root) root.ClearValue(Border.BorderBrushProperty);
+            if (!_navigation.IsReady)
+            {
+                return;
+            }
+            var target = Target;
             var files = e.DataTransfer.TryGetFiles();
             if (files is null || files.Length == 0) return;
             e.Handled = true;
-            await UploadFilesAsync(files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToArray());
+            await UploadFilesAsync(target, files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToArray());
         });
     }
 
     public void Open(string hostSpec)
     {
-        // HidePanel stops the timer, so showing the panel again has to start it.
-        var resumeMetrics = _metricsCheck.IsChecked == true && !_metricsTimer.IsEnabled;
-        if (resumeMetrics) _metricsTimer.Start();
-        if (string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal) && _list.Children.Count > 0)
+        var changed = _hostSpec != hostSpec;
+        if (changed)
         {
-            if (resumeMetrics) _ = RefreshMetricsAsync();
-            return;
-        }
-        if (!string.Equals(_hostSpec, hostSpec, StringComparison.Ordinal))
-        {
-            _hostSpec = hostSpec;
-            _remotePath = ".";
+            _metricsTimer.Stop();
             _cpuValueText.Text = "";
             _memValueText.Text = "";
             _cpuBarFill.Width = 0;
             _memBarFill.Width = 0;
+            _ = LoadTargetAsync(hostSpec, ".");
         }
-        if (_metricsCheck.IsChecked == true && IsVisible) _ = RefreshMetricsAsync();
-        _ = LoadAsync(_remotePath);
+        var resume = _metricsCheck.IsChecked == true && !_metricsTimer.IsEnabled;
+        if (resume)
+        {
+            StartMetrics();
+        }
     }
 
-    public async Task LoadAsync(string remotePath)
+    public Task LoadAsync(string remotePath) => LoadTargetAsync(_hostSpec, remotePath);
+
+    private async Task LoadTargetAsync(string hostSpec, string remotePath)
     {
-        if (_loading || string.IsNullOrWhiteSpace(_hostSpec)) return;
-        _loading = true;
-        _remotePath = string.IsNullOrWhiteSpace(remotePath) ? "." : remotePath.Trim();
-        _pathInput.Text = _remotePath;
+        if (string.IsNullOrWhiteSpace(hostSpec))
+        {
+            return;
+        }
+        var target = _navigation.Begin(hostSpec, remotePath);
+        ClearEntries();
+        _pathInput.Text = target.Directory;
+        _targetText.Text = target.Label;
+        ToolTip.SetTip(_targetText, target.Label);
         _status.Text = Localization.Strings.T("Sftp.Loading");
         try
         {
-            var entries = await SftpService.ListAsync(_hostSpec, _remotePath);
+            var entries = await SftpService.ListAsync(target.HostSpec, target.Directory);
+            if (!_navigation.Complete(target, true))
+            {
+                return;
+            }
             RenderEntries(entries);
+            _uploadButton.IsEnabled = true;
             _status.Text = entries.Count == 0 ? Localization.Strings.T("Sftp.Empty") : "";
         }
         catch (Exception ex)
         {
-            _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message);
-            _list.Children.Clear();
+            if (_navigation.Complete(target, false))
+            {
+                _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message);
+                ClearEntries();
+            }
         }
-        finally { _loading = false; }
     }
 
-    private void RenderEntries(IReadOnlyList<SftpEntry> entries)
+    private void ClearEntries()
     {
         _list.Children.Clear();
         _rows.Clear();
@@ -171,6 +195,12 @@ internal sealed partial class SftpSidebarPanel : UserControl
         _selectedEntry = null;
         _selectedBorder = null;
         _downloadButton.IsEnabled = false;
+        _uploadButton.IsEnabled = false;
+        _revealButton.IsVisible = false;
+    }
+
+    private void RenderEntries(IReadOnlyList<SftpEntry> entries)
+    {
         if (_remotePath is not ("." or "/"))
         {
             var parentEntry = new SftpEntry("..", true, 0, "");
@@ -191,6 +221,7 @@ internal sealed partial class SftpSidebarPanel : UserControl
     {
         var border = new Border { Padding = new Thickness(6, 4), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent };
         border.Classes.Add("sftp-row");
+        var target = Target;
         var remoteKey = CombineRemote(_remotePath, entry.Name);
         var editKey = (_hostSpec, remoteKey);
         var isSyncing = !entry.IsDirectory && !parent && _editSyncs.ContainsKey(editKey);
@@ -232,7 +263,10 @@ internal sealed partial class SftpSidebarPanel : UserControl
         border.Child = grid;
         border.PointerPressed += async (_, e) =>
         {
-            if (!e.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+            if (Target != target || !e.GetCurrentPoint(border).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
             _listScroll.Focus();
             SelectEntry(parent ? null : entry, border);
             if (entry.IsDirectory && (e.ClickCount >= 2 || parent))
@@ -241,6 +275,19 @@ internal sealed partial class SftpSidebarPanel : UserControl
                 _listScroll.Focus();
             }
         };
+        // A menu may stay open after the row has been detached.
+        MenuItem MenuItem(string key, Action action)
+        {
+            var item = new MenuItem { Header = Localization.Strings.T(key) };
+            item.Click += (_, _) =>
+            {
+                if (Target == target && _navigation.IsReady)
+                {
+                    action();
+                }
+            };
+            return item;
+        }
         var menuItems = new List<object>
         {
             MenuItem("Sftp.Refresh", () => _ = LoadAsync(_remotePath)),
@@ -267,13 +314,6 @@ internal sealed partial class SftpSidebarPanel : UserControl
         return border;
     }
 
-    private static MenuItem MenuItem(string key, Action action)
-    {
-        var item = new MenuItem { Header = Localization.Strings.T(key) };
-        item.Click += (_, _) => action();
-        return item;
-    }
-
     private string ParentPath()
     {
         if (_remotePath is "." or "/" or "") return "/";
@@ -294,6 +334,7 @@ internal sealed partial class SftpSidebarPanel : UserControl
 
     private async Task DownloadEntryAsync(SftpEntry entry)
     {
+        var target = Target;
         var top = TopLevel.GetTopLevel(this);
         if (top is null) return;
         IStorageFolder? startFolder = null;
@@ -310,29 +351,48 @@ internal sealed partial class SftpSidebarPanel : UserControl
         var local = file?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(local)) return;
         _lastDownloadDir = Path.GetDirectoryName(local);
-        _revealButton.IsVisible = false;
         try
         {
-            _status.Text = $"{Localization.Strings.T("Sftp.Downloading")} -> {local}";
+            if (Target == target)
+            {
+                _revealButton.IsVisible = false;
+                _status.Text = $"{Localization.Strings.T("Sftp.Downloading")} -> {local}";
+            }
             var progress = new Progress<(long Bytes, double BytesPerSec)>(p =>
             {
+                if (target != Target)
+                {
+                    return;
+                }
                 _status.Text = $"{Localization.Strings.T("Sftp.Downloading")} ({FormatSize(p.Bytes)} · {FormatSize((long)p.BytesPerSec)}/s) -> {local}";
             });
-            await SftpService.DownloadWithProgressAsync(_hostSpec, CombineRemote(_remotePath, entry.Name), local, progress);
+            await SftpService.DownloadWithProgressAsync(target.HostSpec, target.PathFor(entry.Name), local, progress);
+            if (target != Target)
+            {
+                return;
+            }
             var finalSize = File.Exists(local) ? new FileInfo(local).Length : entry.Size;
             _lastDownloadedPath = local;
             _revealButton.IsVisible = true;
             _status.Text = $"{Localization.Strings.F("Sftp.Downloaded", local)} ({FormatSize(finalSize)})";
         }
-        catch (Exception ex) { _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message); }
+        catch (Exception ex)
+        {
+            ReportTransferFailure(target, ex);
+        }
     }
 
     private async Task CopyRemotePathAsync(SftpEntry entry)
     {
         var top = TopLevel.GetTopLevel(this);
         if (top?.Clipboard is null) return;
-        var remote = CombineRemote(_remotePath, entry.Name);
+        var target = Target;
+        var remote = CombineRemote(target.Directory, entry.Name);
         await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(top.Clipboard, remote);
+        if (target != Target)
+        {
+            return;
+        }
         _revealButton.IsVisible = false;
         _status.Text = Localization.Strings.F("Sftp.CopiedPath", remote);
     }
@@ -448,18 +508,72 @@ internal sealed partial class SftpSidebarPanel : UserControl
         if (_selectedEntry is { } entry) await DownloadEntryAsync(entry);
     }
 
-    private async Task UploadFilesAsync(string[] paths)
+    private void ReportTransferFailure(SftpTarget target, Exception ex)
     {
-        if (paths.Length == 0) return;
+        var message = Localization.Strings.F("Sftp.Failed", ex.Message);
+        if (target == Target)
+        {
+            _status.Text = message;
+        }
+        else
+        {
+            EditSyncFailed?.Invoke($"{target.Label} · {message}");
+        }
+    }
+
+    private async Task UploadFilesAsync(SftpTarget target, string[] paths)
+    {
+        if (paths.Length == 0)
+        {
+            return;
+        }
         try
         {
-            _status.Text = Localization.Strings.T("Sftp.Uploading");
-            foreach (var path in paths)
-                await SftpService.UploadAsync(_hostSpec, path, _remotePath);
-            _status.Text = Localization.Strings.T("Sftp.Uploaded");
-            await LoadAsync(_remotePath);
+            if (target == Target)
+            {
+                _status.Text = Localization.Strings.T("Sftp.Uploading");
+            }
+            var sent = await target.UploadAsync(paths, ResolveUploadConflictAsync, SftpService.ListNamesAsync,
+                (host, local, remote) => SftpService.UploadFileAsync(host, local, remote));
+            if (Target == target)
+            {
+                if (sent == 0)
+                {
+                    _status.Text = Localization.Strings.T("Sftp.UploadSkipped");
+                    return;
+                }
+                await LoadAsync(target.Directory);
+            }
         }
-        catch (Exception ex) { _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message); }
+        catch (Exception ex)
+        {
+            ReportTransferFailure(target, ex);
+        }
+    }
+
+    private async Task<SftpUploadDecision> ResolveUploadConflictAsync(SftpTarget target, string name)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window window)
+        {
+            return new(SftpConflictAction.Skip);
+        }
+        var dialog = new FormDialog(Localization.Strings.T("Sftp.ConflictTitle"), 480);
+        dialog.Note(Localization.Strings.F("Sftp.ConflictDetail", target.Label, name));
+        var options = dialog.Select(Localization.Strings.T("Sftp.ConflictAction"),
+            [Localization.Strings.T("Sftp.Skip"), Localization.Strings.T("Sftp.Overwrite"), Localization.Strings.T("Sftp.Rename")]);
+        var apply = dialog.Check(Localization.Strings.T("Sftp.ApplyAll"), false);
+        dialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Sftp.Continue"));
+        if (!await dialog.ShowDialog<bool>(window))
+        {
+            return new(SftpConflictAction.Skip, true);
+        }
+        var action = options.SelectedIndex switch
+        {
+            1 => SftpConflictAction.Overwrite,
+            2 => SftpConflictAction.Rename,
+            _ => SftpConflictAction.Skip
+        };
+        return new(action, apply.IsChecked == true);
     }
 
     private async void GoClick(object? sender, RoutedEventArgs e) => await LoadAsync(_pathInput.Text ?? ".");
@@ -482,7 +596,8 @@ internal sealed partial class SftpSidebarPanel : UserControl
             _status.Text = Localization.Strings.T("Sftp.EditTooLarge");
             return;
         }
-        var editKey = (HostSpec: _hostSpec, RemotePath: CombineRemote(_remotePath, entry.Name));
+        var target = Target;
+        var editKey = (target.HostSpec, RemotePath: CombineRemote(target.Directory, entry.Name));
         if (_editSyncs.TryGetValue(editKey, out var existing))
         {
             OpenInDefaultEditor(existing.LocalPath);
@@ -491,22 +606,24 @@ internal sealed partial class SftpSidebarPanel : UserControl
         try
         {
             _status.Text = Localization.Strings.T("Sftp.EditDownloading");
-            var sync = await SftpService.EditRemoteFileAsync(_hostSpec, _remotePath, entry, OpenInDefaultEditor);
+            var sync = await SftpService.EditRemoteFileAsync(target.HostSpec, target.Directory, entry, OpenInDefaultEditor);
             sync.Synced += at => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                if (_hostSpec == editKey.HostSpec)
+                if (_hostSpec == target.HostSpec && _remotePath == target.Directory)
                 {
                     _status.Text = Localization.Strings.F("Sftp.AutoSynced", at.LocalDateTime.ToString("HH:mm:ss"));
                 }
             });
             sync.Failed += (ex, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => ReportEditFailure(editKey.HostSpec, entry.Name, ex));
             _editSyncs[editKey] = sync;
-            _status.Text = Localization.Strings.F("Sftp.EditingNotice", entry.Name);
-            await LoadAsync(_remotePath);
+            if (target == Target)
+            {
+                await LoadAsync(target.Directory);
+            }
         }
         catch (Exception ex)
         {
-            _status.Text = Localization.Strings.F("Sftp.Failed", ex.Message);
+            ReportTransferFailure(target, ex);
         }
     }
 
@@ -563,14 +680,19 @@ internal sealed partial class SftpSidebarPanel : UserControl
     {
         var top = TopLevel.GetTopLevel(this);
         if (top is null) return;
+        if (!_navigation.IsReady)
+        {
+            return;
+        }
+        var target = Target;
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = Localization.Strings.T("Sftp.UploadTip"), AllowMultiple = true
         });
-        await UploadFilesAsync(files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToArray());
+        await UploadFilesAsync(target, files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToArray());
     }
 
-    private async void MetricsChanged(object? sender, RoutedEventArgs e)
+    private void MetricsChanged(object? sender, RoutedEventArgs e)
     {
         if (_metricsCheck.IsChecked != true)
         {
@@ -579,20 +701,60 @@ internal sealed partial class SftpSidebarPanel : UserControl
             return;
         }
         _metricsBox.IsVisible = true;
+        StartMetrics();
+    }
+
+    private void RetryMetricsClick(object? sender, RoutedEventArgs e)
+    {
+        _metrics.Reset(_hostSpec);
+        StartMetrics();
+    }
+
+    private void StartMetrics()
+    {
+        _retryMetricsButton.IsVisible = !_metrics.CanPoll(_hostSpec);
+        if (_retryMetricsButton.IsVisible)
+        {
+            ShowMetricsStopped();
+            return;
+        }
         _metricsTimer.Start();
-        await RefreshMetricsAsync();
+        _ = RefreshMetricsAsync();
+    }
+
+    private void ShowMetricsStopped()
+    {
+        _metricsTimer.Stop();
+        _retryMetricsButton.IsVisible = true;
+        _cpuBarFill.Width = _memBarFill.Width = 0;
+        _memValueText.Text = "";
+        _cpuValueText.Text = Localization.Strings.T(_metrics.Unsupported(_hostSpec) ? "Sftp.MetricsUnsupported" : "Sftp.MetricsStopped");
     }
 
     private async Task RefreshMetricsAsync()
     {
         // ssh can take longer than the timer interval; without this, slow hosts would collect ssh processes.
         if (_metricsLoading || !IsVisible || _metricsCheck.IsChecked != true || string.IsNullOrWhiteSpace(_hostSpec)) return;
+        if (!_metrics.CanPoll(_hostSpec))
+        {
+            ShowMetricsStopped();
+            return;
+        }
         _metricsLoading = true;
         var hostSpec = _hostSpec;
         try
         {
-            var output = await SftpService.RunRemoteAsync(hostSpec, "nproc; cat /proc/loadavg; free -m");
-            if (_hostSpec != hostSpec) return;
+            var output = await SftpService.RunRemoteAsync(hostSpec, SftpMetricsPolicy.Command);
+            var supported = _metrics.Accept(hostSpec, output);
+            if (_hostSpec != hostSpec)
+            {
+                return;
+            }
+            if (!supported)
+            {
+                ShowMetricsStopped();
+                return;
+            }
             var (cpuPct, loadText, memUsed, memTotal) = SftpService.ParseMetrics(output);
             var barMaxWidth = _cpuBarFill.Parent is Border track && track.Bounds.Width > 20 ? track.Bounds.Width : 120.0;
             _cpuBarFill.Width = Math.Max(4, barMaxWidth * cpuPct / 100.0);
@@ -606,7 +768,15 @@ internal sealed partial class SftpSidebarPanel : UserControl
         }
         catch (Exception ex)
         {
-            if (_hostSpec == hostSpec) _cpuValueText.Text = ex.Message;
+            _metrics.Fail(hostSpec);
+            if (_hostSpec == hostSpec)
+            {
+                _cpuValueText.Text = ex.Message;
+                if (!_metrics.CanPoll(hostSpec))
+                {
+                    ShowMetricsStopped();
+                }
+            }
         }
         finally { _metricsLoading = false; }
     }

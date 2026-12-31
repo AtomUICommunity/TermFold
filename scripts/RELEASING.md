@@ -1,8 +1,10 @@
 # TermFold 发布与更新
 
-版本唯一来源为根目录 `version.json`。正式版本使用 `X.Y.Z`，预览版本使用 `X.Y.Z-preview.N`；提交的 tag 必须逐字等于 `v` 加版本号。`Directory.Build.props` 将其写入程序集版本信息，不依赖 git describe。PR 在 Windows、Ubuntu 24.04、macOS（arm64 与 x64）执行构建、Data Verification、Session Smoke 与自包含发布，并在 Arch、Fedora、Debian、AlmaLinux 容器内复用同一份 linux-x64 产物跑 Data Verification 与 Session Smoke。
+版本唯一来源为根目录 `version.json`。正式版本使用 `X.Y.Z`，预览版本使用 `X.Y.Z-preview.N`；提交的 tag 必须逐字等于 `v` 加版本号。`Directory.Build.props` 将其写入程序集版本信息，不依赖 git describe。PR 在 Windows、Ubuntu 24.04、macOS（arm64）执行构建、Data Verification、Session Smoke 与自包含发布，并在 Arch、Fedora、Debian、AlmaLinux 容器内复用同一份 linux-x64 产物跑 Data Verification 与 Session Smoke。
 
-在审阅并提交版本变更后，维护者自行推送版本 tag，即触发 `release.yml`。工作流构建 Windows x64 单文件安装器（`TermFold.Setup`）、Linux x64 的 deb/rpm/pacman(`.pkg.tar.zst`)/tar.gz、macOS 的 `.app`+`.dmg`+tar.gz（arm64 与 x64），每个包附带 SHA256；版本发布包含全部安装产物以及 JSON 清单。当前矩阵发布 x64 与 osx-arm64，脚本保留 arm64 参数以供原生 ARM runner 扩展。
+在审阅并提交版本变更后，维护者自行推送版本 tag，即触发 `release.yml`。工作流构建 Windows x64 单文件安装器（`TermFold.Setup`）、Linux x64 的 deb/rpm/pacman(`.pkg.tar.zst`)/tar.gz、macOS 的 `.app`+`.dmg`+tar.gz（仅 arm64，构建失败时不阻塞发布，也不进入更新清单），每个包附带 SHA256；版本发布包含全部安装产物以及 JSON 清单。当前矩阵发布 x64 与 osx-arm64，脚本保留 arm64 参数以供原生 ARM runner 扩展。
+
+发布流程会先完整运行一次 `ci.yml`，任何检查失败都不会产生发布；生成清单前还会用 `check-readme-packages.ps1` 比对 README 平台表与实际产物。推送 tag 前，请在同一台电脑上运行 `./scripts/measure-baseline.ps1 -Aot`，与 `docs/performance-baseline.json` 比较：退步超过 20% 时会给出警告，确认后用 `-Update` 更新记录。
 
 ```powershell
 ./scripts/get-version.ps1

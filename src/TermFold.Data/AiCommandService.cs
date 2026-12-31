@@ -280,8 +280,10 @@ public sealed class AiCommandService
 
         using var request = new HttpRequestMessage(HttpMethod.Post, uri);
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        if (!string.IsNullOrWhiteSpace(apiKey))
+        if (!string.IsNullOrWhiteSpace(apiKey) && (uri.Scheme == Uri.UriSchemeHttps || uri.IsLoopback))
+        {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+        }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ApiTimeout);
@@ -315,11 +317,32 @@ public sealed class AiCommandService
         catch (IOException ex) { return new AiCommandResult(AiCommandStatus.Failed, Error: ex.Message); }
     }
 
+    // Imported files never supply a key. Only a path change within the same origin can reuse one.
+    internal static string KeyForImport(AppSettings? local, string? endpoint)
+    {
+        if (local is null || string.IsNullOrWhiteSpace(local.AiApiKey))
+        {
+            return "";
+        }
+        if (string.IsNullOrWhiteSpace(local.AiApiEndpoint) && string.IsNullOrWhiteSpace(endpoint))
+        {
+            return local.AiApiKey;
+        }
+        return Uri.TryCreate(local.AiApiEndpoint?.Trim(), UriKind.Absolute, out var previous)
+            && Uri.TryCreate(endpoint?.Trim(), UriKind.Absolute, out var next)
+            && next.Scheme is "https" or "http"
+            && previous.Scheme == next.Scheme && previous.Port == next.Port
+            && string.Equals(previous.IdnHost, next.IdnHost, StringComparison.OrdinalIgnoreCase)
+            ? local.AiApiKey : "";
+    }
+
     private string ResolveApiKey(string? configured, string endpoint)
     {
         if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
-        if (!Uri.TryCreate(endpoint?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(endpoint?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort)
+        {
             return "";
+        }
         string? envName = uri.Host.ToLowerInvariant() switch
         {
             "api.openai.com" => "OPENAI_API_KEY",

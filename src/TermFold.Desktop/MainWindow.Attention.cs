@@ -24,6 +24,10 @@ public partial class MainWindow
         var title = DisplayPaneTitle(session);
         var newNotice = SessionPolicies.HasNewMessage(prev, session);
         var notification = SessionPolicies.Notification(prev, session);
+        if (notification is not null || session.AttentionAt != prev.AttentionAt || session.CreatedAt != prev.CreatedAt)
+        {
+            _attention.Changed(session.Id);
+        }
         if (notification == AgentStates.Blocked)
         {
             if (isBackground) _unreadSessions[session.Id] = AgentStates.Blocked;
@@ -62,7 +66,7 @@ public partial class MainWindow
         if (session.DetectedUrl is { Length: > 0 } url && !string.Equals(url, prev.DetectedUrl, StringComparison.Ordinal)
             && IsSafeExternalUrl(url, out _))
         {
-            Notice(Localization.Strings.F("Trigger.UrlFound", url), Localization.Strings.T("Trigger.OpenUrl"), () =>
+            Notice(() => Localization.Strings.F("Trigger.UrlFound", url), () => Localization.Strings.T("Trigger.OpenUrl"), () =>
             {
                 OpenExternalUrl(url);
                 return Task.CompletedTask;
@@ -147,7 +151,6 @@ public partial class MainWindow
     {
         if (_lastNotifiedSessionId is { } id && _sessions.FirstOrDefault(s => s.Id == id) is { } session)
         {
-            _attention.Acknowledge(id);
             _ = Guard(() => JumpToSessionAsync(session));
         }
     }
@@ -159,18 +162,20 @@ public partial class MainWindow
     private async Task JumpToNextAttentionAsync()
     {
         var current = _layout.SelectedSessionId;
-        var candidates = NextAttentionOrder(_sessions, _unreadSessions, current);
-        if (candidates.FirstOrDefault() is not { } next)
+        if (_attention.Next(_sessions, _unreadSessions, current) is not { } next)
         {
             Notice(Localization.Strings.T("Notice.NothingWaiting"));
             return;
         }
-        _attention.Acknowledge(next.Id);
         await JumpToSessionAsync(next);
+        if (_layout.SelectedSessionId == next.Id && _paneBorders.ContainsKey(next.Id))
+        {
+            _attention.Visited(next.Id);
+        }
     }
 
     internal static IReadOnlyList<SessionInfo> NextAttentionOrder(IReadOnlyList<SessionInfo> sessions,
-        IReadOnlyDictionary<string, string> unread, string? current)
+        IReadOnlyDictionary<string, string> unread, string? current, bool includeCurrent = false)
     {
         var running = sessions.Where(s => s.State == SessionStates.Running).ToList();
         var blocked = running.Where(s => s.AgentState == AgentStates.Blocked)
@@ -180,15 +185,17 @@ public partial class MainWindow
         var waiting = running.Where(s => s.AgentState != AgentStates.Blocked && unread.ContainsKey(s.Id))
             .OrderBy(s => unread[s.Id] == AgentStates.Blocked ? 0 : 1).ThenBy(s => s.Id, StringComparer.Ordinal);
         var order = blocked.Concat(failedExited).Concat(waiting).ToList();
-        // Skip the terminal already shown, so pressing again moves on to the next one.
-        if (order.Count > 1) order.RemoveAll(s => s.Id == current);
-        return order;
+        var cursor = order.FindIndex(s => s.Id == current);
+        if (cursor < 0 || order.Count < 2)
+        {
+            return order;
+        }
+        return order.Skip(cursor + 1).Concat(order.Take(cursor + (includeCurrent ? 1 : 0))).ToList();
     }
 
     internal async Task ActivateSessionFromNotificationAsync(string sessionId)
     {
         if (_sessions.FirstOrDefault(s => s.Id == sessionId) is not { } session) return;
-        _attention.Acknowledge(sessionId);
         await Guard(() => JumpToSessionAsync(session));
     }
 

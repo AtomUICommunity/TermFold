@@ -37,6 +37,8 @@ public sealed class PipePtyConnection : IPtyConnection
     public string SessionId { get; }
     public long ReplayStart { get; }
     public long ReplayEnd { get; }
+    /// <summary>Position in the session's output up to which it has been received: unchanged means nothing was printed.</summary>
+    public long ReceivedOffset => Volatile.Read(ref _expectedOffset);
     public Exception? ConnectionError { get; private set; }
     public int Pid { get; }
     public bool SupportsCancellableRead => true;
@@ -193,6 +195,13 @@ public sealed class PipePtyConnection : IPtyConnection
         finally { _pending.TryRemove(id, out _); }
     }
 
+    /// <summary>
+    /// Writes input and waits until the host has passed it to the terminal; throws when the terminal refused it.
+    /// For pastes and commands. Single keys go through <see cref="WriterStream"/>, which does not wait.
+    /// </summary>
+    public Task WriteConfirmedAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default) =>
+        ((InputStream)WriterStream).WriteConfirmedAsync(data, cancellationToken);
+
     public bool WaitForExit(int milliseconds)
     {
         if (milliseconds < -1) throw new ArgumentOutOfRangeException(nameof(milliseconds));
@@ -262,17 +271,25 @@ public sealed class PipePtyConnection : IPtyConnection
         public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public Task WriteConfirmedAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken) =>
+            WriteAsync(buffer, confirmed: true, cancellationToken);
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (connection.IsReplaying && IsTerminalQueryReply(buffer.Span))
                 return;
+            await WriteAsync(buffer, confirmed: false, cancellationToken).ConfigureAwait(false);
+        }
+        private async Task WriteAsync(ReadOnlyMemory<byte> buffer, bool confirmed, CancellationToken cancellationToken)
+        {
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 while (!buffer.IsEmpty)
                 {
                     var count = Math.Min(buffer.Length, 64 * 1024);
-                    await connection.SendAsync("input", new InputRequest(buffer[..count].ToArray()), cancellationToken).ConfigureAwait(false);
+                    var input = new InputRequest(buffer[..count].ToArray());
+                    await (confirmed ? connection.RequestAsync("input", input, cancellationToken) : connection.SendAsync("input", input, cancellationToken))
+                        .ConfigureAwait(false);
                     buffer = buffer[count..];
                 }
             }

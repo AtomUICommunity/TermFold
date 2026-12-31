@@ -25,7 +25,7 @@ public sealed partial class MainWindow
             if (!host.SupportsConfirmedShutdown)
             {
                 _pendingHostUpdate = false;
-                Notice(Localization.Strings.T("Recovery.LegacyShutdown"), true);
+                Notice(() => Localization.Strings.T("Recovery.LegacyShutdown"), true);
                 return;
             }
             var current = typeof(MainWindow).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         catch (TermFold.Sessions.SessionException ex) when (ex.Code == ErrorCodes.LegacyShutdown)
         {
             _pendingHostUpdate = false;
-            Notice(Localization.Strings.T("Recovery.LegacyShutdown"), true);
+            Notice(() => Localization.Strings.T("Recovery.LegacyShutdown"), true);
             return;
         }
         finally { _refreshGate.Release(); }
@@ -85,7 +85,7 @@ public sealed partial class MainWindow
 
     private async Task HandleRestoredSessionsAsync()
     {
-        var restored = _sessions.Where(s => s.RestoredFromState && s.State == SessionStates.Exited && _restorationHandled.Add(s.Id)).ToArray();
+        var restored = _sessions.Where(s => s.CanRecover && _restorationHandled.Add(s.Id)).ToArray();
         if (restored.Length == 0) return;
         foreach (var session in restored) ReleaseTerminal(session.Id);
         _workspaceKey = "";
@@ -93,14 +93,14 @@ public sealed partial class MainWindow
         {
             foreach (var session in restored)
             {
-                try { await RestartSessionCoreAsync(session.Id, resume: AgentResume.CanResume(session)); }
+                try { await RestartSessionCoreAsync(session, resume: AgentResume.CanResume(session)); }
                 catch (Exception ex) { ShowError(ex); }
             }
             _sessions = await ListWindowSessionsAsync();
         }
         else if (_settings.RestoreOnHostRestart == "ask")
-            Notice(Localization.Strings.F("Recovery.RestoredNotice", restored.Length), Localization.Strings.T("Recovery.RestoreAllBtn"),
-                () => RestoreAllAsync(restored.Select(s => s.Id).ToArray()));
+            Notice(() => Localization.Strings.F("Recovery.RestoredNotice", restored.Length), () => Localization.Strings.T("Recovery.RestoreAllBtn"),
+                () => RestoreAllAsync(restored.Select(s => s.Id).ToArray()), persist: true);
     }
 
     /// <summary>Starts every listed terminal again, resuming the agent conversations that can be resumed.</summary>
@@ -112,8 +112,8 @@ public sealed partial class MainWindow
         {
             foreach (var id in ids)
             {
-                if (_sessions.FirstOrDefault(s => s.Id == id) is not { State: SessionStates.Exited } session) continue;
-                try { await RestartSessionCoreAsync(id, resume: AgentResume.CanResume(session)); }
+                if (_sessions.FirstOrDefault(s => s.Id == id) is not { CanRecover: true } session) continue;
+                try { await RestartSessionCoreAsync(session, resume: AgentResume.CanResume(session)); }
                 catch (Exception ex) { ShowError(ex); }
             }
             _sessions = await ListWindowSessionsAsync();
@@ -122,16 +122,27 @@ public sealed partial class MainWindow
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
 
-    private async Task RestartSessionCoreAsync(string id, bool resume = false)
+    private async Task RestartSessionCoreAsync(SessionInfo target, bool resume = false)
     {
-        var target = _sessions.FirstOrDefault(s => s.Id == id);
-        if (resume && target is not null && !AgentResume.CanResume(target))
+        var id = target.Id;
+        await VerifyRegionForLaunchAsync(target.Launch);
+        if (resume && !AgentResume.CanResume(target))
         {
             Notice(Localization.Strings.T("Recovery.NoResumeFallback"));
             resume = false;
         }
-        var restarted = await _client.RestartAsync(id, resume ? "resume" : "original");
-        ApplyRestart(id, restarted);
+        try
+        {
+            var restarted = await _client.RestartAsync(id, resume ? "resume" : "original",
+                expected: new RunningProcess(id, target.Pid, target.CreatedAt));
+            ApplyRestart(id, restarted);
+        }
+        catch (TermFold.Sessions.SessionException ex) when (ex.Code == ErrorCodes.SessionChanged)
+        {
+            _sessions = await ListWindowSessionsAsync();
+            _workspaceKey = "";
+            Notice(() => Localization.Strings.T("Recovery.TasksChanged"), true);
+        }
     }
 
     private void ApplyRestart(string id, SessionInfo restarted)
@@ -145,13 +156,17 @@ public sealed partial class MainWindow
 
     private async Task RestartSessionAsync(string id, bool resume = false)
     {
-        if (_sessions.Any(s => s.Id == id && s.State == SessionStates.Running)
+        if (_sessions.FirstOrDefault(s => s.Id == id) is not { } target)
+        {
+            return;
+        }
+        if (target.State == SessionStates.Running
             && !await ConfirmAsync(Localization.Strings.T(resume ? "Recovery.ResumeTitle" : "Recovery.RestartTitle"), Localization.Strings.T(resume ? "Recovery.ResumeConfirm" : "Recovery.RestartConfirm"))) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
         {
-            await RestartSessionCoreAsync(id, resume);
+            await RestartSessionCoreAsync(target, resume);
             RenderNavigation(); await RenderWorkspaceAsync();
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
@@ -159,13 +174,17 @@ public sealed partial class MainWindow
     private async Task RestartWorkspaceAsync(WorkspacePaneState workspace)
     {
         var ids = PaneLayout.SessionIds(workspace.Panes).ToArray();
-        if (ids.Any(id => _sessions.Any(s => s.Id == id && s.State == SessionStates.Running))
+        var targets = _sessions.Where(s => ids.Contains(s.Id)).ToArray();
+        if (targets.Any(s => s.State == SessionStates.Running)
             && !await ConfirmAsync(Localization.Strings.T("Recovery.RestartAllTitle"), Localization.Strings.T("Recovery.RestartAllConfirm"))) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
         {
-            foreach (var id in ids) await RestartSessionCoreAsync(id);
+            foreach (var target in targets)
+            {
+                await RestartSessionCoreAsync(target);
+            }
             RenderNavigation(); await RenderWorkspaceAsync();
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
@@ -192,7 +211,7 @@ public sealed partial class MainWindow
         var skip = dialog.Check(Localization.Strings.T("Recovery.CloseRunningDontAsk"), false);
         dialog.Actions(() =>
         {
-            if (skip.IsChecked == true) { _settings.ConfirmCloseRunningSessions = false; _store.SaveSettings(_settings); }
+            if (skip.IsChecked == true) { _settings.ConfirmCloseRunningSessions = false; SaveSettings(); }
             return Task.CompletedTask;
         }, Localization.Strings.T("Recovery.CloseRunningBtn"));
         return await dialog.ShowDialog<bool>(this);

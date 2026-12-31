@@ -17,7 +17,7 @@ internal sealed class UpdateSettings
     }
     public void Save()
     {
-        if (Channel is not ("stable" or "preview")) throw new ArgumentException("未知更新通道。");
+        if (Channel is not ("stable" or "preview")) throw new UpdateException(UpdateErrorCodes.UnknownChannel, "Unknown update channel.");
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
         var temp = SettingsPath + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(this, UpdateJsonContext.Default.UpdateSettings));

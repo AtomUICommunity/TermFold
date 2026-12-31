@@ -327,6 +327,7 @@ public sealed partial class MainWindow
         var aiModel = terminalTab.Text(T("Settings.AiModel"), _settings.AiModel, T("Settings.AiModelHint"));
         var errorExplainCommand = terminalTab.Text(T("Settings.ErrorExplainCommand"), _settings.ErrorExplainCommand, T("Settings.ErrorExplainHint"));
         terminalTab.Note(T("Settings.AiNote"));
+        terminalTab.Note(T("Settings.AiEndpointWarning"));
         CheckBox hideSinglePaneHeader = null!;
         // One click to the look of a Windows Terminal profile on its defaults: Cascadia Mono at 12pt (16px), the
         // font's own line height, Campbell on #0C0C0C, WT's 8px padding and no pane header over a lone pane.
@@ -442,7 +443,8 @@ public sealed partial class MainWindow
         advancedTab.Action(T("Settings.Action.About"), T("Settings.Btn.View"), () => { d.Close(true); AboutClick(this, new RoutedEventArgs()); });
         // Settings apply as they are edited (see FormDialog.LiveActions): every apply below is cheap now
         // that surfaces recolour their brushes in place, and font changes are debounced with the rest.
-        d.LiveActions(async () =>
+        var form = SettingsMerge.Clone(_settings);
+        d.LiveActions(() =>
         {
             if (size.Value is not { } rawSize || rawSize < 9 || rawSize > 32) { throw new ArgumentException(Localization.Strings.T("Settings.FontSizeErr")); }
             if (lineHeight.Value is not { } rawLineHeight || rawLineHeight < 0.8m || rawLineHeight > 2.5m) { throw new ArgumentException(Localization.Strings.T("Settings.LineHeightErr")); }
@@ -453,11 +455,9 @@ public sealed partial class MainWindow
             var bg = (terminalBackground.Text ?? "theme").Trim();
             if(bg.Equals("theme",StringComparison.OrdinalIgnoreCase)) bg = "theme";
             if(bg != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(bg,@"^#[0-9A-Fa-f]{6}$")) { throw new ArgumentException(Localization.Strings.T("Settings.BgErr")); }
-            // Clone the current settings so fields this dialog does not edit (shortcuts, sidebar
-            // width/collapsed, and future additions) survive a save instead of being reset.
-            var updated = System.Text.Json.JsonSerializer.Deserialize(
-                System.Text.Json.JsonSerializer.Serialize(_settings, DesktopJsonContext.Instance.AppSettings),
-                DesktopJsonContext.Instance.AppSettings)!;
+            // Start from the form as last applied: only what the user changes in it is stored, so fields another
+            // window or a shortcut changed meanwhile survive.
+            var updated = SettingsMerge.Clone(form);
             updated.Language = Localization.Strings.Codes[Math.Clamp(language.SelectedIndex, 0, Localization.Strings.Codes.Count - 1)];
             updated.Theme = theme.SelectedIndex == 1 ? "light" : "dark";
             updated.ColorTheme = ColorThemes.Ids[Math.Clamp(colorTheme.SelectedIndex, 0, ColorThemes.Ids.Count - 1)];
@@ -516,131 +516,190 @@ public sealed partial class MainWindow
             updated.InAppWorkspaceNotices = inAppNotices.IsChecked == true;
             updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
             // Live apply runs on every reported change, and controls also report re-templating after a
-            // theme switch: a form equal to what is saved is not a change and costs nothing.
-            if (System.Text.Json.JsonSerializer.Serialize(updated, DesktopJsonContext.Instance.AppSettings)
-                == System.Text.Json.JsonSerializer.Serialize(_settings, DesktopJsonContext.Instance.AppSettings))
-                return;
-            var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase)
-                || _settings.EnableAnimations != updated.EnableAnimations;
-            var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
-            var headerActionsChanged = _settings.ShowPaneHeaderActions != updated.ShowPaneHeaderActions
-                || _settings.HideSinglePaneHeader != updated.HideSinglePaneHeader;
-            var fontChanged = !string.Equals(_settings.FontFamily, updated.FontFamily, StringComparison.Ordinal)
-                || !string.Equals(_settings.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
-                || !string.Equals(_settings.SymbolFontFamily, updated.SymbolFontFamily, StringComparison.Ordinal)
-                || Math.Abs(_settings.FontSize - updated.FontSize) > 0.01
-                || Math.Abs(_settings.TerminalPadding - updated.TerminalPadding) > 0.01
-                || Math.Abs(NormalizeLineHeight(_settings.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
-                || _settings.CursorBlink != updated.CursorBlink;
-            var terminalOptionsChanged = _settings.ScrollbackLines != updated.ScrollbackLines
-                || _settings.TerminalLigatures != updated.TerminalLigatures
-                || !string.Equals(_settings.CursorStyle, updated.CursorStyle, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(_settings.CursorColor, updated.CursorColor, StringComparison.OrdinalIgnoreCase)
-                || _settings.ShowPromptGutter != updated.ShowPromptGutter;
-            var imagesChanged = _settings.EnableTerminalImages != updated.EnableTerminalImages;
-            var hostFlagsChanged = _settings.ReplayEnabled != updated.ReplayEnabled || _settings.LogEnabled != updated.LogEnabled
-                || _settings.PersistScrollback != updated.PersistScrollback;
-            var renderingChanged = _settings.LowMemoryRendering != updated.LowMemoryRendering;
-            var saveWatch = System.Diagnostics.Stopwatch.StartNew();
-            _store.SaveSettings(updated); _settings = updated;
-            TrimHiddenTerminals(PaneLayout.SessionIds(_layout.Panes).ToHashSet());
-            Serilog.Log.Debug("perf settings.store {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
-            _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled, updated.PersistScrollback);
-            // Replay and logging are read by the host when it starts: say so at the moment it matters,
-            // with the restart one click away, instead of only in the option's label.
-            if (hostFlagsChanged)
-                Notice(Localization.Strings.T("Settings.HostRestartNeeded"), Localization.Strings.T("Settings.RestartHostNow"), RestartIdleHostAsync);
-            // Terminals run in the host, so reopening the window loses nothing; the notice says when it applies.
-            if (renderingChanged)
-                Notice(Localization.Strings.T(updated.LowMemoryRendering == Program.SoftwareRendering
-                    ? "Settings.LowMemoryRenderingCurrent" : "Settings.LowMemoryRenderingRestart"));
-            if (fontChanged || terminalOptionsChanged || imagesChanged)
+            // theme switch: a form equal to the last applied one is not a change and costs nothing.
+            if (SettingsMerge.Same(form, updated))
             {
-                var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
-                var themeCursor = BuildTerminalTheme().Cursor;
-                foreach (var (sessionId, term) in _terminals)
-                {
-                    if (fontChanged)
-                    {
-                        term.FontFamily = family;
-                        term.FontSize = updated.FontSize;
-                        term.LineHeight = updated.TerminalLineHeight;
-                        term.Padding = TerminalPaddingThickness(updated.TerminalPadding);
-                        term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
-                    }
-                    if (terminalOptionsChanged)
-                    {
-                        term.BufferSize = TerminalAppearanceSettings.ClampScrollbackLines(updated.ScrollbackLines);
-                        term.Ligatures = updated.TerminalLigatures;
-                        term.CursorStyle = TerminalAppearanceSettings.ParseCursorStyle(updated.CursorStyle);
-                        term.CursorColor = TerminalAppearanceSettings.ResolveCursorColor(updated.CursorColor, themeCursor);
-                        term.GutterWidth = updated.ShowPromptGutter ? 4 : 0;
-                    }
-                    if (imagesChanged) term.EnableImages = updated.EnableTerminalImages;
-                }
-                Serilog.Log.Debug("perf settings.font {Ms}ms terminals={Count}", saveWatch.ElapsedMilliseconds, _terminals.Count); saveWatch.Restart();
+                return Task.CompletedTask;
             }
-            if (languageChanged)
-            {
-                Localization.Strings.SetLanguage(updated.Language, Application.Current);
-                this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.RefreshLocalization();
-                this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.RefreshLocalization();
-                this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl")?.RefreshLocalization();
-                UpdateUpdateChip();
-                ApplySidebarState();
-                RebuildTray();
-                _workspaceKey = "";
-                _ = RenderWorkspaceAsync();
-            }
-            else if (headerActionsChanged)
-            {
-                _ = RenderWorkspaceAsync();
-            }
-            RefreshShortcuts();
-            if (OperatingSystem.IsWindows() && _globalHotkey is not null && !_globalHotkey.Apply(updated.GlobalHotkey))
-                Notice(Localization.Strings.T("Settings.GlobalHotkeyFailed"), error: true);
-            if (themeChanged) _ = ApplyThemeAsync();
-            else { _backdropSignature = ""; ApplySurfaceAppearance(); }
-            Serilog.Log.Debug("perf settings.apply {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
-            RenderNavigation();
-            Serilog.Log.Debug("perf settings.navigation {Ms}ms", saveWatch.ElapsedMilliseconds);
-            // Only the language shows in Git status text; any other change would run git for nothing.
-            if (languageChanged) _ = RefreshGitStatusAsync(force: true);
-            await Task.CompletedTask;
-        }, () =>
-        {
-            // Reset only the editor to defaults; projects, tools and sessions are untouched.
-            language.SelectedIndex = Localization.Strings.IndexOf(Localization.Strings.DefaultLanguage);
-            colorTheme.SelectedIndex = ColorThemes.IndexOf(ColorThemes.DefaultId);
-            theme.SelectedIndex = 0;
-            var defaultShellId = OperatingSystem.IsWindows() ? "powershell" : "bash";
-            shell.SelectedIndex = Math.Max(0, shellChoices.FindIndex(c => string.Equals(c.Id, defaultShellId, StringComparison.OrdinalIgnoreCase)));
-            font.SelectedIndex = Math.Max(0, fontChoices.ToList().FindIndex(x => string.Equals(x, PlatformMonospaceFont(), StringComparison.OrdinalIgnoreCase)));
-            cjkFont.SelectedIndex = 0;
-            size.Value = 14m; lineHeight.Value = 1.00m; cursorBlink.IsChecked = true; showPaneHeaderActions.IsChecked = true; hideSinglePaneHeader.IsChecked = false; copyOnSelect.IsChecked = false;
-            scrollbackLines.Value = 10000m; ligatures.IsChecked = false; cursorStyle.SelectedIndex = 0; cursorColor.Text = "";
-            confirmMultiLinePaste.IsChecked = true; showPromptGutter.IsChecked = true; enableImages.IsChecked = true;
-            aiApiEndpoint.Text = ""; aiApiKey.Text = ""; aiModel.Text = "";
-            errorExplainCommand.Text = "";
-            terminalColorScheme.SelectedIndex = 0;
-            terminalBackground.Text = "theme"; terminalOpacity.Value = 100m;
-            bgImage.Text = ""; bgImageOpacity.Value = 20m;
-            backdrop.SelectedIndex = Math.Max(0, Array.IndexOf(backdropModes, "transparent"));
-            if (globalHotkey is not null) globalHotkey.SelectedIndex = 0;
-            tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 1;
-            confirmClose.IsChecked = true; sidebarTerminals.IsChecked = false;
-            replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = ""; playSound.IsChecked = false;
+            var before = form;
+            SaveSettingsEdit(before, updated);
+            form = updated;
             return Task.CompletedTask;
-        });
+        }, page => ResetSettingsPageAsync(d, page), SettingsResets.ContainsKey);
         return d;
+    }
+
+    /// <summary>
+    /// What each page of the settings resets, by page index. The AI access, the proxy and the variables hold
+    /// credentials: no reset touches them, and a page with nothing else to reset has no entry.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<int, Action<AppSettings, AppSettings>> SettingsResets = new Dictionary<int, Action<AppSettings, AppSettings>>
+    {
+        [0] = (now, defaults) =>
+        {
+            now.Language = defaults.Language; now.Theme = defaults.Theme; now.ColorTheme = defaults.ColorTheme;
+            now.CloseToTray = defaults.CloseToTray; now.GlobalHotkey = defaults.GlobalHotkey;
+        },
+        [1] = (now, defaults) =>
+        {
+            now.TerminalBackgroundOpacity = defaults.TerminalBackgroundOpacity; now.BackdropMaterial = defaults.BackdropMaterial;
+            now.EnableAnimations = defaults.EnableAnimations; now.TerminalBackgroundImage = defaults.TerminalBackgroundImage;
+            now.TerminalBackgroundImageOpacity = defaults.TerminalBackgroundImageOpacity; now.LowMemoryRendering = defaults.LowMemoryRendering;
+        },
+        [2] = (now, defaults) =>
+        {
+            now.DefaultShell = defaults.DefaultShell; now.FontFamily = PlatformMonospaceFont(); now.CjkFontFamily = defaults.CjkFontFamily;
+            now.SymbolFontFamily = defaults.SymbolFontFamily; now.FontSize = defaults.FontSize; now.TerminalLineHeight = defaults.TerminalLineHeight;
+            now.TerminalPadding = defaults.TerminalPadding; now.TerminalColorScheme = defaults.TerminalColorScheme;
+            now.TerminalBackground = defaults.TerminalBackground; now.CursorBlink = defaults.CursorBlink; now.CopyOnSelect = defaults.CopyOnSelect;
+            now.ScrollbackLines = defaults.ScrollbackLines; now.KeptWorkspaces = defaults.KeptWorkspaces; now.TerminalLigatures = defaults.TerminalLigatures;
+            now.CursorStyle = defaults.CursorStyle; now.CursorColor = defaults.CursorColor; now.ConfirmMultiLinePaste = defaults.ConfirmMultiLinePaste;
+            now.ShowPromptGutter = defaults.ShowPromptGutter; now.EnableTerminalImages = defaults.EnableTerminalImages;
+        },
+        [3] = (now, defaults) =>
+        {
+            now.ShowPaneHeaderActions = defaults.ShowPaneHeaderActions; now.HideSinglePaneHeader = defaults.HideSinglePaneHeader;
+            now.ShowSidebarTerminals = defaults.ShowSidebarTerminals; now.WorkspaceStrip = defaults.WorkspaceStrip;
+            now.WorkspaceSwitcher = defaults.WorkspaceSwitcher; now.WorkspaceSwitcherAcrossProjects = defaults.WorkspaceSwitcherAcrossProjects;
+        },
+        [4] = (now, defaults) =>
+        {
+            now.InAppWorkspaceNotices = defaults.InAppWorkspaceNotices; now.SystemNotifications = defaults.SystemNotifications;
+            now.FlashTaskbarOnAttention = defaults.FlashTaskbarOnAttention; now.PlaySoundOnAttention = defaults.PlaySoundOnAttention;
+        },
+        [5] = (now, defaults) =>
+        {
+            now.RestoreOnHostRestart = defaults.RestoreOnHostRestart; now.CloseOnExit = defaults.CloseOnExit;
+            now.ConfirmCloseRunningSessions = defaults.ConfirmCloseRunningSessions; now.PersistScrollback = defaults.PersistScrollback;
+            now.ReplayEnabled = defaults.ReplayEnabled; now.LogEnabled = defaults.LogEnabled;
+        }
+    };
+
+    private async Task ResetSettingsPageAsync(FormDialog dialog, int page)
+    {
+        if (!SettingsResets.TryGetValue(page, out var reset)
+            || !await ConfirmAsync(Localization.Strings.T("Settings.ResetPage"), Localization.Strings.T("Settings.ResetPageConfirm"), dialog))
+        {
+            return;
+        }
+        FlushPendingSettings();
+        var before = SettingsMerge.Clone(_settings);
+        var after = SettingsMerge.Clone(_settings);
+        reset(after, new AppSettings());
+        // The form shows the old values: open it again on the same page rather than set every field by hand.
+        dialog.Close(true);
+        SaveSettingsEdit(before, after);
+        Notice(() => Localization.Strings.T("Settings.ResetPageDone"), () => Localization.Strings.T("Common.Undo"), () =>
+        {
+            SaveSettingsEdit(after, before);
+            return Task.CompletedTask;
+        }, persist: true);
+        await CreateSettingsDialog(page).ShowDialog<bool>(this);
+    }
+
+    /// <summary>Brings the running window in line with settings that changed here, in another window or by an import.</summary>
+    /// <param name="editedHere">False for a change made in another window, which shows its own notices.</param>
+    private void ApplySettingsChange(AppSettings previous, AppSettings updated, bool editedHere)
+    {
+        var themeChanged = !string.Equals(previous.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(previous.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase)
+            || previous.EnableAnimations != updated.EnableAnimations;
+        var languageChanged = !string.Equals(previous.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
+        var headerActionsChanged = previous.ShowPaneHeaderActions != updated.ShowPaneHeaderActions
+            || previous.HideSinglePaneHeader != updated.HideSinglePaneHeader;
+        var fontChanged = !string.Equals(previous.FontFamily, updated.FontFamily, StringComparison.Ordinal)
+            || !string.Equals(previous.CjkFontFamily, updated.CjkFontFamily, StringComparison.Ordinal)
+            || !string.Equals(previous.SymbolFontFamily, updated.SymbolFontFamily, StringComparison.Ordinal)
+            || Math.Abs(previous.FontSize - updated.FontSize) > 0.01
+            || Math.Abs(previous.TerminalPadding - updated.TerminalPadding) > 0.01
+            || Math.Abs(NormalizeLineHeight(previous.TerminalLineHeight) - updated.TerminalLineHeight) > 0.001
+            || previous.CursorBlink != updated.CursorBlink;
+        var terminalOptionsChanged = previous.ScrollbackLines != updated.ScrollbackLines
+            || previous.TerminalLigatures != updated.TerminalLigatures
+            || !string.Equals(previous.CursorStyle, updated.CursorStyle, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(previous.CursorColor, updated.CursorColor, StringComparison.OrdinalIgnoreCase)
+            || previous.ShowPromptGutter != updated.ShowPromptGutter;
+        var imagesChanged = previous.EnableTerminalImages != updated.EnableTerminalImages;
+        var hostFlagsChanged = previous.ReplayEnabled != updated.ReplayEnabled || previous.LogEnabled != updated.LogEnabled
+            || previous.PersistScrollback != updated.PersistScrollback;
+        var renderingChanged = previous.LowMemoryRendering != updated.LowMemoryRendering;
+        var saveWatch = System.Diagnostics.Stopwatch.StartNew();
+        TrimHiddenTerminals(PaneLayout.SessionIds(_layout.Panes).ToHashSet());
+        Serilog.Log.Debug("perf settings.store {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
+        _client.UpdateHostFlags(updated.ReplayEnabled, updated.LogEnabled, updated.PersistScrollback);
+        // Replay and logging are read by the host when it starts: say so at the moment it matters,
+        // with the restart one click away, instead of only in the option's label.
+        if (hostFlagsChanged && editedHere)
+            Notice(() => Localization.Strings.T("Settings.HostRestartNeeded"), () => Localization.Strings.T("Settings.RestartHostNow"), RestartIdleHostAsync, persist: true);
+        // Terminals run in the host, so reopening the window loses nothing; the notice says when it applies.
+        if (renderingChanged && editedHere)
+            Notice(Localization.Strings.T(updated.LowMemoryRendering == Program.SoftwareRendering
+                ? "Settings.LowMemoryRenderingCurrent" : "Settings.LowMemoryRenderingRestart"));
+        if (fontChanged || terminalOptionsChanged || imagesChanged)
+        {
+            var family = new Avalonia.Media.FontFamily(EffectiveTerminalFontFamily());
+            var themeCursor = BuildTerminalTheme().Cursor;
+            foreach (var (sessionId, term) in _terminals)
+            {
+                if (fontChanged)
+                {
+                    term.FontFamily = family;
+                    term.FontSize = updated.FontSize;
+                    term.LineHeight = updated.TerminalLineHeight;
+                    term.Padding = TerminalPaddingThickness(updated.TerminalPadding);
+                    term.CursorBlink = updated.CursorBlink && IsActive && sessionId == _layout.SelectedSessionId;
+                }
+                if (terminalOptionsChanged)
+                {
+                    term.BufferSize = TerminalAppearanceSettings.ClampScrollbackLines(updated.ScrollbackLines);
+                    term.Ligatures = updated.TerminalLigatures;
+                    term.CursorStyle = TerminalAppearanceSettings.ParseCursorStyle(updated.CursorStyle);
+                    term.CursorColor = TerminalAppearanceSettings.ResolveCursorColor(updated.CursorColor, themeCursor);
+                    term.GutterWidth = updated.ShowPromptGutter ? 4 : 0;
+                }
+                if (imagesChanged) term.EnableImages = updated.EnableTerminalImages;
+            }
+            Serilog.Log.Debug("perf settings.font {Ms}ms terminals={Count}", saveWatch.ElapsedMilliseconds, _terminals.Count); saveWatch.Restart();
+        }
+        if (languageChanged)
+        {
+            Localization.Strings.SetLanguage(updated.Language, Application.Current);
+            this.FindControl<Controls.TerminalFindBar>("TerminalFindBarControl")?.RefreshLocalization();
+            this.FindControl<Controls.AiCommandBar>("AiCommandBarControl")?.RefreshLocalization();
+            this.FindControl<Controls.GitDiffDrawer>("GitDiffDrawerControl")?.RefreshLocalization();
+            RenderNotice();
+            UpdateUpdateChip();
+            ApplySidebarState();
+            RebuildTray();
+            _workspaceKey = "";
+            _ = RenderWorkspaceAsync();
+        }
+        else if (headerActionsChanged)
+        {
+            _ = RenderWorkspaceAsync();
+        }
+        else if (previous.SidebarCollapsed != updated.SidebarCollapsed || previous.SidebarWidth != updated.SidebarWidth
+            || previous.WorkspaceStrip != updated.WorkspaceStrip)
+        {
+            ApplySidebarState();
+        }
+        RefreshShortcuts();
+        if (OperatingSystem.IsWindows() && _globalHotkey is not null && !_globalHotkey.Apply(updated.GlobalHotkey))
+            Notice(() => Localization.Strings.T("Settings.GlobalHotkeyFailed"), error: true);
+        if (themeChanged) _ = ApplyThemeAsync();
+        else { _backdropSignature = ""; ApplySurfaceAppearance(); }
+        Serilog.Log.Debug("perf settings.apply {Ms}ms", saveWatch.ElapsedMilliseconds); saveWatch.Restart();
+        RenderNavigation();
+        Serilog.Log.Debug("perf settings.navigation {Ms}ms", saveWatch.ElapsedMilliseconds);
+        // Only the language shows in Git status text; any other change would run git for nothing.
+        if (languageChanged) _ = RefreshGitStatusAsync(force: true);
     }
 
     private void PopulateAgentIntegrationTab(FormSection tab)
     {
         string T(string key) => Localization.Strings.T(key);
         tab.Note(T("Settings.AgentsNote"));
-        void AddHookRow(string rowTitle, Func<AgentIntegrationStatus> detect, Action<bool> toggle, Func<string> preview)
+        void AddHookRow(string rowTitle, Func<AgentIntegrationStatus> detect, Action<bool> toggle, Func<AgentHookChange> preview)
         {
             var status = new TextBlock { Classes = { "secondary", "status" }, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             var install = new Button { Content = T("Settings.AgentInstall"), SizeType = AtomUI.CustomizableSizeType.Small };
@@ -655,71 +714,39 @@ public sealed partial class MainWindow
                 install.IsEnabled = !s.IsInstalled;
                 uninstall.IsEnabled = s.IsInstalled;
             }
-            install.Click += (_, _) => { try { toggle(false); } catch (Exception ex) { Notice(ex.Message, true); } Refresh(); };
-            uninstall.Click += (_, _) => { try { toggle(true); } catch (Exception ex) { Notice(ex.Message, true); } Refresh(); };
-            previewButton.Click += (_, _) =>
+            install.Click += (_, _) => { try { toggle(false); } catch (Exception ex) { Notice(() => ex.Message, true); } Refresh(); };
+            uninstall.Click += (_, _) => { try { toggle(true); } catch (Exception ex) { Notice(() => ex.Message, true); } Refresh(); };
+            previewButton.Click += async (_, _) =>
             {
                 try
                 {
-                    var text = preview();
-                    Notice(text.Length > 400 ? text[..400] + "…" : text);
+                    // The file as it would become, not as it is.
+                    var change = preview();
+                    var dialog = new FormDialog($"{rowTitle} · {T("Settings.AgentPreview")}", 720);
+                    dialog.Note(change.Path);
+                    dialog.Text(T("Settings.AgentPreviewAfter"), change.After ?? "", multiline: true).IsReadOnly = true;
+                    dialog.Actions(() => Task.CompletedTask, T("Dialog.Close"));
+                    await dialog.ShowDialog<bool>((TopLevel.GetTopLevel(previewButton) as Window) ?? this);
                 }
-                catch (Exception ex) { Notice(ex.Message, true); }
+                catch (Exception ex) { Notice(() => ex.Message, true); }
             };
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 6, Margin = new Thickness(0, 2, 0, 2) };
             row.Children.Add(status);
             Grid.SetColumn(install, 1); row.Children.Add(install);
             Grid.SetColumn(uninstall, 2); row.Children.Add(uninstall);
             Grid.SetColumn(previewButton, 3); row.Children.Add(previewButton);
-            tab.Add(row);
+            tab.Add(row, rowTitle + " Agent Hook");
             Refresh();
         }
 
-        AddHookRow("Claude Code",
-            () => AgentIntegration.DetectClaude(),
-            uninstall =>
-            {
-                var path = AgentIntegration.ClaudeSettingsPath();
-                AgentIntegration.InstallClaudeHooks(path, uninstall);
-                Notice(T(uninstall ? "Settings.AgentUninstalled" : "Settings.AgentInstalled"));
-            },
-            () => File.Exists(AgentIntegration.ClaudeSettingsPath()) ? File.ReadAllText(AgentIntegration.ClaudeSettingsPath()) : "{}");
-        AddHookRow("Codex",
-            () => AgentIntegration.DetectCodex(),
-            uninstall =>
-            {
-                var path = AgentIntegration.CodexConfigPath();
-                var existing = File.Exists(path) ? File.ReadAllText(path) : "";
-                var lines = existing.Length == 0 ? new List<string>() : existing.Replace("\r\n", "\n").Split('\n').ToList();
-                if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
-                var firstTable = lines.FindIndex(l => l.TrimStart().StartsWith('['));
-                var topLevel = firstTable < 0 ? lines.Count : firstTable;
-                var notifyAt = AgentIntegration.FindNotifyLineIndex(lines, topLevel);
-                if (uninstall)
-                {
-                    if (notifyAt >= 0)
-                    {
-                        var original = AgentIntegration.UnwrapCodexChain(lines[notifyAt]);
-                        if (original is { Count: > 0 }) lines[notifyAt] = AgentIntegration.FormatTomlArray(original);
-                        else lines.RemoveAt(notifyAt);
-                    }
-                }
-                else
-                {
-                    if (notifyAt >= 0)
-                    {
-                        var parsed = AgentIntegration.ParseTomlStringArray(lines[notifyAt]);
-                        lines[notifyAt] = lines[notifyAt].Contains("termfold", StringComparison.OrdinalIgnoreCase)
-                            ? AgentIntegration.CodexNotifyLine
-                            : parsed.Count > 0 ? AgentIntegration.BuildCodexChainLine(parsed) : AgentIntegration.CodexNotifyLine;
-                    }
-                    else lines.Insert(topLevel, AgentIntegration.CodexNotifyLine);
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-                File.WriteAllText(path, string.Join("\n", lines) + "\n", new System.Text.UTF8Encoding(false));
-                Notice(T(uninstall ? "Settings.AgentUninstalled" : "Settings.AgentInstalled"));
-            },
-            () => File.Exists(AgentIntegration.CodexConfigPath()) ? File.ReadAllText(AgentIntegration.CodexConfigPath()) : AgentIntegration.CodexNotifyLine);
+        void AddAgent(string title, string kind, Func<AgentIntegrationStatus> detect) => AddHookRow(title, detect, uninstall =>
+        {
+            AgentHookFiles.Write(AgentHookFiles.Plan(kind, AgentIntegration.PathOf(kind), uninstall));
+            Notice(T(uninstall ? "Settings.AgentUninstalled" : "Settings.AgentInstalled"));
+        }, () => AgentHookFiles.Plan(kind, AgentIntegration.PathOf(kind), detect().IsInstalled));
+        AddAgent("Claude Code", "claude", () => AgentIntegration.DetectClaude());
+        AddAgent("Codex", "codex", () => AgentIntegration.DetectCodex());
+        AddAgent("Gemini CLI", "gemini", () => AgentIntegration.DetectGemini());
         foreach (var preset in TermFoldStore.BuiltInAgentPresets)
         {
             var found = AgentIntegration.IsOnPath(preset.Executable);
@@ -728,7 +755,7 @@ public sealed partial class MainWindow
                 Text = $"{preset.Name} · {T(found ? "Settings.AgentStatus.Installed" : "Settings.AgentStatus.NotInstalled")}",
                 Classes = { "secondary", "status" },
                 Margin = new Thickness(0, 2, 0, 2)
-            });
+            }, preset.Name + " Agent");
         }
     }
 
@@ -925,13 +952,67 @@ public sealed partial class MainWindow
         if (file?.TryGetLocalPath() is not { } path) return;
         try
         {
+            if (!await ConfirmExportAsync(TransferFiles.Review(SettingsSyncService.BuildBundle(_store.LoadSettings())), this))
+            {
+                return;
+            }
             await new SettingsSyncService(_store).ExportToFileAsync(path, _windowClosedCts.Token);
             Notice(Localization.Strings.F("Settings.BundleExported", Path.GetFileName(path)));
         }
         catch (Exception ex)
         {
-            Notice(Localization.Strings.F("Settings.BundleFailed", ex.Message), true);
+            Notice(() => Localization.Strings.F("Settings.BundleFailed", ex.Message), true);
         }
+    }
+
+    /// <summary>Lists the commands, arguments, addresses and variables the file will hold; the user knows which are secret.</summary>
+    private async Task<bool> ConfirmExportAsync(IReadOnlyList<string> lines, Window owner)
+    {
+        if (lines.Count == 0)
+        {
+            return true;
+        }
+        var dialog = new FormDialog(Localization.Strings.T("Transfer.ReviewTitle"), 620);
+        dialog.Note(Localization.Strings.T("Transfer.ReviewNote"));
+        dialog.Text(Localization.Strings.T("Transfer.ReviewList"), string.Join("\n", lines), multiline: true).IsReadOnly = true;
+        dialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Settings.Btn.Export"));
+        return await dialog.ShowDialog<bool>(owner);
+    }
+
+    private static string DescribeImport(ImportPreview preview) =>
+        Localization.Strings.F("Transfer.PreviewFmt", preview.Added, preview.Updated, preview.Removed)
+        + (preview.Changes.Count == 0 ? "" : "\n" + Localization.Strings.F("Transfer.PreviewSettings", preview.Changes.Count, string.Join(", ", preview.Changes)));
+
+    private static string ImportError(Exception ex) => ex is TransferKindException kind
+        ? Localization.Strings.T(kind.Actual == TransferKind.Full ? "Transfer.IsFullExport" : "Transfer.IsSettingsBundle") : ex.Message;
+
+    /// <summary>Puts everything the last import wrote back the way it was.</summary>
+    private async Task UndoImportAsync()
+    {
+        if (_store.RestoreImportBackup())
+        {
+            await ReloadAfterImportAsync();
+            Notice(Localization.Strings.T("Transfer.Restored"));
+        }
+    }
+
+    private async Task ReloadAfterImportAsync()
+    {
+        _catalog.Reload(); _tools = _store.LoadTools().ToList();
+        var stored = _store.LoadSettings();
+        var previous = _settings;
+        _settings = stored;
+        _savedSettings = SettingsMerge.Clone(stored);
+        ApplySettingsChange(previous, stored, editedHere: false);
+        TellOtherWindows(stored);
+        foreach (var window in ((App)Application.Current!).Windows.Where(w => w != this))
+        {
+            window._tools = _store.LoadTools().ToList();
+        }
+        NormalizePanes();
+        _workspaceKey = "";
+        RenderNavigation();
+        await RenderWorkspaceAsync();
     }
 
     internal async Task ImportSettingsBundleAsync()
@@ -945,23 +1026,23 @@ public sealed partial class MainWindow
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
         try
         {
-            await new SettingsSyncService(_store).ImportFromFileAsync(path, overwriteKeybindings: true, _windowClosedCts.Token);
-            _settings = _store.LoadSettings();
-            Localization.Strings.SetLanguage(_settings.Language, Application.Current);
-            RefreshShortcuts();
-            ApplySidebarState();
-            _backdropSignature = "";
-            ApplySurfaceAppearance();
-            RebuildTray();
-            foreach (var terminal in _terminals.Values) terminal.EnableImages = _settings.EnableTerminalImages;
-            _workspaceKey = "";
-            await RenderWorkspaceAsync();
-            RenderNavigation();
-            Notice(Localization.Strings.F("Settings.BundleImported", Path.GetFileName(path)));
+            var hadKey = !string.IsNullOrWhiteSpace(_settings.AiApiKey);
+            FlushPendingSettings();
+            var service = new SettingsSyncService(_store);
+            var preview = await service.PreviewAsync(path, overwriteKeybindings: true, _windowClosedCts.Token);
+            if (!await ConfirmAsync(Localization.Strings.T("Settings.Action.ImportBundle"), DescribeImport(preview)))
+            {
+                return;
+            }
+            await service.ImportFromFileAsync(path, overwriteKeybindings: true, _windowClosedCts.Token);
+            await ReloadAfterImportAsync();
+            var messageKey = hadKey && string.IsNullOrWhiteSpace(_settings.AiApiKey)
+                ? "Settings.BundleImportedKeyCleared" : "Settings.BundleImported";
+            Notice(() => Localization.Strings.F(messageKey, Path.GetFileName(path)), () => Localization.Strings.T("Common.Undo"), UndoImportAsync, persist: true);
         }
         catch (Exception ex)
         {
-            Notice(Localization.Strings.F("Settings.BundleFailed", ex.Message), true);
+            Notice(() => Localization.Strings.F("Settings.BundleFailed", ImportError(ex)), true);
         }
     }
 
@@ -973,7 +1054,7 @@ public sealed partial class MainWindow
         export.Click += async (_,_) => await Guard(async () =>
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = Localization.Strings.T("Transfer.ExportTitle"), SuggestedFileName = "termfold.json", DefaultExtension = "json" });
-            if(file?.TryGetLocalPath() is {} path) { await _store.ExportAsync(path); Notice(Localization.Strings.T("Transfer.Exported")); d.Close(true); }
+            if(file?.TryGetLocalPath() is {} path && await ConfirmExportAsync(TransferFiles.Review(_store.LoadSnapshot()), d)) { await _store.ExportAsync(path); Notice(Localization.Strings.T("Transfer.Exported")); d.Close(true); }
         });
         var import = new Button { Content = Localization.Strings.T("Transfer.Import"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         import.Click += async (_,_) => await Guard(async () =>
@@ -981,23 +1062,24 @@ public sealed partial class MainWindow
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = Localization.Strings.T("Transfer.ImportTitle"), AllowMultiple = false, FileTypeFilter = new[]{ new FilePickerFileType(Localization.Strings.T("Transfer.FilterJson")) { Patterns = new[]{"*.json"} } } });
             if(files.FirstOrDefault()?.TryGetLocalPath() is {} path)
             {
-                await _store.ImportAsync(path);
-                _catalog.Reload(); _tools = _store.LoadTools().ToList();
-                _settings = _store.LoadSettings(); _layout = _store.LoadLayout();
+                try
+                {
+                    var preview = await _store.PreviewImportAsync(path);
+                    if (!await ConfirmAsync(Localization.Strings.T("Transfer.ImportTitle"), DescribeImport(preview), d))
+                    {
+                        return;
+                    }
+                    await _store.ImportAsync(path);
+                }
+                catch (TransferKindException ex)
+                {
+                    Notice(() => ImportError(ex), true);
+                    return;
+                }
                 _sessions = await ListWindowSessionsAsync();
-                if(_layout.SelectedProjectId is null || !_projects.Any(p => p.Id == _layout.SelectedProjectId))
-                    _layout.SelectedProjectId = _projects.FirstOrDefault()?.Id;
-                var projectId = _layout.SelectedProjectId;
-                if(_layout.SelectedSessionId is not null && !_sessions.Any(s => s.Id == _layout.SelectedSessionId && s.ProjectId == projectId))
-                    _layout.SelectedSessionId = null;
-                if(_layout.SecondarySessionId is not null && !_sessions.Any(s => s.Id == _layout.SecondarySessionId && s.ProjectId == projectId && s.Id != _layout.SelectedSessionId))
-                    _layout.SecondarySessionId = null;
-                NormalizePanes();
-                SaveLayout();
-                await ApplyThemeAsync();
-                _workspaceKey = ""; RenderNavigation(); await RenderWorkspaceAsync();
+                await ReloadAfterImportAsync();
                 await RefreshGitStatusAsync(force: true);
-                Notice(Localization.Strings.T("Transfer.Imported")); d.Close(true);
+                Notice(() => Localization.Strings.T("Transfer.Imported"), () => Localization.Strings.T("Common.Undo"), UndoImportAsync, persist: true); d.Close(true);
             }
         });
         d.Add(export); d.Add(import);
@@ -1176,7 +1258,7 @@ public sealed partial class MainWindow
             actions.Add(("scheme:" + capturedScheme, Localization.Strings.F("Palette.SwitchColorScheme", label + activeMark), null, () =>
             {
                 _settings.TerminalColorScheme = capturedScheme;
-                _store.SaveSettings(_settings);
+                SaveSettings();
                 ApplySurfaceAppearance();
                 Notice(Localization.Strings.F("Palette.ColorSchemeApplied", label));
                 return Task.CompletedTask;
@@ -1201,7 +1283,7 @@ public sealed partial class MainWindow
             if (target?.ProjectId is not { } project || !_projects.Any(p => p.Id == project)
                 || (attentionOnly && !PaletteDestination.NeedsAttention(target.State, target.AgentState, target.LastCommandExitCode)))
             {
-                Notice(Localization.Strings.T("Palette.TargetChanged"), true);
+                Notice(() => Localization.Strings.T("Palette.TargetChanged"), true);
                 return;
             }
             await SelectSessionAsync(target);
@@ -1398,8 +1480,9 @@ public sealed partial class MainWindow
         del.Click += (_, _) =>
         {
             if (picker.SelectedIndex <= 0) return;
-            _settings.CommandTemplates.RemoveAt(picker.SelectedIndex - 1);
-            _store.SaveSettings(_settings);
+            var removedId = templates[picker.SelectedIndex - 1].Id;
+            _settings.CommandTemplates.RemoveAll(t => t.Id == removedId);
+            SaveSettings();
             d.Close(true);
         };
         d.Add(del);
@@ -1426,9 +1509,17 @@ public sealed partial class MainWindow
                 Pinned = pinned.IsChecked == true,
                 ShortcutId = (shortcutId.Text ?? "").Trim()
             };
-            if (existing is null) _settings.CommandTemplates.Add(item);
-            else _settings.CommandTemplates[picker.SelectedIndex - 1] = item;
-            _store.SaveSettings(_settings);
+            // Found by id: another window may have changed the list while this dialog was open.
+            var at = _settings.CommandTemplates.FindIndex(t => t.Id == item.Id);
+            if (at < 0)
+            {
+                _settings.CommandTemplates.Add(item);
+            }
+            else
+            {
+                _settings.CommandTemplates[at] = item;
+            }
+            SaveSettings();
             return Task.CompletedTask;
         });
         await d.ShowDialog<bool>(this);
@@ -1485,11 +1576,11 @@ public sealed partial class MainWindow
     {
         var start = new ProcessStartInfo(executable) { WorkingDirectory = Directory.Exists(cwd) ? cwd : Environment.CurrentDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach(var arg in arguments) { start.ArgumentList.Add(arg); }
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("进程启动失败。");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException(Localization.Strings.T("Diagnostics.StartFailed"));
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
         try { await process.WaitForExitAsync(cancellation.Token); }
-        catch(OperationCanceledException) { process.Kill(true); return "检查超时。"; }
+        catch(OperationCanceledException) { process.Kill(true); return Localization.Strings.T("Diagnostics.TimedOut"); }
         var output = (await stdout + "\n" + await stderr).Trim(); return output.Length > 12000 ? output[..12000] + "\n…" : output;
     }
 }

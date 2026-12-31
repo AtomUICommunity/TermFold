@@ -27,8 +27,10 @@ public sealed partial class MainWindow : ISidebarActions
     /// <summary>Gathers what the sidebar shows and updates its rows in place.</summary>
     private void UpdateSidebar(string filter)
     {
-        var visibleIds = WorkspaceLayout.Current(_layout) is { } currentWorkspace
-            ? PaneLayout.SessionIds(currentWorkspace.Panes).ToHashSet(StringComparer.Ordinal)
+        var visibleIds = IsVisible && IsActive && WindowState != WindowState.Minimized
+            ? _paneBorders.Where(p => p.Value.IsEffectivelyVisible && p.Value.Bounds.Width > 0 && p.Value.Bounds.Height > 0
+                && (_zoomedSessionId is null || p.Key == _zoomedSessionId))
+                .Select(p => p.Key).ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
         Sidebar.Update(new SidebarInput
         {
@@ -167,7 +169,6 @@ public sealed partial class MainWindow : ISidebarActions
 
     Task ISidebarActions.OpenAttentionAsync(string sessionId)
     {
-        _attention.Acknowledge(sessionId);
         return _sessions.FirstOrDefault(s => s.Id == sessionId) is { } session ? Guard(() => JumpToSessionAsync(session)) : Task.CompletedTask;
     }
 }
