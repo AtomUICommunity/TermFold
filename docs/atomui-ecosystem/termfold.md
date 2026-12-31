@@ -2,17 +2,17 @@
 
 ## 申请表内容
 
-| 字段 | 内容 |
-| --- | --- |
-| 项目名称 | TermFold |
-| 归属分类 | 应用 |
-| 支持平台 | Windows、macOS、Linux |
-| 仓库地址 | https://github.com/AtomUICommunity/TermFold |
-| 官网/演示地址 | 留空 |
-| 公司名称 | 留空 |
-| 申请人 | yuechangyue |
-| 联系方式 | 提交时填写，不写入仓库 |
-| 项目简介 | 粘贴下方「项目简介」分隔线之后的全部 Markdown |
+| 字段          | 内容                                          |
+| ------------- | --------------------------------------------- |
+| 项目名称      | TermFold                                      |
+| 归属分类      | 应用                                          |
+| 支持平台      | Windows、macOS、Linux                         |
+| 仓库地址      | https://github.com/AtomUICommunity/TermFold   |
+| 官网/演示地址 | 留空                                          |
+| 公司名称      | 留空                                          |
+| 申请人        | yuechangyue                                   |
+| 联系方式      |                                               |
+| 项目简介      | 粘贴下方「项目简介」分隔线之后的全部 Markdown |
 
 **留言**
 
@@ -48,19 +48,19 @@ TermFold 是一个为并行任务和 AI 编程 Agent 设计的桌面终端工作
 
 ![TermFold 工作区](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/01-workspace.png)
 
-*图 1：三个会话并排运行，等待确认的发布脚本出现在侧边栏「需要你」中。*
+_图 1：三个会话并排运行，等待确认的发布脚本出现在侧边栏「需要你」中。_
 
 工作区多了以后，按住 `Ctrl` 再按 `Tab` 会弹出切换卡片，最近用过的排在前面。每张卡片画出该工作区的分屏布局，列出其中的终端，等待处理的会话用橙色标记；松开 `Ctrl` 即切换，按 `↑` / `↓` 还能换到其他项目。
 
 ![工作区切换卡片](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/05-workspace-switcher.png)
 
-*图 2：按住 `Ctrl+Tab` 预览每个工作区的布局与状态，不用逐个切过去找。*
+_图 2：按住 `Ctrl+Tab` 预览每个工作区的布局与状态，不用逐个切过去找。_
 
 点击状态栏的分支名，右侧滑出 Git 审阅抽屉。看完改动可以直接暂存、提交，或把 Diff 发给正在运行的 Agent。
 
 ![Git Diff 审阅](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/02-git-review.png)
 
-*图 3：不离开终端就能查看 Diff、暂存和提交。*
+_图 3：不离开终端就能查看 Diff、暂存和提交。_
 
 常用操作都在命令面板里。输入 `!` 查看待处理会话，`#` 查找命令模板，`>` 搜索历史命令。
 
@@ -68,13 +68,13 @@ TermFold 是一个为并行任务和 AI 编程 Agent 设计的桌面终端工作
 
 ![命令面板](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/03-command-palette.png)
 
-*图 4：命令面板集中了分屏、新建终端、搜索和会话操作。*
+_图 4：命令面板集中了分屏、新建终端、搜索和会话操作。_
 
 界面提供 5 套配色，深色与浅色随时切换，终端配色会一起变化。
 
 ![浅色主题](https://cdn.jsdelivr.net/gh/AtomUICommunity/TermFold@main/docs/atomui-ecosystem/images/04-light-theme.png)
 
-*图 5：同一工作区在浅色主题下的显示。*
+_图 5：同一工作区在浅色主题下的显示。_
 
 ## 工作方式
 
