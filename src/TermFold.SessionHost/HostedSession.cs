@@ -383,7 +383,7 @@ internal sealed class HostedSession
     {
         try { await StopAsync(); }
         catch (Exception ex) { _log.Write($"release {Launch.Id}: stop did not complete: {ex.GetType().Name}: {ex.Message}"); }
-        lock (_gate) { _subscriber?.Complete(); _subscriber = null; }
+        lock (_gate) { _subscriber?.CompleteAfterDrain(); _subscriber = null; }
         DisposePty();
     }
 
@@ -586,4 +586,17 @@ internal sealed class Subscription
         return false;
     }
     public void Complete() { _channel.Writer.TryComplete(); Closed.Cancel(); }
+
+    private static readonly TimeSpan DrainLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Takes no more messages but lets the queued ones go out. Cancelling at once dropped the exit frame of a
+    /// restarted session, so its client saw a lost connection and failed to reconnect to the replaced session.
+    /// The limit frees the pipe of a client that has stopped reading.
+    /// </summary>
+    public void CompleteAfterDrain()
+    {
+        _channel.Writer.TryComplete();
+        Closed.CancelAfter(DrainLimit);
+    }
 }

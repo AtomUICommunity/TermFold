@@ -488,6 +488,39 @@ static async Task<int> SmokeAsync(string[] args)
         }
         else Check(true, "CLI hook checks skipped: build src/TermFold.Cli first");
 
+        // A client that has not read everything when its session is restarted must still get the rest and the exit.
+        // Losing them looks like a dropped connection, and the reconnect then fails on the replaced session.
+        // A raw pipe is used because the real client always reads ahead.
+        var replaced = await client.CreateAsync(spec with { Id = "replace-check", Name = "ReplaceCheck", Arguments = ["--child"] });
+        var received = new MemoryStream();
+        var last = "";
+        using (var behind = new NamedPipeClientStream(".", Wire.FitPipeName(options.PipeName), PipeDirection.InOut, PipeOptions.Asynchronous))
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await behind.ConnectAsync(limit.Token);
+            using var behindReader = Wire.Reader(behind);
+            // Not disposed: its flush throws once the host has closed the pipe.
+            var behindWriter = Wire.Writer(behind);
+            await Wire.WriteAsync(behindWriter, Message.Create("attach", "attach", new SessionId(replaced.Id)), limit.Token);
+            Check((await Wire.ReadAsync(behindReader, limit.Token))?.Action == "ok", "raw client attaches");
+            await Wire.WriteAsync(behindWriter, Message.Create(null, "input", new InputRequest(Encoding.UTF8.GetBytes("burst\r"))), limit.Token);
+            await ReadUntilAsync(client, replaced.Id, "BURST_DONE");
+            await client.RestartAsync(replaced.Id);
+            try
+            {
+                while (await Wire.ReadAsync(behindReader, limit.Token) is { } message)
+                {
+                    last = message.Action;
+                    if (last == "output") received.Write(message.Get<OutputFrame>().Data);
+                }
+            }
+            catch (IOException) { }
+        }
+        Check(Encoding.UTF8.GetString(received.ToArray()).Contains("BURST_DONE") && last == "exit",
+            "a client that is behind receives the remaining output and the exit when its session is restarted");
+        await client.StopAsync(replaced.Id);
+        await client.DeleteAsync(replaced.Id);
+
         // Output saved when the host stops comes back above the restarted terminal's new output.
         var persisted = await client.CreateAsync(spec with { Id = "persist-check", Name = "PersistCheck", Arguments = ["--child"] });
         current = await client.AttachAsync(persisted.Id); recording = new Recorder(current.ReaderStream);
@@ -524,7 +557,9 @@ static async Task<int> SmokeAsync(string[] args)
             using (var initial = await quiet.AttachAsync(quietSession.Id))
             {
                 var first = new Recorder(initial.ReaderStream);
-                await first.WaitContains("BOOT_READY");
+                // Without replay, whatever the child printed before this attach is gone, BOOT_READY included.
+                await Send(initial, "quiet-first-marker");
+                await first.WaitContains("ECHO=" + B64("quiet-first-marker"));
                 await first.StopAsync();
             }
             Check(!await quiet.ShutdownConfirmedAsync(new HashSet<RunningProcess>()), "idle shutdown refuses a newly started child");
