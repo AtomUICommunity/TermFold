@@ -8,7 +8,15 @@ public sealed class UpdateSafetyTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("tf-update-test-").FullName;
     private string At(string name) => Path.Combine(_root, name);
-    public void Dispose() => Directory.Delete(_root, true);
+    private readonly List<string> _links = [];
+    public void Dispose()
+    {
+        foreach (var link in _links)
+        {
+            Directory.Delete(link); // The link only, never its target.
+        }
+        Directory.Delete(_root, true);
+    }
 
     private static string Source(string file)
     {
@@ -94,15 +102,66 @@ public sealed class UpdateSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task A01_A_briefly_locked_file_does_not_fail_the_update()
+    public void A01_A_briefly_locked_file_does_not_fail_the_update()
     {
         Put("install/TermFold.exe", "old");
         Put("staging/TermFold.exe", "new");
         var held = new FileStream(At("install/TermFold.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
-        var release = Task.Run(async () => { await Task.Delay(500); held.Dispose(); });
+        // A thread of its own: on a busy build machine the pool starts a queued task seconds later.
+        var release = new Thread(() => { Thread.Sleep(500); held.Dispose(); });
+        release.Start();
         UpdateInstaller.Swap(At("install"), At("staging"), At("backup"));
-        await release;
+        release.Join();
         Assert.Equal("new", File.ReadAllText(At("install/TermFold.exe")));
+    }
+
+    private void Link(string link, string target)
+    {
+        Directory.CreateDirectory(At(target));
+        _links.Add(At(link));
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(At(link), At(target));
+            return;
+        }
+        // A junction, unlike a symbolic link, needs no special right.
+        using var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+            $"/d /c mklink /J \"{At(link)}\" \"{At(target)}\"") { CreateNoWindow = true })!;
+        made.WaitForExit();
+        Assert.True(Directory.Exists(At(link)));
+    }
+
+    // /var on macOS and /home on some Linux systems are links; people also move folders and leave a junction.
+    [Fact]
+    public void A01_A_linked_folder_above_the_installation_does_not_block_updates()
+    {
+        Link("home", "real-home");
+        Put("home/install/TermFold.exe", "old");
+        Put("home/staging/TermFold.exe", "new");
+        UpdateInstaller.Swap(At("home/install"), At("home/staging"), At("home/backup"));
+        Assert.Equal("new", File.ReadAllText(At("real-home/install/TermFold.exe")));
+    }
+
+    [Fact]
+    public void A01_A_linked_folder_inside_the_installation_is_never_written_through()
+    {
+        Put("install/TermFold.exe", "old");
+        Link("install/cli", "elsewhere");
+        Put("elsewhere/termfold.exe", "theirs");
+        Put("staging/TermFold.exe", "new");
+        Put("staging/cli/termfold.exe", "new");
+        Assert.Throws<InvalidDataException>(() => UpdateInstaller.Swap(At("install"), At("staging"), At("backup")));
+        Assert.Equal("theirs", File.ReadAllText(At("elsewhere/termfold.exe")));
+        Assert.Equal("old", File.ReadAllText(At("install/TermFold.exe")));
+    }
+
+    [Fact]
+    public void C08_Folders_that_overlap_through_a_link_are_refused()
+    {
+        Link("alias", "real");
+        Directory.CreateDirectory(At("real/install"));
+        var error = Assert.Throws<InvalidDataException>(() => InstallFiles.RequireSeparate(At("real/install"), At("alias/install/backup")));
+        Assert.Equal("install-path-overlap", error.Message);
     }
 
     [Fact]

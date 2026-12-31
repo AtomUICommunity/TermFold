@@ -20,9 +20,15 @@ public static class InstallFiles
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    public static void RequireUnlinked(string path)
+    /// <summary>
+    /// Refuses a link at the path or between it and the root, where it would lead writes out of the installation.
+    /// Links above the root are the system's or the user's own (/var on macOS, /home on some Linux systems, a moved
+    /// Programs folder) and stay allowed.
+    /// </summary>
+    public static void RequireUnlinked(string path, string? root = null)
     {
-        for (string? current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current))
+        var top = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root ?? path));
+        for (string? current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); current != null; current = Path.GetDirectoryName(current))
         {
             try
             {
@@ -33,15 +39,35 @@ public static class InstallFiles
             }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
+            if (Names.Equals(current, top))
+            {
+                return;
+            }
         }
+    }
+
+    /// <summary>The path with every linked folder replaced by its target; parts that do not exist yet stay as they are.</summary>
+    private static string RealPath(string path)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (Path.GetDirectoryName(full) is not { } parent)
+        {
+            return full;
+        }
+        var real = Path.Combine(RealPath(parent), Path.GetFileName(full));
+        return Directory.Exists(real) && Directory.ResolveLinkTarget(real, returnFinalTarget: true) is { } target
+            ? RealPath(target.FullName) : real;
     }
 
     public static void RequireSeparate(params string[] directories)
     {
-        var roots = directories.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).ToArray();
+        foreach (var directory in directories)
+        {
+            RequireUnlinked(directory);
+        }
+        var roots = directories.Select(RealPath).ToArray();
         foreach (var root in roots)
         {
-            RequireUnlinked(root);
             foreach (var other in roots)
             {
                 var relative = Path.GetRelativePath(root, other);
@@ -65,14 +91,14 @@ public static class InstallFiles
             throw new InvalidDataException("Invalid installation file name.");
         }
         var path = Path.Combine(directory, name);
-        RequireUnlinked(path);
+        RequireUnlinked(path, directory);
         return path;
     }
 
     private static Dictionary<string, string> Read(string directory)
     {
         var marker = Path.Combine(directory, Marker);
-        RequireUnlinked(marker);
+        RequireUnlinked(marker, Path.GetDirectoryName(marker));
         var lines = File.ReadAllLines(marker);
         if (lines.FirstOrDefault() != Header)
         {
@@ -95,7 +121,7 @@ public static class InstallFiles
     private static void Write(string directory, Dictionary<string, string> files)
     {
         var marker = Path.Combine(directory, Marker);
-        RequireUnlinked(marker);
+        RequireUnlinked(marker, Path.GetDirectoryName(marker));
         var temp = Path.Combine(directory, Path.GetRandomFileName());
         using (var writer = new StreamWriter(new FileStream(temp, FileMode.CreateNew)))
         {
@@ -186,7 +212,7 @@ public static class InstallFiles
     private static Dictionary<string, string> Owned(string install)
     {
         var marker = Path.Combine(install, Marker);
-        RequireUnlinked(marker);
+        RequireUnlinked(marker, Path.GetDirectoryName(marker));
         IEnumerable<string> names = File.Exists(marker) ? Read(install).Keys
             : File.Exists(Path.Combine(install, "TermFold.exe")) ? LegacyFiles : [];
         var owned = new Dictionary<string, string>(Names);
@@ -328,7 +354,7 @@ public static class InstallFiles
                 action();
                 return;
             }
-            catch (Exception ex) when (attempt < 10 && (ex is IOException or UnauthorizedAccessException))
+            catch (Exception ex) when (attempt < 25 && (ex is IOException or UnauthorizedAccessException))
             {
                 Thread.Sleep(200);
             }

@@ -269,7 +269,8 @@ public static class Wire
     public static string FitPipeName(string name)
     {
         if (OperatingSystem.IsWindows() || string.IsNullOrEmpty(name)) return name;
-        var budget = 104 - Path.Combine(Path.GetTempPath(), "CoreFxPipe_").Length;
+        // The 104 bytes of sun_path on macOS include the terminating zero.
+        var budget = 103 - Path.Combine(Path.GetTempPath(), "CoreFxPipe_").Length;
         if (name.Length <= budget) return name;
         return "tf-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..20].ToLowerInvariant();
     }
