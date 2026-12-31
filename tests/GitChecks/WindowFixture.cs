@@ -17,6 +17,20 @@ namespace TermFold.Desktop
             if (hold != null) await hold.Task;
             return result;
         }
+        public Task<TermFold.Data.GitCommandResult> GetFileDiffAsync(string directory, string path, bool staged, CancellationToken token) =>
+            _real.GetFileDiffAsync(directory, path, staged, token);
+        public Task<TermFold.Data.GitCommandResult> StageFileAsync(string directory, string path, CancellationToken token) =>
+            _real.StageFileAsync(directory, path, token);
+        public Task<TermFold.Data.GitCommandResult> UnstageFileAsync(string directory, string path, CancellationToken token) =>
+            _real.UnstageFileAsync(directory, path, token);
+        public Task<TermFold.Data.GitCommandResult> CommitAsync(string directory, string message, CancellationToken token) =>
+            _real.CommitAsync(directory, message, token);
+    }
+    // Verify mode keeps the sidebar badge scan from adding queries to the counts checked below.
+    internal static class Program { public static bool VerifyMode => true; }
+    internal static class Motion
+    {
+        public static void Spin(AtomUI.Desktop.Controls.Button? button, AtomUI.Icons.AntDesign.AntDesignIconKind icon, bool active) { }
     }
     public sealed partial class MainWindow
     {
@@ -30,6 +44,12 @@ namespace TermFold.Desktop
         private static class PaneLayout { public static string[] SessionIds(object[] panes) => []; }
         private T? FindControl<T>(string name) where T : class => null;
         private T C<T>(string name) => throw new NotSupportedException();
+        private readonly CancellationTokenSource _windowClosedCts = new();
+        private readonly List<Folder> _projects = [];
+        private void RenderNavigation() { }
+        private void FocusActiveTerminal() { }
+        private static Task Guard(Func<Task> action) => action();
+        private static Task SendTextToActivePaneAsync(string text) => Task.CompletedTask;
         private static Task PasteDiffIntoActivePaneAsync(string diff) => Task.CompletedTask;
 
         public async Task<bool> CheckSwitches(string a, string b)
@@ -77,6 +97,40 @@ namespace TermFold.Desktop
             Console.WriteLine($"Burst=32 queries={queries} cached=0 manual=1 cancelled=True final={_gitStatus.Branch}");
             return recovered;
         }
+    }
+}
+// FindControl returns null here, so the drawer only has to satisfy the compiler.
+namespace TermFold.Desktop.Controls
+{
+#pragma warning disable CS0067 // Events are subscribed to by the linked code but never raised.
+    internal sealed class GitDiffDrawer
+    {
+        internal sealed record FileRow(string Path, bool Staged);
+        public event Func<string, bool, Task>? FileSelected;
+        public event Func<string, Task>? StageRequested;
+        public event Func<string, Task>? UnstageRequested;
+        public event Func<string, Task>? CommitRequested;
+        public event Func<string, Task>? SendPathRequested;
+        public event Func<string, Task>? SendDiffRequested;
+        public event Action? Closed;
+        public bool IsVisible { get; set; }
+        public static IReadOnlyList<FileRow> BuildRows(IReadOnlyList<TermFold.Data.GitStatusEntry> entries) => [];
+        public void SetStatus(string? branch, IReadOnlyList<TermFold.Data.GitStatusEntry> entries) { }
+        public void SetStatusMessage(string? message, bool error = false) { }
+        public void SetDiff(string path, bool staged, TermFold.Data.GitCommandResult result) { }
+        public void ClearDiff() { }
+        public void ClearCommitInput() { }
+    }
+#pragma warning restore CS0067
+}
+namespace AtomUI.Desktop.Controls { class Button : Avalonia.Controls.Button { } }
+namespace AtomUI.Icons.AntDesign { enum AntDesignIconKind { BranchesOutlined } }
+namespace Avalonia.Threading
+{
+    class Dispatcher
+    {
+        public static Dispatcher UIThread { get; } = new();
+        public Task InvokeAsync(Action action) { action(); return Task.CompletedTask; }
     }
 }
 namespace Avalonia.Controls

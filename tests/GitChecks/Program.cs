@@ -20,7 +20,8 @@ try
     var a = Init("alpha");
     var b = Init("beta");
     var big = Init("large");
-    for (int i = 0; i < 1200; i++) File.WriteAllText(Path.Combine(big, $"{i:0000}-{new string('x', 115)}.txt"), "");
+    // Each entry is about 128 bytes; together they must exceed the 256 KB output cap in ProcessRunner.
+    for (int i = 0; i < 2600; i++) File.WriteAllText(Path.Combine(big, $"{i:0000}-{new string('x', 115)}.txt"), "");
     var status = await new TermFold.Data.GitService().GetStatusAsync(big);
     int invalid = status.Entries.Count(e => !File.Exists(Path.Combine(big, e.Path)));
     Console.WriteLine($"T08 truncated={status.Truncated} entries={status.Entries.Count} invalid={invalid}");
