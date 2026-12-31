@@ -4,6 +4,10 @@ Each version is a `## X.Y.Z - YYYY-MM-DD` heading followed by `- ` items. The ap
 entries on its About page and the release workflow uses the matching section as the GitHub release
 notes, so add the new version here (and in CHANGELOG.zh-CN.md / CHANGELOG.zh-TW.md) before tagging.
 
+## 0.3.5-preview.2 - 2026-12-31
+- Upgraded to AtomUI 6.4.2: text, caret and selection stay vertically centered in single-line inputs, and drop-down lists fit the space available instead of covering the input.
+- Full configuration exports no longer contain the AI API key, and importing one keeps the key already set on this computer. Files exported by earlier versions may contain the key in plain text: delete them or keep them private.
+
 ## 0.3.5-preview.1 - 2026-12-26
 - Fixed the whole conversation being cleared and printed again over and over in Antigravity CLI, for example after closing `/usage` with `Esc`: the scrollbar no longer changes the terminal width when it appears or disappears.
 
