@@ -153,31 +153,30 @@ public sealed partial class MainWindow
             Notice(Localization.Strings.T("ErrorExplain.Empty"));
             return;
         }
-        var prompt = Localization.Strings.F("ErrorExplain.Prompt", exitCode, output);
+        var prompt = Localization.Strings.F("ErrorExplain.Prompt", exitCode, SecretRedactor.Redact(output));
         Notice(Localization.Strings.T("ErrorExplain.Running"));
-        string suggestion;
+        string reply;
         try
         {
-            suggestion = await ErrorExplainService.RunAsync(_settings.ErrorExplainCommand, prompt, session.WorkingDirectory, _windowClosedCts.Token);
+            reply = await ErrorExplainService.RunAsync(_settings.ErrorExplainCommand, prompt, session.WorkingDirectory, _windowClosedCts.Token);
         }
         catch (Exception ex)
         {
             Notice(Localization.Strings.F("ErrorExplain.Failed", ex.Message), true);
             return;
         }
-        suggestion = suggestion.Trim();
-        if (suggestion.Length == 0)
+        // Show the exact command that would be filled in, apart from any explanation the tool added.
+        var suggestion = AiCommandService.ParseSuggestion(reply);
+        var command = TerminalPasteGuard.ToSingleLine(suggestion.Command);
+        if (command.Length == 0)
         {
             Notice(Localization.Strings.T("ErrorExplain.EmptyResult"));
             return;
         }
-        var suggestionText = suggestion.Length > 500 ? suggestion[..500] + "…" : suggestion;
+        var suggestionText = suggestion.Explanation.Length == 0 ? command : command + "\n" + suggestion.Explanation;
+        if (suggestionText.Length > 500) suggestionText = suggestionText[..500] + "…";
         Notice(Localization.Strings.F("ErrorExplain.Suggestion", suggestionText), Localization.Strings.T("ErrorExplain.Fill"),
-            async () =>
-            {
-                await _client.WriteInputAsync(sessionId, Encoding.UTF8.GetBytes(suggestion));
-                FocusActiveTerminal();
-            }, persist: true);
+            () => FillAiCommandAsync(sessionId, command), persist: true);
     }
 
     private void OpenTerminalAiCommand()
@@ -215,7 +214,7 @@ public sealed partial class MainWindow
             return;
         }
         // Write only a single-line command without Enter, so the user reviews it before running.
-        var text = command.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var text = TerminalPasteGuard.ToSingleLine(command);
         if (text.Length == 0) return;
         await _client.WriteInputAsync(sessionId, Encoding.UTF8.GetBytes(text));
         FocusActiveTerminal();

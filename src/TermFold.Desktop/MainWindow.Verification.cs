@@ -1325,6 +1325,11 @@ public sealed partial class MainWindow
             checks.Add("Nonzero exit retains pane and terminal output with graceful close policy");
             await CloseSessionAsync(failed.Id);
 
+            await VerifyErrorExplainFillAsync(project, testShell, created);
+            checks.Add("Error diagnosis masks credentials in the prompt and fills in one command line without running it");
+            VerifySftpMetricsResume();
+            checks.Add("Hiding the SFTP panel stops its host metrics and showing it again resumes them");
+
             await CreateShellAsync(newWorkspace: true); created.Add(Session!.Id);
             await CreateShellAsync("vertical"); created.Add(Session!.Id);
             await CreateShellAsync("horizontal"); created.Add(Session!.Id);

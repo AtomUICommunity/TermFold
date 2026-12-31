@@ -19,6 +19,16 @@ public static class TerminalPasteGuard
         return IsDangerous(text);
     }
 
+    /// <summary>
+    /// Text that can be typed into a shell without running: line breaks and other control characters become spaces,
+    /// because some of them (Ctrl+O in bash, for one) accept the line just like Enter.
+    /// </summary>
+    public static string ToSingleLine(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return string.Concat(text.Replace("\r\n", "\n").Select(c => char.IsControl(c) ? ' ' : c)).Trim();
+    }
+
     public static IReadOnlyList<string> PreviewLines(string? text, int maxLines = 10)
     {
         if (string.IsNullOrEmpty(text) || maxLines <= 0) return [];
